@@ -187,6 +187,7 @@ bool CodexDriver::ensureStarted(const QString &workingDir)
     m_workingDir = workingDir.isEmpty() ? QDir::currentPath() : workingDir;
     m_initialized = false;
     m_openingThread = false;
+    m_stopping = false;
     m_turnReceivedDelta = false;
     m_stdoutBuf.clear();
     m_stderrTail.clear();
@@ -219,7 +220,7 @@ void CodexDriver::sendPrompt(const QString &workingDir, const QString &resumeThr
     if (!workingDir.isEmpty() && workingDir != m_workingDir && isRunning()) {
         stop();
     }
-    if (!resumeThreadId.isEmpty() && resumeThreadId != m_threadId) {
+    if (resumeThreadId != m_threadId) {
         m_resumeThreadId = resumeThreadId;
         m_threadId.clear();
     }
@@ -362,11 +363,14 @@ void CodexDriver::interruptTurn()
 
 void CodexDriver::stop()
 {
+    m_stopping = true;
     m_pendingReplies.clear();
     m_pendingPrompt.clear();
     m_initialized = false;
     m_openingThread = false;
     m_activeTurnId.clear();
+    m_threadId.clear();
+    m_resumeThreadId.clear();
 
     if (m_proc.state() != QProcess::NotRunning) {
         m_proc.closeWriteChannel();
@@ -375,6 +379,7 @@ void CodexDriver::stop()
             m_proc.waitForFinished(800);
         }
     }
+    m_stopping = false;
 }
 
 int CodexDriver::sendRequest(const QString &method, const QJsonObject &params, ReplyHandler onReply)
@@ -589,7 +594,7 @@ void CodexDriver::onProcessFinished(int exitCode, QProcess::ExitStatus)
     m_initialized = false;
     m_openingThread = false;
     m_activeTurnId.clear();
-    if (exitCode != 0 && !m_stderrTail.trimmed().isEmpty()) {
+    if (!m_stopping && exitCode != 0 && !m_stderrTail.trimmed().isEmpty()) {
         emit errorOccurred(QStringLiteral("codex app-server 退出(%1)：%2")
                                .arg(exitCode)
                                .arg(QString::fromUtf8(m_stderrTail.trimmed()).left(200)));
@@ -599,7 +604,7 @@ void CodexDriver::onProcessFinished(int exitCode, QProcess::ExitStatus)
 
 void CodexDriver::onProcessError(QProcess::ProcessError)
 {
-    if (m_proc.state() == QProcess::NotRunning) {
+    if (!m_stopping && m_proc.state() == QProcess::NotRunning) {
         emit errorOccurred(QStringLiteral("codex 进程异常：%1").arg(m_proc.errorString()));
     }
 }

@@ -65,6 +65,7 @@ private:
 
     bool m_initialized = false;
     bool m_openingThread = false;
+    bool m_stopping = false;
     bool m_turnReceivedDelta = false;
     QString m_workingDir;
     QString m_threadId;
