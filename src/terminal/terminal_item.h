@@ -1,0 +1,150 @@
+#pragma once
+
+#include "conpty_process.h"
+#include "terminal_buffer.h"
+
+#include <QColor>
+#include <QFont>
+#include <QQuickItem>
+#include <QTimer>
+#include <memory>
+
+class TerminalItem : public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(int rows READ rows NOTIFY gridSizeChanged)
+    Q_PROPERTY(int cols READ cols NOTIFY gridSizeChanged)
+    Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
+    Q_PROPERTY(QString workingDirectory READ workingDirectory WRITE setWorkingDirectory NOTIFY workingDirectoryChanged)
+    Q_PROPERTY(QString shellCommand READ shellCommand WRITE setShellCommand NOTIFY shellCommandChanged)
+    Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY autoStartChanged)
+    Q_PROPERTY(QColor defaultForeground READ defaultForeground WRITE setDefaultForeground NOTIFY colorsChanged)
+    Q_PROPERTY(QColor cursorColor READ cursorColor WRITE setCursorColor NOTIFY colorsChanged)
+    Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollOffsetChanged)
+
+public:
+    explicit TerminalItem(QQuickItem *parent = nullptr);
+    ~TerminalItem() override;
+
+    QString title() const { return m_title; }
+    bool running() const { return m_running; }
+    int rows() const { return m_rows; }
+    int cols() const { return m_cols; }
+
+    int fontSize() const { return m_fontSize; }
+    void setFontSize(int px);
+
+    QString fontFamily() const { return m_fontFamily; }
+    void setFontFamily(const QString &family);
+
+    QString workingDirectory() const { return m_workingDir; }
+    void setWorkingDirectory(const QString &dir);
+
+    QString shellCommand() const { return m_shellCommand; }
+    void setShellCommand(const QString &cmd);
+
+    bool autoStart() const { return m_autoStart; }
+    void setAutoStart(bool v);
+
+    QColor defaultForeground() const { return m_defaultFg; }
+    void setDefaultForeground(const QColor &c);
+
+    QColor cursorColor() const { return m_cursorColor; }
+    void setCursorColor(const QColor &c);
+
+    int scrollOffset() const;
+
+    Q_INVOKABLE void startShell(const QString &workingDir = QString(), const QString &command = QString());
+    Q_INVOKABLE void stopShell();
+    Q_INVOKABLE void sendText(const QString &text);
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void pasteClipboard();
+    Q_INVOKABLE void clearScreen();
+    Q_INVOKABLE void focusTerminal();
+    Q_INVOKABLE QString readScreenText() const;
+
+signals:
+    void titleChanged();
+    void runningChanged();
+    void gridSizeChanged();
+    void fontSizeChanged();
+    void fontFamilyChanged();
+    void workingDirectoryChanged();
+    void shellCommandChanged();
+    void autoStartChanged();
+    void colorsChanged();
+    void scrollOffsetChanged();
+    void processExited(int exitCode);
+
+protected:
+    void componentComplete() override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    bool event(QEvent *ev) override;
+    void keyPressEvent(QKeyEvent *ev) override;
+    void mousePressEvent(QMouseEvent *ev) override;
+    void mouseMoveEvent(QMouseEvent *ev) override;
+    void mouseReleaseEvent(QMouseEvent *ev) override;
+    void mouseDoubleClickEvent(QMouseEvent *ev) override;
+    void wheelEvent(QWheelEvent *ev) override;
+    void focusInEvent(QFocusEvent *ev) override;
+    void focusOutEvent(QFocusEvent *ev) override;
+    void inputMethodEvent(QInputMethodEvent *ev) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
+
+private slots:
+    void flushPendingFrame();
+    void applyPendingPtyResize();
+    void toggleCursorBlink();
+
+private:
+    void recomputeCellMetrics();
+    void updateGridDimensions(bool immediatePty);
+    void sendRawBytes(const QByteArray &bytes);
+    void sendMouseSgr(int buttonCode, int col, int row, bool pressed);
+    QPoint pixelToCell(const QPointF &pos) const;
+    bool hasSelection() const;
+    void clearSelection();
+
+    std::unique_ptr<TerminalBuffer> m_buffer;
+    std::unique_ptr<ConPtyProcess> m_pty;
+
+    QString m_title = QStringLiteral("pwsh");
+    QString m_workingDir;
+    QString m_shellCommand;
+    QString m_fontFamily = QStringLiteral("Cascadia Mono");
+    int m_fontSize = 13;
+    bool m_autoStart = true;
+    bool m_running = false;
+    bool m_startedOnce = false;
+
+    int m_cols = 80;
+    int m_rows = 24;
+    qreal m_cellW = 8.0;
+    qreal m_cellH = 18.0;
+    qreal m_baseline = 14.0;
+    qreal m_padX = 12.0;
+    qreal m_padY = 8.0;
+
+    QColor m_defaultFg = QColor(0xE6, 0xE8, 0xEE);
+    QColor m_cursorColor = QColor(0xE6, 0xEA, 0xF2);
+
+    // Selection state
+    bool m_selecting = false;
+    bool m_hasSelection = false;
+    QPoint m_selStart{-1, -1};
+    QPoint m_selEnd{-1, -1};
+
+    // IME preedit text
+    QString m_preeditText;
+
+    // Cursor blink & VSync frame coalescing
+    bool m_cursorBlinkOn = true;
+    std::atomic<bool> m_frameDirty{false};
+    QTimer m_frameTimer;
+    QTimer m_resizeDebounce;
+    QTimer m_cursorTimer;
+    bool m_ptyResizePending = false;
+};

@@ -1,0 +1,23 @@
+# Build & toolchain caches
+/build/
+/.xmake/
+tests/flaui-probe/bin/
+tests/flaui-probe/obj/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+*.log
+
+# Local MCP / editor / OS junk
+.qt-commander/
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+.vscode/
+.vs/

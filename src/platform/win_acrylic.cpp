@@ -1,0 +1,337 @@
+#include "win_acrylic.h"
+
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QQuickItem>
+#include <QVariantMap>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <windowsx.h>
+#include <dwmapi.h>
+#include <psapi.h>
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
+#endif
+#ifndef DWMSBT_TRANSIENTWINDOW
+#define DWMSBT_TRANSIENTWINDOW 3
+#endif
+
+// Fallback struct definition in case SDK headers differ
+struct CastorProcessMemoryCountersEx2 {
+    DWORD cb;
+    DWORD PageFaultCount;
+    SIZE_T PeakWorkingSetSize;
+    SIZE_T WorkingSetSize;
+    SIZE_T QuotaPeakPagedPoolUsage;
+    SIZE_T QuotaPagedPoolUsage;
+    SIZE_T QuotaPeakNonPagedPoolUsage;
+    SIZE_T QuotaNonPagedPoolUsage;
+    SIZE_T PagefileUsage;
+    SIZE_T PeakPagefileUsage;
+    SIZE_T PrivateUsage;
+    SIZE_T PrivateWorkingSetSize;
+    ULONG64 SharedCommitUsage;
+};
+#endif
+
+WinAcrylicController::WinAcrylicController(QObject *parent)
+    : QObject(parent)
+{
+    m_memTimer.setInterval(1000);
+    connect(&m_memTimer, &QTimer::timeout, this, &WinAcrylicController::updateMemoryStats);
+    m_memTimer.start();
+    updateMemoryStats();
+}
+
+WinAcrylicController::~WinAcrylicController()
+{
+    if (auto *app = QCoreApplication::instance()) {
+        app->removeNativeEventFilter(this);
+    }
+}
+
+void WinAcrylicController::attachWindow(QQuickWindow *window)
+{
+    if (!window) {
+        return;
+    }
+    m_window = window;
+    m_hwnd = static_cast<quintptr>(window->winId());
+
+    if (auto *app = QCoreApplication::instance()) {
+        app->installNativeEventFilter(this);
+    }
+
+    connect(window, &QWindow::windowStateChanged, this, &WinAcrylicController::syncMaximizedState);
+    connect(window, &QWindow::activeChanged, this, [this]() {
+        if (!m_window) return;
+        const bool active = m_window->isActive();
+        if (m_windowActive != active) {
+            m_windowActive = active;
+            emit windowActiveChanged();
+        }
+    });
+
+#ifdef Q_OS_WIN
+    HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
+    if (hwnd) {
+        // Restore native Win11 resizable/snap/rounded frame styles while keeping client-area full control
+        LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        style |= WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+        style &= ~WS_BORDER;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+
+        // Extend DWM glass across entire client area
+        MARGINS margins = {-1, -1, -1, -1};
+        DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+        applyDwmAttributes();
+
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+#endif
+    syncMaximizedState();
+    updateMemoryStats();
+}
+
+void WinAcrylicController::applyDwmAttributes()
+{
+#ifdef Q_OS_WIN
+    HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
+    if (!hwnd) return;
+
+    const BOOL useDark = m_darkMode ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
+
+    const DWORD cornerPref = DWMWCP_ROUND;
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+
+    // DWMSBT_TRANSIENTWINDOW (3) = True Windows 11 DWM Acrylic blur!
+    const DWORD backdropType = DWMSBT_TRANSIENTWINDOW;
+    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
+#endif
+}
+
+void WinAcrylicController::setDarkMode(bool dark)
+{
+    if (m_darkMode == dark) return;
+    m_darkMode = dark;
+    applyDwmAttributes();
+    emit darkModeChanged();
+}
+
+void WinAcrylicController::setTitleBarHeight(int h)
+{
+    if (m_titleBarHeight == h) return;
+    m_titleBarHeight = h;
+    emit titleBarHeightChanged();
+}
+
+void WinAcrylicController::minimizeWindow()
+{
+#ifdef Q_OS_WIN
+    if (HWND hwnd = reinterpret_cast<HWND>(m_hwnd)) {
+        ShowWindow(hwnd, SW_MINIMIZE);
+        return;
+    }
+#endif
+    if (m_window) m_window->showMinimized();
+}
+
+void WinAcrylicController::toggleMaximizeWindow()
+{
+#ifdef Q_OS_WIN
+    if (HWND hwnd = reinterpret_cast<HWND>(m_hwnd)) {
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        syncMaximizedState();
+        return;
+    }
+#endif
+    if (!m_window) return;
+    if (m_window->windowState() & Qt::WindowMaximized) {
+        m_window->showNormal();
+    } else {
+        m_window->showMaximized();
+    }
+}
+
+void WinAcrylicController::closeWindow()
+{
+    if (m_window) m_window->close();
+}
+
+void WinAcrylicController::startSystemMove()
+{
+    if (m_window) {
+        m_window->startSystemMove();
+    }
+}
+
+void WinAcrylicController::setInteractiveDragRects(const QVariantList &rects)
+{
+    m_interactiveRects.clear();
+    for (const QVariant &v : rects) {
+        const QVariantMap m = v.toMap();
+        m_interactiveRects.append(QRectF(
+            m.value(QStringLiteral("x")).toDouble(),
+            m.value(QStringLiteral("y")).toDouble(),
+            m.value(QStringLiteral("w")).toDouble(),
+            m.value(QStringLiteral("h")).toDouble()));
+    }
+}
+
+bool WinAcrylicController::isPointInInteractiveControl(int logicalX, int logicalY) const
+{
+    const QPointF pt(logicalX, logicalY);
+    for (const QRectF &r : m_interactiveRects) {
+        if (r.contains(pt)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void WinAcrylicController::syncMaximizedState()
+{
+    bool isMax = false;
+#ifdef Q_OS_WIN
+    if (HWND hwnd = reinterpret_cast<HWND>(m_hwnd)) {
+        isMax = IsZoomed(hwnd) != FALSE;
+    }
+#else
+    if (m_window) {
+        isMax = (m_window->windowState() & Qt::WindowMaximized) != 0;
+    }
+#endif
+    if (m_maximized != isMax) {
+        m_maximized = isMax;
+        emit maximizedChanged();
+    }
+}
+
+void WinAcrylicController::updateMemoryStats()
+{
+#ifdef Q_OS_WIN
+    CastorProcessMemoryCountersEx2 pmc2{};
+    pmc2.cb = sizeof(pmc2);
+    if (GetProcessMemoryInfo(GetCurrentProcess(),
+                             reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc2),
+                             sizeof(pmc2))) {
+        m_privateWsMb = static_cast<double>(pmc2.PrivateWorkingSetSize) / (1024.0 * 1024.0);
+        m_privateBytesMb = static_cast<double>(pmc2.PrivateUsage) / (1024.0 * 1024.0);
+        m_memoryText = QStringLiteral("Castor %1MB").arg(qRound(m_privateWsMb));
+        emit memoryTextChanged();
+        return;
+    }
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    if (GetProcessMemoryInfo(GetCurrentProcess(),
+                             reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc),
+                             sizeof(pmc))) {
+        m_privateWsMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+        m_privateBytesMb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+        m_memoryText = QStringLiteral("Castor %1MB").arg(qRound(m_privateWsMb));
+        emit memoryTextChanged();
+    }
+#endif
+}
+
+bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
+{
+#ifdef Q_OS_WIN
+    if (eventType != "windows_generic_MSG" && eventType != "windows_dispatcher_MSG") {
+        return false;
+    }
+    MSG *msg = static_cast<MSG *>(message);
+    if (!msg || reinterpret_cast<quintptr>(msg->hwnd) != m_hwnd) {
+        return false;
+    }
+
+    switch (msg->message) {
+    case WM_NCCALCSIZE: {
+        if (msg->wParam == TRUE) {
+            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
+            if (IsZoomed(msg->hwnd)) {
+                UINT dpi = GetDpiForWindow(msg->hwnd);
+                int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                int fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+                int fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+                params->rgrc[0].left += fx;
+                params->rgrc[0].right -= fx;
+                params->rgrc[0].top += fy;
+                params->rgrc[0].bottom -= fy;
+            }
+            *result = 0;
+            return true;
+        }
+        break;
+    }
+
+    case WM_NCHITTEST: {
+        RECT winRect{};
+        GetWindowRect(msg->hwnd, &winRect);
+        const int x = GET_X_LPARAM(msg->lParam);
+        const int y = GET_Y_LPARAM(msg->lParam);
+
+        const UINT dpi = GetDpiForWindow(msg->hwnd);
+        const qreal dpr = dpi > 0 ? (static_cast<qreal>(dpi) / 96.0) : 1.0;
+        const int border = qMax(6, qRound(6.0 * dpr));
+
+        if (!IsZoomed(msg->hwnd)) {
+            const bool left = x >= winRect.left && x < winRect.left + border;
+            const bool right = x <= winRect.right && x > winRect.right - border;
+            const bool top = y >= winRect.top && y < winRect.top + border;
+            const bool bottom = y <= winRect.bottom && y > winRect.bottom - border;
+
+            if (top && left) { *result = HTTOPLEFT; return true; }
+            if (top && right) { *result = HTTOPRIGHT; return true; }
+            if (bottom && left) { *result = HTBOTTOMLEFT; return true; }
+            if (bottom && right) { *result = HTBOTTOMRIGHT; return true; }
+            if (left) { *result = HTLEFT; return true; }
+            if (right) { *result = HTRIGHT; return true; }
+            if (top) { *result = HTTOP; return true; }
+            if (bottom) { *result = HTBOTTOM; return true; }
+        }
+
+        // Let QML handle titlebar buttons and drag cleanly via startSystemMove()
+        break;
+    }
+
+    case WM_SIZE: {
+        syncMaximizedState();
+        break;
+    }
+
+    case WM_DWMCOMPOSITIONCHANGED: {
+        applyDwmAttributes();
+        break;
+    }
+
+    default:
+        break;
+    }
+#else
+    Q_UNUSED(eventType);
+    Q_UNUSED(message);
+    Q_UNUSED(result);
+#endif
+    return false;
+}

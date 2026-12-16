@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/qmldir</file>
+        <file>qml/Theme.qml</file>
+        <file>qml/Main.qml</file>
+        <file>qml/components/VectorIcon.qml</file>
+        <file>qml/panels/Sidebar.qml</file>
+        <file>qml/panels/MarkdownPane.qml</file>
+        <file>qml/panels/AgentChatPane.qml</file>
+        <file>qml/panels/TerminalPanel.qml</file>
+        <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
+        <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>
+    </qresource>
+</RCC>
