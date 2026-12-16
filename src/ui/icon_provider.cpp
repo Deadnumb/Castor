@@ -284,6 +284,65 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         bin.lineTo(10.8, 13.0);
         bin.lineTo(11.5, 4.5);
         p.drawPath(bin);
+    } else if (name == QLatin1String("panelLeftClose")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(6.2, 2.6), QPointF(6.2, 13.4));
+        QPainterPath arr;
+        arr.moveTo(10.8, 6.0);
+        arr.lineTo(8.8, 8.0);
+        arr.lineTo(10.8, 10.0);
+        p.drawPath(arr);
+    } else if (name == QLatin1String("panelLeftOpen")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(6.2, 2.6), QPointF(6.2, 13.4));
+        QPainterPath arr;
+        arr.moveTo(8.8, 6.0);
+        arr.lineTo(10.8, 8.0);
+        arr.lineTo(8.8, 10.0);
+        p.drawPath(arr);
+    } else if (name == QLatin1String("layoutGrid")) {
+        p.drawRoundedRect(QRectF(2.4, 2.4, 4.6, 4.6), 1.0, 1.0);
+        p.drawRoundedRect(QRectF(9.0, 2.4, 4.6, 4.6), 1.0, 1.0);
+        p.drawRoundedRect(QRectF(2.4, 9.0, 4.6, 4.6), 1.0, 1.0);
+        p.drawRoundedRect(QRectF(9.0, 9.0, 4.6, 4.6), 1.0, 1.0);
+    } else if (name == QLatin1String("messageSquare")) {
+        QPainterPath box;
+        box.moveTo(2.6, 3.2);
+        box.lineTo(13.4, 3.2);
+        box.lineTo(13.4, 10.8);
+        box.lineTo(6.2, 10.8);
+        box.lineTo(3.4, 13.4);
+        box.lineTo(3.4, 10.8);
+        box.lineTo(2.6, 10.8);
+        box.closeSubpath();
+        p.drawPath(box);
+    } else if (name == QLatin1String("arrowUp")) {
+        p.drawLine(QPointF(8.0, 12.6), QPointF(8.0, 3.4));
+        QPainterPath arr;
+        arr.moveTo(4.4, 6.8);
+        arr.lineTo(8.0, 3.2);
+        arr.lineTo(11.6, 6.8);
+        p.drawPath(arr);
+    } else if (name == QLatin1String("stop")) {
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(QRectF(4.2, 4.2, 7.6, 7.6), 1.4, 1.4);
+    } else if (name == QLatin1String("zap")) {
+        QPainterPath bolt;
+        bolt.moveTo(9.0, 2.2);
+        bolt.lineTo(3.8, 8.8);
+        bolt.lineTo(8.0, 8.8);
+        bolt.lineTo(7.0, 13.8);
+        bolt.lineTo(12.2, 7.2);
+        bolt.lineTo(8.0, 7.2);
+        bolt.closeSubpath();
+        p.drawPath(bolt);
+    } else if (name == QLatin1String("database")) {
+        p.drawEllipse(QRectF(3.2, 2.6, 9.6, 3.2));
+        p.drawLine(QPointF(3.2, 4.2), QPointF(3.2, 11.8));
+        p.drawLine(QPointF(12.8, 4.2), QPointF(12.8, 11.8));
+        p.drawArc(QRectF(3.2, 6.4, 9.6, 3.2), 180 * 16, 180 * 16);
+        p.drawArc(QRectF(3.2, 10.2, 9.6, 3.2), 180 * 16, 180 * 16);
     }
 
     p.end();

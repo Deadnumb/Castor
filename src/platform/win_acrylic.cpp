@@ -237,7 +237,7 @@ void WinAcrylicController::updateMemoryStats()
                              sizeof(pmc2))) {
         m_privateWsMb = static_cast<double>(pmc2.PrivateWorkingSetSize) / (1024.0 * 1024.0);
         m_privateBytesMb = static_cast<double>(pmc2.PrivateUsage) / (1024.0 * 1024.0);
-        m_memoryText = QStringLiteral("Castor %1MB").arg(qRound(m_privateWsMb));
+        m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
         emit memoryTextChanged();
         return;
     }
@@ -248,7 +248,7 @@ void WinAcrylicController::updateMemoryStats()
                              sizeof(pmc))) {
         m_privateWsMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
         m_privateBytesMb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
-        m_memoryText = QStringLiteral("Castor %1MB").arg(qRound(m_privateWsMb));
+        m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
         emit memoryTextChanged();
     }
 #endif

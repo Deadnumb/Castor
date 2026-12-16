@@ -12,6 +12,7 @@ target("castor")
     add_includedirs("src")
 
     add_files("src/main.cpp")
+    add_files("src/core/workspace_layout.h", "src/core/workspace_layout.cpp")
     add_files("src/platform/win_acrylic.h", "src/platform/win_acrylic.cpp")
     add_files("src/terminal/pty_process.h")
     if is_plat("windows") then

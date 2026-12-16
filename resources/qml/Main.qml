@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
 import "components"
+import "ui"
 import "panels"
 
 Window {
@@ -21,15 +22,27 @@ Window {
            : (Qt.Window | Qt.FramelessWindowHint)
     title: "Castor"
 
-    property bool showMarkdownPane: true
+    function syncSkinState() {
+        Theme.skin = layoutStore.skin
+        acrylic.darkMode = Theme.dark
+        agentBridge.darkMode = Theme.dark
+    }
+
+    Component.onCompleted: syncSkinState()
+
+    Connections {
+        target: layoutStore
+        function onSkinChanged() { mainWindow.syncSkinState() }
+    }
 
     Shortcut {
         sequences: ["Ctrl+T"]
-        onActivated: {
-            Theme.dark = !Theme.dark
-            acrylic.darkMode = Theme.dark
-            agentBridge.darkMode = Theme.dark
-        }
+        onActivated: layoutStore.cycleSkin()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+B"]
+        onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
     }
 
     Item {
@@ -39,233 +52,197 @@ Window {
             anchors.fill: parent
             spacing: 0
 
-            // Zone 1: Left Frosted Win11 Acrylic Sidebar
+            // Zone A: Collapsible translucent Acrylic sidebar
             Sidebar {
                 id: sidebar
-                Layout.preferredWidth: 192
+                Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : 220
                 Layout.fillHeight: true
+                visible: !layoutStore.sidebarCollapsed
+                onToggleCollapseRequested: layoutStore.sidebarCollapsed = true
             }
 
-            // Zone 2 (Solid White Center) + Zone 3 (Dark Frosted Acrylic Terminal)
-            SplitView {
+            // Zone B: Unified 38px Tab Strip + Arbitrary Recursive Split Workbench
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                orientation: Qt.Horizontal
+                spacing: 0
 
-                handle: Rectangle {
-                    implicitWidth: 1
-                    color: SplitHandle.pressed ? Theme.accent
-                                               : (SplitHandle.hovered ? Theme.accent : Theme.border)
-                }
-
-                // Center Solid White Workspace
+                // Unified 38px Tab Bar + Win11 Caption Controls (zero redundant titlebar)
                 Rectangle {
-                    id: centerWorkspace
-                    SplitView.fillWidth: true
-                    SplitView.minimumWidth: 420
-                    color: Theme.centerBg
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.topBarHeight
+                    color: Theme.topBarBg
 
-                    ColumnLayout {
+                    MouseArea {
                         anchors.fill: parent
-                        spacing: 0
+                        onPressed: acrylic.startSystemMove()
+                        onDoubleClicked: acrylic.toggleMaximizeWindow()
+                    }
 
-                        // Center Top Bar (clean, zero fluff subtitle, draggable!)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 48
-                            color: Theme.topBarBg
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 0
+                        spacing: 3
 
-                            MouseArea {
-                                anchors.fill: parent
-                                onPressed: acrylic.startSystemMove()
-                                onDoubleClicked: acrylic.toggleMaximizeWindow()
-                            }
+                        CastorIconButton {
+                            visible: layoutStore.sidebarCollapsed
+                            objectName: "btn_expand_sidebar"
+                            accessibleName: "Expand Sidebar"
+                            iconName: "panelLeftOpen"
+                            onClicked: layoutStore.sidebarCollapsed = false
+                        }
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 14
-                                spacing: 10
+                        Repeater {
+                            model: layoutStore.tabs
+                            delegate: Rectangle {
+                                id: tabPill
+                                required property var modelData
+                                readonly property bool isActive: modelData.id === layoutStore.activeTabId
+                                objectName: "tab_" + modelData.id
+                                Accessible.role: Accessible.PageTab
+                                Accessible.name: modelData.title
 
-                                Rectangle {
-                                    width: 28; height: 28; radius: 6
-                                    color: backMa.containsMouse ? Theme.btnHover : "transparent"
-                                    VectorIcon {
-                                        anchors.centerIn: parent
-                                        width: 15; height: 15
-                                        name: "back"
-                                        color: Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: backMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                    }
-                                }
+                                Layout.preferredHeight: 28
+                                implicitWidth: tabRow.implicitWidth + 16
+                                radius: Theme.radiusControl
+                                color: isActive ? Theme.centerBg
+                                                : (tabMa.containsMouse ? Theme.btnHover : "transparent")
+                                border.width: isActive ? 1 : 0
+                                border.color: Theme.border
 
-                                VectorIcon {
-                                    width: 15; height: 15
-                                    name: "branch"
-                                    color: Theme.textSecondary
-                                }
-
-                                Text {
-                                    objectName: "workspace_title"
-                                    text: agentBridge.workspaceName
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textPrimary
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                // "+ New Task" button
-                                Rectangle {
-                                    objectName: "btn_new_task"
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: "New Task"
-                                    height: 30
-                                    implicitWidth: newTaskRow.implicitWidth + 20
-                                    radius: 7
-                                    color: newTaskMa.containsMouse ? Theme.btnHover : Theme.btnBg
-                                    border.width: 1
-                                    border.color: Theme.btnBorder
-
-                                    RowLayout {
-                                        id: newTaskRow
-                                        anchors.centerIn: parent
-                                        spacing: 5
-                                        VectorIcon { width: 12; height: 12; name: "plus"; color: Theme.textPrimary }
-                                        Text {
-                                            text: "New Task"
-                                            font.pixelSize: 12
-                                            font.weight: Font.Medium
-                                            color: Theme.textPrimary
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: newTaskMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: agentBridge.startNewTask()
-                                    }
-                                }
-
-                                // "</> Code" toggle Markdown / Doc pane button
-                                Rectangle {
-                                    objectName: "btn_toggle_code"
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: "Code"
-                                    height: 30
-                                    implicitWidth: codeBtnRow.implicitWidth + 20
-                                    radius: 7
-                                    color: codeBtnMa.containsMouse
-                                           ? Theme.btnHover
-                                           : (mainWindow.showMarkdownPane ? Theme.userBubbleBg : Theme.btnBg)
-                                    border.width: 1
-                                    border.color: Theme.btnBorder
-
-                                    RowLayout {
-                                        id: codeBtnRow
-                                        anchors.centerIn: parent
-                                        spacing: 6
-                                        VectorIcon { width: 13; height: 13; name: "code"; color: Theme.textPrimary }
-                                        Text {
-                                            text: "Code"
-                                            font.pixelSize: 12
-                                            font.weight: Font.Medium
-                                            color: Theme.textPrimary
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: codeBtnMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: mainWindow.showMarkdownPane = !mainWindow.showMarkdownPane
-                                    }
-                                }
-
-                                // Light / Dark theme toggle
-                                Rectangle {
-                                    objectName: "btn_toggle_theme"
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: "Toggle Theme"
-                                    width: 30; height: 30; radius: 7
-                                    color: themeMa.containsMouse ? Theme.btnHover : "transparent"
+                                RowLayout {
+                                    id: tabRow
+                                    anchors.centerIn: parent
+                                    spacing: 6
 
                                     VectorIcon {
-                                        anchors.centerIn: parent
-                                        width: 14; height: 14
-                                        name: Theme.dark ? "sun" : "moon"
-                                        color: Theme.textSecondary
+                                        width: 12
+                                        height: 12
+                                        name: tabPill.modelData.icon || "layoutGrid"
+                                        color: tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
                                     }
 
-                                    MouseArea {
-                                        id: themeMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            Theme.dark = !Theme.dark
-                                            acrylic.darkMode = Theme.dark
-                                            agentBridge.darkMode = Theme.dark
-                                        }
+                                    Text {
+                                        text: tabPill.modelData.title
+                                        font.pixelSize: 12
+                                        font.weight: tabPill.isActive ? Font.Medium : Font.Normal
+                                        color: tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    CastorIconButton {
+                                        visible: layoutStore.tabs.length > 1
+                                        objectName: "btn_close_tab_" + tabPill.modelData.id
+                                        accessibleName: "Close Tab " + tabPill.modelData.title
+                                        iconName: "close"
+                                        iconSize: 10
+                                        implicitWidth: 16
+                                        implicitHeight: 16
+                                        onClicked: layoutStore.closeTab(tabPill.modelData.id)
                                     }
                                 }
-                            }
 
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 1
-                                color: Theme.border
+                                MouseArea {
+                                    id: tabMa
+                                    anchors.fill: parent
+                                    z: -1
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: layoutStore.activeTabId = tabPill.modelData.id
+                                }
                             }
                         }
 
-                        // Center inner SplitView: Markdown Reader + Agent Chat
-                        SplitView {
-                            Layout.fillWidth: true
+                        CastorIconButton {
+                            objectName: "btn_term_add"
+                            accessibleName: "New Terminal"
+                            iconName: "plus"
+                            onClicked: layoutStore.addTab("terminal")
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        CastorIconButton {
+                            objectName: "btn_term_split_v"
+                            accessibleName: "Split Vertical"
+                            iconName: "splitV"
+                            onClicked: layoutStore.splitPane(layoutStore.focusedPaneId, "horizontal", "terminal")
+                        }
+
+                        CastorIconButton {
+                            objectName: "btn_term_split_h"
+                            accessibleName: "Split Horizontal"
+                            iconName: "splitH"
+                            onClicked: layoutStore.splitPane(layoutStore.focusedPaneId, "vertical", "terminal")
+                        }
+
+                        CastorDivider {
+                            vertical: true
                             Layout.fillHeight: true
-                            orientation: Qt.Horizontal
+                            Layout.leftMargin: 4
+                        }
 
-                            handle: Rectangle {
-                                implicitWidth: 1
-                                color: SplitHandle.pressed ? Theme.accent
-                                                           : (SplitHandle.hovered ? Theme.accent : Theme.border)
+                        // Native-feel Win11 frameless window controls
+                        Row {
+                            Layout.fillHeight: true
+                            spacing: 0
+
+                            CastorIconButton {
+                                objectName: "btn_win_minimize"
+                                accessibleName: "Minimize Window"
+                                iconName: "minimize"
+                                iconSize: 11
+                                strokeWidth: 1.4
+                                width: 40
+                                height: parent.height
+                                radius: 0
+                                onClicked: acrylic.minimizeWindow()
                             }
 
-                            MarkdownPane {
-                                objectName: "markdown_pane"
-                                visible: mainWindow.showMarkdownPane
-                                SplitView.preferredWidth: centerWorkspace.width * 0.47
-                                SplitView.minimumWidth: 220
-                                onCloseRequested: mainWindow.showMarkdownPane = false
+                            CastorIconButton {
+                                objectName: "btn_win_maximize"
+                                accessibleName: "Toggle Maximize"
+                                iconName: acrylic.maximized ? "restore" : "maximize"
+                                iconSize: 10
+                                strokeWidth: 1.4
+                                width: 40
+                                height: parent.height
+                                radius: 0
+                                onClicked: acrylic.toggleMaximizeWindow()
                             }
 
-                            AgentChatPane {
-                                objectName: "chat_pane"
-                                SplitView.fillWidth: true
-                                SplitView.minimumWidth: 260
+                            CastorIconButton {
+                                objectName: "btn_win_close"
+                                accessibleName: "Close Window"
+                                iconName: "close"
+                                iconSize: 11
+                                strokeWidth: 1.5
+                                danger: true
+                                width: 42
+                                height: parent.height
+                                radius: 0
+                                onClicked: acrylic.closeWindow()
                             }
                         }
                     }
+
+                    CastorDivider {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                    }
                 }
 
-                // Zone 3: Right Dark Frosted Acrylic Real GPU Terminal Panel
-                TerminalPanel {
-                    id: terminalPanel
-                    objectName: "terminal_panel"
-                    SplitView.preferredWidth: Math.max(320, Math.round(mainWindow.width * 0.34))
-                    SplitView.minimumWidth: 260
+                // Active Tab Recursive Split Tree (rebuilds cleanly on layout revision)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    SplitNodeView {
+                        anchors.fill: parent
+                        nodeData: layoutStore.activeTabRoot
+                    }
                 }
             }
         }

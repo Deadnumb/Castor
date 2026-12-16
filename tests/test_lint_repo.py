@@ -61,11 +61,17 @@ class TestLintRepo(unittest.TestCase):
             "resources/qml/panels/Good.qml": (
                 'import QtQuick\n'
                 'import Castor 1.0\n'
+                'import "../ui"\n'
                 'Rectangle {\n'
                 '    objectName: "btn_ok"\n'
                 '    Accessible.role: Accessible.Button\n'
                 '    Accessible.name: "OK"\n'
                 '    color: Theme.bg\n'
+                '    CastorIconButton {\n'
+                '        objectName: "btn_plus"\n'
+                '        accessibleName: "Add"\n'
+                '        onClicked: console.log(1)\n'
+                '    }\n'
                 '    MouseArea {\n'
                 '        onClicked: {\n'
                 '            console.log(1)\n'
@@ -75,6 +81,19 @@ class TestLintRepo(unittest.TestCase):
             ),
         })
         self.assertEqual(v, [])
+
+    def test_catches_unlabeled_castor_ui_control(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/panels/BadUi.qml": (
+                'import QtQuick\n'
+                'import "../ui"\n'
+                'CastorIconButton {\n'
+                '    iconName: "plus"\n'
+                '    onClicked: console.log(1)\n'
+                '}\n'
+            ),
+        })
+        self.assertTrue(any("[qml-a11y]" in x and "accessibleName" in x for x in v), v)
 
 
 if __name__ == "__main__":

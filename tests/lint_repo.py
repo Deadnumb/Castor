@@ -93,8 +93,16 @@ def iter_files(root: Path) -> Iterable[Path]:
             yield path
 
 
-def enclosing_qml_block(lines: list[str], target_idx: int) -> str:
-    """Return text of the QML block immediately enclosing the MouseArea at target_idx."""
+CASTOR_UI_CONTROLS = ("CastorIconButton", "CastorButton", "CastorTreeRow")
+
+
+def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]:
+    """Ensure interactive QML blocks expose objectName + accessible naming."""
+    violations: list[str] = []
+    in_ui_kit = "resources/qml/ui/" in rel or "resources/qml/components/" in rel
+    if in_ui_kit:
+        return violations
+
     def find_enclosing_brace(start_line: int, start_col: int | None) -> tuple[int, int]:
         depth = 0
         for i in range(start_line, -1, -1):
@@ -111,36 +119,35 @@ def enclosing_qml_block(lines: list[str], target_idx: int) -> str:
                     depth -= 1
         return 0, 0
 
-    m = MOUSE_AREA_CLICK_RE.search(strip_line_comment(lines[target_idx]))
-    click_col = m.start() if m else None
-    ma_line, ma_col = find_enclosing_brace(target_idx, click_col)
-    parent_line, _ = find_enclosing_brace(ma_line, ma_col)
-    return "\n".join(strip_line_comment(l) for l in lines[parent_line : target_idx + 3])
-
-
-def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]:
-    """Ensure interactive QML blocks with MouseArea.onClicked expose objectName + Accessible.name."""
-    violations: list[str] = []
-    in_ui_kit = "resources/qml/ui/" in rel or "resources/qml/components/" in rel
-    if in_ui_kit:
-        return violations
-
     for idx, raw in enumerate(lines):
         code = strip_line_comment(raw)
-        if not MOUSE_AREA_CLICK_RE.search(code):
+        m = MOUSE_AREA_CLICK_RE.search(code)
+        if not m:
             continue
-        window_text = enclosing_qml_block(lines, idx)
-        has_obj = bool(re.search(r"\bobjectName\s*:", window_text))
-        has_acc = bool(re.search(r"\bAccessible\.name\s*:", window_text))
+
+        open_line, open_col = find_enclosing_brace(idx, m.start())
+        header = strip_line_comment(lines[open_line])[:open_col].strip()
+        is_castor_control = any(header.endswith(ctrl) for ctrl in CASTOR_UI_CONTROLS)
+
+        if is_castor_control:
+            block = "\n".join(strip_line_comment(l) for l in lines[open_line : idx + 3])
+            has_obj = bool(re.search(r"\bobjectName\s*:", block))
+            has_acc = bool(re.search(r"\b(accessibleName|Accessible\.name|text|label)\s*:", block))
+        else:
+            parent_line, _ = find_enclosing_brace(open_line, open_col)
+            block = "\n".join(strip_line_comment(l) for l in lines[parent_line : idx + 3])
+            has_obj = bool(re.search(r"\bobjectName\s*:", block))
+            has_acc = bool(re.search(r"\bAccessible\.name\s*:", block))
+
         if not has_obj or not has_acc:
             missing = []
             if not has_obj:
                 missing.append("objectName")
             if not has_acc:
-                missing.append("Accessible.name")
+                missing.append("accessibleName" if is_castor_control else "Accessible.name")
             violations.append(
-                f"{rel}:{idx + 1} [qml-a11y] Interactive MouseArea missing {', '.join(missing)}; "
-                f"add objectName and Accessible.role/Accessible.name or use a control from resources/qml/ui/."
+                f"{rel}:{idx + 1} [qml-a11y] Interactive control missing {', '.join(missing)}; "
+                f"add objectName and Accessible.name (or accessibleName/text/label on resources/qml/ui/ controls)."
             )
     return violations
 

@@ -1,4 +1,5 @@
 #include "agents/agent_bridge.h"
+#include "core/workspace_layout.h"
 #include "platform/win_acrylic.h"
 #include "terminal/pty_process.h"
 #include "terminal/terminal_buffer.h"
@@ -168,8 +169,9 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/Theme.qml")), "Castor", 1, 0, "Theme");
 
     WinAcrylicController acrylic;
-    AgentBridge agentBridge;
+    AgentBridge agentBridge(dataDir);
     TerminalProfile terminalPrefs(dataDir);
+    WorkspaceLayoutStore layoutStore(dataDir);
     if (!workDir.isEmpty() && QDir(workDir).exists()) {
         agentBridge.setWorkspacePath(workDir);
     }
@@ -179,6 +181,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("acrylic"), &acrylic);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
     engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);
+    engine.rootContext()->setContextProperty(QStringLiteral("layoutStore"), &layoutStore);
     engine.rootContext()->setContextProperty(QStringLiteral("castorHeadlessCheck"), checkQmlOnly);
     engine.rootContext()->setContextProperty(QStringLiteral("castorVerifyOffscreen"), verifyOffscreen);
 

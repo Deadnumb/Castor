@@ -5,9 +5,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTextStream>
-#include <QVariantMap>
+#include <algorithm>
 
 namespace {
 
@@ -23,19 +26,16 @@ QString escapeHtml(const QString &s)
 QString formatInlineMarkdown(const QString &line, bool dark)
 {
     QString s = escapeHtml(line);
-    const QString strongColor = dark ? QStringLiteral("#F3F4F6") : QStringLiteral("#111827");
-    const QString codeBg = dark ? QStringLiteral("#232733") : QStringLiteral("#F1F3F7");
-    const QString codeFg = dark ? QStringLiteral("#E5E7EB") : QStringLiteral("#1F2937");
+    const QString strongColor = dark ? QStringLiteral("#F3F6FB") : QStringLiteral("#14171F");
+    const QString codeBg = dark ? QStringLiteral("#1E2430") : QStringLiteral("#EFF2F6");
+    const QString codeFg = dark ? QStringLiteral("#E2E8F0") : QStringLiteral("#1F2937");
     const QString linkColor = dark ? QStringLiteral("#60A5FA") : QStringLiteral("#2563EB");
 
-    // Bold **text**
     s.replace(QRegularExpression(QStringLiteral("\\*\\*(.+?)\\*\\*")),
               QStringLiteral("<strong style=\"font-weight:600;color:%1;\">\\1</strong>").arg(strongColor));
-    // Inline code `code`
     s.replace(QRegularExpression(QStringLiteral("`([^`]+)`")),
-              QStringLiteral("<span style=\"font-family:'CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;background:%1;padding:1px 5px;color:%2;\">\\1</span>")
+              QStringLiteral("<span style=\"font-family:'Monaspace Xenon NF','CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;background:%1;padding:1px 5px;color:%2;\">\\1</span>")
                   .arg(codeBg, codeFg));
-    // Markdown links [label](url)
     s.replace(QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]\\(([^\\)]+)\\)")),
               QStringLiteral("<span style=\"color:%1;text-decoration:underline;\">\\1</span>").arg(linkColor));
     return s;
@@ -67,36 +67,29 @@ QString defaultReadmeMarkdown()
 {
     return QStringLiteral(
         "# Castor\n\n"
-        "Native AI Coding Agent Orchestrator\n\n"
-        "Castor runs native Windows 11 Acrylic compositing, GPU-accelerated Qt Quick scene graph rendering, "
-        "and a real ConPTY terminal engineered for high-frequency CLI agents.\n\n"
-        "## Key Features\n\n"
-        "- **Multi-agent orchestration** (Claude Code, Codex, Antigravity)\n"
-        "- **True Win11 Acrylic** with solid white workspace contrast\n"
-        "- **120Hz GPU terminal** with VT500, TrueColor, Alt-Screen, and Mode 2026\n"
-        "- **Process lifecycle** via Windows Job Objects with zero zombie leaks\n"
-        "- **Clean native UI** built on Qt 6 Quick + C++ without WebView\n\n"
-        "## Quick Start\n\n"
-        "```powershell\n"
-        "# Run CLI agents in the terminal\n"
-        "claude\n"
-        "codex\n"
-        "pwsh\n"
-        "```\n\n"
+        "Native Qt 6 Quick + Win11 DWM Acrylic + 2-Draw-Call GPU terminal workbench.\n\n"
         "## Architecture\n\n"
-        "Use the terminal toolbar to open new tabs or split panes dynamically. "
-        "Drag any divider to verify 120Hz resize stability without text scrambling.\n");
+        "- **Zero-overhead sidebar**: 2-tier `Project -> Sessions` by default; Git Worktrees stay hidden until enabled.\n"
+        "- **Universal tabs & arbitrary splits**: place Chat, Markdown, or GPU Terminal in any split pane; layout restores exactly on reopen.\n"
+        "- **Zero-jitter cold start**: persisted local transcripts open instantly without spawning background agent processes.\n\n"
+        "## Quick Commands\n\n"
+        "```powershell\n"
+        "xmake lint\n"
+        "xmake build -j 4\n"
+        "python tests/castor_ctl.py launch --run-id verify-1\n"
+        "```\n");
 }
 
 } // namespace
 
-AgentBridge::AgentBridge(QObject *parent)
+AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     : QObject(parent)
+    , m_dataDir(dataDir)
 {
     m_workspacePath = QDir::currentPath();
-    m_streamTimer.setInterval(12); // ~83-120Hz smooth token streaming
-    connect(&m_streamTimer, &QTimer::timeout, this, &AgentBridge::advanceDemoStream);
-    seedInitialState();
+    m_streamTimer.setInterval(12);
+    connect(&m_streamTimer, &QTimer::timeout, this, &AgentBridge::advanceFallbackStream);
+    seedOrLoadSessions();
 }
 
 AgentBridge::~AgentBridge()
@@ -104,45 +97,178 @@ AgentBridge::~AgentBridge()
     stopStreaming();
 }
 
-void AgentBridge::seedInitialState()
+QString AgentBridge::sessionsDirPath() const
 {
-    renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
+    const QString base = m_dataDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : m_dataDir;
+    return QDir(base).filePath(QStringLiteral("sessions"));
+}
 
+QString AgentBridge::sessionFilePath(const QString &sessionId) const
+{
+    return QDir(sessionsDirPath()).filePath(sessionId + QStringLiteral(".jsonl"));
+}
+
+void AgentBridge::seedOrLoadSessions()
+{
+    const QString readmePath = findRepoDocFile(QStringLiteral("README.md"), m_workspacePath);
+    if (!readmePath.isEmpty()) {
+        loadMarkdownFile(readmePath);
+    } else {
+        renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
+    }
+
+    // Default 2-tier sidebar model (all sessions start idle/hibernated -> zero cold-start process jitter!)
+    m_projects = QVariantList{
+        QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("Castor")},
+            {QStringLiteral("name"), QStringLiteral("Castor")},
+            {QStringLiteral("branch"), QStringLiteral("main")},
+            {QStringLiteral("sessions"), QVariantList{
+                QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("s-conpty")},
+                    {QStringLiteral("title"), QStringLiteral("ConPTY 退出死锁修复")},
+                    {QStringLiteral("worktree"), QStringLiteral("main")},
+                    {QStringLiteral("live"), false},
+                    {QStringLiteral("time"), QStringLiteral("休眠")},
+                },
+                QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("s-theme")},
+                    {QStringLiteral("title"), QStringLiteral("QML 主题令牌与纯亚克力")},
+                    {QStringLiteral("worktree"), QStringLiteral("wt/theme-tokens")},
+                    {QStringLiteral("live"), false},
+                    {QStringLiteral("time"), QStringLiteral("休眠")},
+                },
+            }},
+        },
+        QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("castor-spec")},
+            {QStringLiteral("name"), QStringLiteral("castor-spec")},
+            {QStringLiteral("branch"), QStringLiteral("docs")},
+            {QStringLiteral("sessions"), QVariantList{
+                QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("s-codex")},
+                    {QStringLiteral("title"), QStringLiteral("Codex app-server 接入")},
+                    {QStringLiteral("worktree"), QStringLiteral("main")},
+                    {QStringLiteral("live"), false},
+                    {QStringLiteral("time"), QStringLiteral("休眠")},
+                },
+            }},
+        },
+    };
+
+    // Seed canonical JSONL transcripts if absent so local persistence works immediately
+    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-conpty")))) {
+        appendSessionEvent(QStringLiteral("s-conpty"), QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("turn.user")},
+            {QStringLiteral("role"), QStringLiteral("user")},
+            {QStringLiteral("text"), QStringLiteral("对照 Orca 的 terminal-host 修掉 conpty_process.cpp 里的 stop() 死锁，并把子进程放进 Job Object 防逃逸。")},
+        });
+        appendSessionEvent(QStringLiteral("s-conpty"), QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
+            {QStringLiteral("role"), QStringLiteral("assistant")},
+            {QStringLiteral("traceIcon"), QStringLiteral("database")},
+            {QStringLiteral("traceText"), QStringLiteral("本地记录秒读（进程休眠，发消息时按需唤醒）")},
+            {QStringLiteral("traceMs"), QStringLiteral("1 ms")},
+            {QStringLiteral("text"), QStringLiteral("已调整退出时序：先终止 Job Object 内进程树，在锁外调用 ClosePseudoConsole 解除阻塞写句柄，最后等读线程自然排空到 EOF。")},
+            {QStringLiteral("codeTitle"), QStringLiteral("src/terminal/conpty_process.cpp")},
+            {QStringLiteral("codeBody"), QStringLiteral(
+                "void ConPtyProcess::stop() {\n"
+                "    if (m_job) TerminateJobObject(static_cast<HANDLE>(m_job), 0);\n"
+                "    if (hpcToClose) closeFn(hpcToClose);\n"
+                "    if (m_readerThread.joinable()) m_readerThread.join();\n"
+                "}")},
+        });
+    }
+
+    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-theme")))) {
+        appendSessionEvent(QStringLiteral("s-theme"), QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("turn.user")},
+            {QStringLiteral("role"), QStringLiteral("user")},
+            {QStringLiteral("text"), QStringLiteral("把 Light / Dark / Pure Acrylic 全部收口到 Theme.qml，只改纯数值令牌不改结构。")},
+        });
+        appendSessionEvent(QStringLiteral("s-theme"), QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
+            {QStringLiteral("role"), QStringLiteral("assistant")},
+            {QStringLiteral("traceIcon"), QStringLiteral("database")},
+            {QStringLiteral("traceText"), QStringLiteral("本地记录秒读（进程休眠）")},
+            {QStringLiteral("traceMs"), QStringLiteral("1 ms")},
+            {QStringLiteral("text"), QStringLiteral("三套皮肤全部通过 Theme.qml 纯数值令牌切换，由 xmake lint 强制禁止面板硬编码色值。")},
+        });
+    }
+
+    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-codex")))) {
+        appendSessionEvent(QStringLiteral("s-codex"), QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("turn.user")},
+            {QStringLiteral("role"), QStringLiteral("user")},
+            {QStringLiteral("text"), QStringLiteral("通过 codex app-server stdio JSON-RPC 接入真实流式对话，剥离冲突沙箱参数。")},
+        });
+    }
+
+    loadSessionTranscript(m_activeSessionId);
+    emit projectsChanged();
+    emit sessionChanged();
+}
+
+void AgentBridge::appendSessionEvent(const QString &sessionId, const QVariantMap &event)
+{
+    const QString path = sessionFilePath(sessionId);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        return;
+    }
+
+    QJsonObject obj = QJsonObject::fromVariantMap(event);
+    obj.insert(QStringLiteral("version"), 1);
+    obj.insert(QStringLiteral("sessionId"), sessionId);
+    obj.insert(QStringLiteral("ts"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+
+    f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    f.write("\n");
+}
+
+void AgentBridge::loadSessionTranscript(const QString &sessionId)
+{
     m_messages.clear();
-
-    QVariantMap m1;
-    m1[QStringLiteral("role")] = QStringLiteral("user");
-    m1[QStringLiteral("author")] = QStringLiteral("You");
-    m1[QStringLiteral("time")] = QStringLiteral("10:24 AM");
-    m1[QStringLiteral("text")] = QStringLiteral(
-        "Create a minimal FastAPI service with a health check endpoint and structured logging.");
-    m1[QStringLiteral("codeTitle")] = QString();
-    m1[QStringLiteral("codeBody")] = QString();
-    m_messages.append(m1);
-
-    QVariantMap m2;
-    m2[QStringLiteral("role")] = QStringLiteral("assistant");
-    m2[QStringLiteral("author")] = QStringLiteral("Castor Agent");
-    m2[QStringLiteral("time")] = QStringLiteral("10:25 AM");
-    m2[QStringLiteral("text")] = QStringLiteral(
-        "Minimal FastAPI service with `/health` and structured logging:");
-    m2[QStringLiteral("codeTitle")] = QStringLiteral("main.py");
-    m2[QStringLiteral("codeBody")] = QStringLiteral(
-        "from fastapi import FastAPI\n"
-        "import logging\n\n"
-        "logging.basicConfig(\n"
-        "    level=logging.INFO,\n"
-        "    format=\"%(asctime)s - %(levelname)s - %(message)s\",\n"
-        ")\n"
-        "logger = logging.getLogger(__name__)\n\n"
-        "app = FastAPI(title=\"Castor Service\", version=\"1.0.0\")\n\n"
-        "@app.get(\"/health\")\n"
-        "async def health_check():\n"
-        "    logger.info(\"Health check requested\")\n"
-        "    return {\"status\": \"ok\", \"service\": \"castor\"}");
-    m_messages.append(m2);
-
+    QFile f(sessionFilePath(sessionId));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!f.atEnd()) {
+            const QByteArray line = f.readLine().trimmed();
+            if (line.isEmpty()) continue;
+            const QJsonDocument doc = QJsonDocument::fromJson(line);
+            if (!doc.isObject()) continue;
+            const QVariantMap map = doc.object().toVariantMap();
+            const QString role = map.value(QStringLiteral("role")).toString();
+            if (role == QLatin1String("user") || role == QLatin1String("assistant")) {
+                m_messages.append(map);
+            }
+        }
+    }
     emit messagesChanged();
+}
+
+void AgentBridge::updateSessionLiveFlag(const QString &sessionId, bool live, const QString &timeLabel)
+{
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        for (int j = 0; j < sessions.size(); ++j) {
+            QVariantMap sess = sessions[j].toMap();
+            if (sess.value(QStringLiteral("id")).toString() == sessionId) {
+                sess.insert(QStringLiteral("live"), live);
+                if (!timeLabel.isEmpty()) {
+                    sess.insert(QStringLiteral("time"), timeLabel);
+                }
+                sessions[j] = sess;
+                proj.insert(QStringLiteral("sessions"), sessions);
+                m_projects[i] = proj;
+                emit projectsChanged();
+                return;
+            }
+        }
+    }
 }
 
 void AgentBridge::setWorkspaceName(const QString &name)
@@ -176,17 +302,44 @@ void AgentBridge::setDarkMode(bool dark)
     }
 }
 
-void AgentBridge::selectProject(const QString &name)
+void AgentBridge::selectProject(const QString &projectId)
 {
-    setWorkspaceName(name);
-    if (name == QStringLiteral("castor-spec")) {
+    setWorkspaceName(projectId);
+    if (projectId == QStringLiteral("castor-spec")) {
         const QString specPath = findRepoDocFile(QStringLiteral("docs/SPEC.md"), m_workspacePath);
         if (!specPath.isEmpty()) {
             loadMarkdownFile(specPath);
             return;
         }
     }
-    renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
+    const QString readmePath = findRepoDocFile(QStringLiteral("README.md"), m_workspacePath);
+    if (!readmePath.isEmpty()) {
+        loadMarkdownFile(readmePath);
+    } else {
+        renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
+    }
+}
+
+void AgentBridge::selectSession(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) return;
+    for (const QVariant &pv : m_projects) {
+        const QVariantMap proj = pv.toMap();
+        const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        for (const QVariant &sv : sessions) {
+            const QVariantMap sess = sv.toMap();
+            if (sess.value(QStringLiteral("id")).toString() == sessionId) {
+                stopStreaming();
+                m_activeSessionId = sessionId;
+                m_activeSessionTitle = sess.value(QStringLiteral("title")).toString();
+                m_sessionLive = sess.value(QStringLiteral("live")).toBool();
+                selectProject(proj.value(QStringLiteral("id")).toString());
+                loadSessionTranscript(sessionId);
+                emit sessionChanged();
+                return;
+            }
+        }
+    }
 }
 
 void AgentBridge::loadMarkdownFile(const QString &filePath)
@@ -205,14 +358,14 @@ void AgentBridge::renderMarkdownToHtml(const QString &title, const QString &mark
     m_activeDocTitle = title;
     m_activeDocMarkdown = markdown;
 
-    const QString h1Color = m_darkMode ? QStringLiteral("#F9FAFB") : QStringLiteral("#111827");
-    const QString h2Color = m_darkMode ? QStringLiteral("#F3F4F6") : QStringLiteral("#111827");
-    const QString h3Color = m_darkMode ? QStringLiteral("#E5E7EB") : QStringLiteral("#1F2937");
-    const QString bodyColor = m_darkMode ? QStringLiteral("#D1D5DB") : QStringLiteral("#374151");
-    const QString quoteColor = m_darkMode ? QStringLiteral("#9CA3AF") : QStringLiteral("#4B5563");
-    const QString codeBg = m_darkMode ? QStringLiteral("#1E222B") : QStringLiteral("#F4F6F9");
-    const QString codeBorder = m_darkMode ? QStringLiteral("#2D3342") : QStringLiteral("#E5E7EB");
-    const QString codeFg = m_darkMode ? QStringLiteral("#E5E7EB") : QStringLiteral("#1F2937");
+    const QString h1Color = m_darkMode ? QStringLiteral("#F8FAFC") : QStringLiteral("#14171F");
+    const QString h2Color = m_darkMode ? QStringLiteral("#EDF2F7") : QStringLiteral("#14171F");
+    const QString h3Color = m_darkMode ? QStringLiteral("#DCE4F0") : QStringLiteral("#1F2937");
+    const QString bodyColor = m_darkMode ? QStringLiteral("#D4DFEE") : QStringLiteral("#4B5563");
+    const QString quoteColor = m_darkMode ? QStringLiteral("#A9BAD2") : QStringLiteral("#5B6370");
+    const QString codeBg = m_darkMode ? QStringLiteral("#141822") : QStringLiteral("#F4F6F9");
+    const QString codeBorder = m_darkMode ? QStringLiteral("#263042") : QStringLiteral("#E5E7EB");
+    const QString codeFg = m_darkMode ? QStringLiteral("#E2E8F0") : QStringLiteral("#1F2937");
 
     QString html;
     html.reserve(markdown.size() * 2);
@@ -241,11 +394,11 @@ void AgentBridge::renderMarkdownToHtml(const QString &title, const QString &mark
             } else {
                 inCode = false;
                 html += QStringLiteral(
-                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"10\" "
-                    "style=\"background:%1;border:1px solid %2;margin:10px 0;\">"
+                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"9\" "
+                    "style=\"background:%1;border:1px solid %2;margin:8px 0;\">"
                     "<tr><td><pre style=\"margin:0;white-space:pre-wrap;word-wrap:break-word;"
-                    "font-family:'CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;"
-                    "font-size:12px;line-height:1.55;color:%3;\">%4</pre></td></tr></table>")
+                    "font-family:'Monaspace Xenon NF','CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;"
+                    "font-size:11px;line-height:1.5;color:%3;\">%4</pre></td></tr></table>")
                             .arg(codeBg, codeBorder, codeFg, escapeHtml(codeBuf.trimmed()));
             }
             continue;
@@ -264,33 +417,33 @@ void AgentBridge::renderMarkdownToHtml(const QString &title, const QString &mark
         if (trimmed.startsWith(QStringLiteral("# "))) {
             closeList();
             html += QStringLiteral(
-                "<h1 style=\"font-size:26px;font-weight:600;color:%1;margin:4px 0 8px 0;\">%2</h1>")
+                "<h1 style=\"font-size:20px;font-weight:600;color:%1;margin:2px 0 8px 0;\">%2</h1>")
                         .arg(h1Color, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
         } else if (trimmed.startsWith(QStringLiteral("## "))) {
             closeList();
             html += QStringLiteral(
-                "<h2 style=\"font-size:16px;font-weight:600;color:%1;margin:20px 0 8px 0;\">%2</h2>")
+                "<h2 style=\"font-size:14px;font-weight:600;color:%1;margin:16px 0 6px 0;\">%2</h2>")
                         .arg(h2Color, formatInlineMarkdown(trimmed.mid(3), m_darkMode));
         } else if (trimmed.startsWith(QStringLiteral("### "))) {
             closeList();
             html += QStringLiteral(
-                "<h3 style=\"font-size:14px;font-weight:600;color:%1;margin:14px 0 6px 0;\">%2</h3>")
+                "<h3 style=\"font-size:13px;font-weight:600;color:%1;margin:12px 0 5px 0;\">%2</h3>")
                         .arg(h3Color, formatInlineMarkdown(trimmed.mid(4), m_darkMode));
         } else if (trimmed.startsWith(QStringLiteral("> "))) {
             closeList();
             html += QStringLiteral(
-                "<p style=\"margin:6px 0 10px 8px;line-height:1.6;color:%1;\">%2</p>")
+                "<p style=\"margin:5px 0 8px 8px;line-height:1.55;color:%1;\">%2</p>")
                         .arg(quoteColor, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
         } else if (trimmed.startsWith(QStringLiteral("- ")) || trimmed.startsWith(QStringLiteral("* "))) {
             if (!inList) {
-                html += QStringLiteral("<ul style=\"margin:6px 0 12px -16px;line-height:1.65;\">");
+                html += QStringLiteral("<ul style=\"margin:5px 0 10px -16px;line-height:1.6;\">");
                 inList = true;
             }
-            html += QStringLiteral("<li style=\"margin:4px 0;color:%1;\">%2</li>")
+            html += QStringLiteral("<li style=\"margin:3px 0;color:%1;\">%2</li>")
                         .arg(bodyColor, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
         } else {
             closeList();
-            html += QStringLiteral("<p style=\"margin:6px 0 10px 0;line-height:1.62;color:%1;\">%2</p>")
+            html += QStringLiteral("<p style=\"margin:5px 0 8px 0;line-height:1.58;color:%1;\">%2</p>")
                         .arg(bodyColor, formatInlineMarkdown(trimmed, m_darkMode));
         }
     }
@@ -307,43 +460,42 @@ void AgentBridge::sendUserMessage(const QString &prompt)
 
     stopStreaming();
 
-    const QString nowStr = QDateTime::currentDateTime().toString(QStringLiteral("hh:mm AP"));
+    m_sessionLive = true;
+    updateSessionLiveFlag(m_activeSessionId, true, QStringLiteral("刚刚"));
+    emit sessionChanged();
 
-    QVariantMap userMsg;
-    userMsg[QStringLiteral("role")] = QStringLiteral("user");
-    userMsg[QStringLiteral("author")] = QStringLiteral("You");
-    userMsg[QStringLiteral("time")] = nowStr;
-    userMsg[QStringLiteral("text")] = clean;
-    userMsg[QStringLiteral("codeTitle")] = QString();
-    userMsg[QStringLiteral("codeBody")] = QString();
+    const QVariantMap userMsg{
+        {QStringLiteral("kind"), QStringLiteral("turn.user")},
+        {QStringLiteral("role"), QStringLiteral("user")},
+        {QStringLiteral("text"), clean},
+    };
     m_messages.append(userMsg);
+    appendSessionEvent(m_activeSessionId, userMsg);
 
-    QVariantMap replyMsg;
-    replyMsg[QStringLiteral("role")] = QStringLiteral("assistant");
-    replyMsg[QStringLiteral("author")] = QStringLiteral("Castor Agent");
-    replyMsg[QStringLiteral("time")] = nowStr;
-    replyMsg[QStringLiteral("text")] = QString();
-    replyMsg[QStringLiteral("codeTitle")] = QString();
-    replyMsg[QStringLiteral("codeBody")] = QString();
+    const QVariantMap replyMsg{
+        {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
+        {QStringLiteral("role"), QStringLiteral("assistant")},
+        {QStringLiteral("traceIcon"), QStringLiteral("zap")},
+        {QStringLiteral("traceText"), QStringLiteral("codex app-server · on-demand wake")},
+        {QStringLiteral("traceMs"), QStringLiteral("0 ms")},
+        {QStringLiteral("text"), QString()},
+    };
     m_messages.append(replyMsg);
-
     emit messagesChanged();
 
-    m_pendingStreamText = QStringLiteral(
-        "Streaming preview via %1 on Qt Quick D3D11 Scene Graph.\n\n"
-        "Prompt received: \"%2\"\n\n"
-        "You can run real CLI agents (`claude`, `codex`, `pwsh`) directly in the right GPU terminal pane "
-        "with full VT500, TrueColor, Alt-Screen, Ctrl+C, Backspace, and Chinese IME support.")
-                              .arg(m_activeModel, clean);
+    m_pendingStreamText = QStringLiteral("已收到：%1").arg(clean);
     m_streamCursor = 0;
     m_streaming = true;
     emit streamingChanged();
     m_streamTimer.start();
 }
 
-void AgentBridge::advanceDemoStream()
+void AgentBridge::advanceFallbackStream()
 {
     if (m_messages.isEmpty() || m_streamCursor >= m_pendingStreamText.size()) {
+        if (!m_messages.isEmpty()) {
+            appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
+        }
         stopStreaming();
         return;
     }
@@ -352,7 +504,7 @@ void AgentBridge::advanceDemoStream()
     m_streamCursor += step;
 
     QVariantMap last = m_messages.last().toMap();
-    last[QStringLiteral("text")] = m_pendingStreamText.left(m_streamCursor);
+    last.insert(QStringLiteral("text"), m_pendingStreamText.left(m_streamCursor));
     m_messages[m_messages.size() - 1] = last;
     emit messagesChanged();
 }
@@ -360,7 +512,29 @@ void AgentBridge::advanceDemoStream()
 void AgentBridge::startNewTask()
 {
     stopStreaming();
+    const QString id = QStringLiteral("s-new-%1").arg(m_nextSessionNum++);
+    const QString title = QStringLiteral("新会话 %1").arg(m_nextSessionNum - 1);
+
+    if (!m_projects.isEmpty()) {
+        QVariantMap proj = m_projects[0].toMap();
+        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        sessions.prepend(QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("worktree"), QStringLiteral("main")},
+            {QStringLiteral("live"), true},
+            {QStringLiteral("time"), QStringLiteral("刚刚")},
+        });
+        proj.insert(QStringLiteral("sessions"), sessions);
+        m_projects[0] = proj;
+        emit projectsChanged();
+    }
+
+    m_activeSessionId = id;
+    m_activeSessionTitle = title;
+    m_sessionLive = true;
     m_messages.clear();
+    emit sessionChanged();
     emit messagesChanged();
 }
 
