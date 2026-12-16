@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/workspace-layout.v1.schema.json",
+  "title": "CastorWorkspaceLayout",
+  "description": "Persisted exact workspace state: universal tabs with arbitrary recursive binary splits (zero preset layouts).",
+  "type": "object",
+  "required": ["version", "skin", "worktreesEnabled", "activeTabId", "tabs"],
+  "properties": {
+    "version": { "const": 1 },
+    "skin": { "enum": ["light", "dark", "pure"] },
+    "sidebarCollapsed": { "type": "boolean", "default": false },
+    "worktreesEnabled": { "type": "boolean", "default": false },
+    "activeProjectId": { "type": "string" },
+    "activeSessionId": { "type": "string" },
+    "activeTabId": { "type": "string" },
+    "tabs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "root"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "icon": { "type": "string" },
+          "root": { "$ref": "#/$defs/layoutNode" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "layoutNode": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "id", "kind"],
+          "properties": {
+            "type": { "const": "pane" },
+            "id": { "type": "string" },
+            "kind": { "enum": ["chat", "terminal", "markdown", "diff"] },
+            "title": { "type": "string" },
+            "resource": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "orientation", "ratio", "first", "second"],
+          "properties": {
+            "type": { "const": "split" },
+            "orientation": { "enum": ["horizontal", "vertical"] },
+            "ratio": { "type": "number", "minimum": 0.1, "maximum": 0.9 },
+            "first": { "$ref": "#/$defs/layoutNode" },
+            "second": { "$ref": "#/$defs/layoutNode" }
+          }
+        }
+      ]
+    }
+  }
+}

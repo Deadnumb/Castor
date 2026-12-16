@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/session-event.v1.schema.json",
+  "title": "CastorCanonicalSessionEvent",
+  "description": "Append-only canonical event log shared across Desktop (Qt/C++20), Android (Kotlin), and iOS (Swift).",
+  "type": "object",
+  "required": ["version", "sessionId", "seq", "ts", "kind"],
+  "properties": {
+    "version": { "const": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "projectPath": { "type": "string" },
+    "provider": { "enum": ["codex", "claude", "acp", "terminal"] },
+    "threadId": { "type": "string" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "ts": { "type": "string", "format": "date-time" },
+    "kind": {
+      "enum": [
+        "session.created",
+        "turn.user",
+        "turn.assistant.delta",
+        "turn.assistant.completed",
+        "tool.started",
+        "tool.completed",
+        "turn.error",
+        "session.hibernated"
+      ]
+    },
+    "role": { "enum": ["user", "assistant", "tool", "system"] },
+    "text": { "type": "string" },
+    "codeTitle": { "type": "string" },
+    "codeBody": { "type": "string" },
+    "toolName": { "type": "string" },
+    "durationMs": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

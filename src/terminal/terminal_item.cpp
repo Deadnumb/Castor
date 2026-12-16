@@ -324,7 +324,7 @@ int xtermModifierParam(Qt::KeyboardModifiers mods)
 TerminalItem::TerminalItem(QQuickItem *parent)
     : QQuickItem(parent)
     , m_buffer(std::make_unique<TerminalBuffer>(80, 24))
-    , m_pty(std::make_unique<ConPtyProcess>())
+    , m_pty(createPlatformPty())
 {
     setFlag(ItemHasContents, true);
     setFlag(ItemAcceptsInputMethod, true);

@@ -4,6 +4,11 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <algorithm>
+#include <cwctype>
+#include <map>
+#include <string>
+#include <utility>
 #include <vector>
 
 #ifdef Q_OS_WIN
@@ -23,19 +28,30 @@ struct ConPtyApi {
     ResizePseudoConsoleFn resize = nullptr;
     ClosePseudoConsoleFn close = nullptr;
     HMODULE module = nullptr;
+    bool usesConptyRelease = false;
 };
 
 ConPtyApi loadConPtyApi()
 {
     ConPtyApi api{};
-    // Prefer bundled conpty.dll alongside exe if present (newer OpenConsole), else kernel32.dll
     const QString bundledPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("conpty.dll"));
     if (QFileInfo::exists(bundledPath)) {
         HMODULE mod = LoadLibraryW(reinterpret_cast<LPCWSTR>(bundledPath.utf16()));
         if (mod) {
-            api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "CreatePseudoConsole"));
-            api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
-            api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+            api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "ConptyCreatePseudoConsole"));
+            if (!api.create) {
+                api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "CreatePseudoConsole"));
+            }
+            api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ConptyResizePseudoConsole"));
+            if (!api.resize) {
+                api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
+            }
+            api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
+            if (api.close) {
+                api.usesConptyRelease = true;
+            } else {
+                api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+            }
             if (api.create && api.resize && api.close) {
                 api.module = mod;
                 return api;
@@ -69,8 +85,78 @@ QString resolveDefaultShell(const QString &requested)
     return QStringLiteral("cmd.exe");
 }
 
+std::wstring toUpperInvariant(const std::wstring &s)
+{
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t ch : s) {
+        out.push_back(static_cast<wchar_t>(std::towupper(ch)));
+    }
+    return out;
+}
+
+// Build a sorted, case-insensitive deduplicated UTF-16 environment block so child
+// processes receive clean terminal hints without mutating Castor's global process env.
+std::vector<wchar_t> buildChildEnvironmentBlock(const QMap<QString, QString> &extraEnv)
+{
+    std::map<std::wstring, std::pair<std::wstring, std::wstring>> merged;
+
+    if (LPWCH envStrings = GetEnvironmentStringsW()) {
+        const wchar_t *p = envStrings;
+        while (*p != L'\0') {
+            std::wstring entry(p);
+            p += entry.size() + 1;
+            const size_t eq = entry.find(L'=');
+            if (eq == std::wstring::npos || eq == 0) {
+                continue;
+            }
+            std::wstring key = entry.substr(0, eq);
+            std::wstring val = entry.substr(eq + 1);
+            std::wstring upperKey = toUpperInvariant(key);
+            merged[std::move(upperKey)] = {std::move(key), std::move(val)};
+        }
+        FreeEnvironmentStringsW(envStrings);
+    }
+
+    auto setVar = [&merged](const std::wstring &k, const std::wstring &v) {
+        merged[toUpperInvariant(k)] = {k, v};
+    };
+
+    setVar(L"TERM", L"xterm-256color");
+    setVar(L"COLORTERM", L"truecolor");
+    setVar(L"TERM_PROGRAM", L"Castor");
+    setVar(L"FORCE_COLOR", L"1");
+
+    for (auto it = extraEnv.cbegin(); it != extraEnv.cend(); ++it) {
+        if (!it.key().isEmpty()) {
+            setVar(it.key().toStdWString(), it.value().toStdWString());
+        }
+    }
+
+    std::vector<wchar_t> block;
+    block.reserve(8192);
+    for (const auto &kv : merged) {
+        const std::wstring &key = kv.second.first;
+        const std::wstring &val = kv.second.second;
+        block.insert(block.end(), key.begin(), key.end());
+        block.push_back(L'=');
+        block.insert(block.end(), val.begin(), val.end());
+        block.push_back(L'\0');
+    }
+    if (block.empty()) {
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+    return block;
+}
+
 } // namespace
 #endif
+
+std::unique_ptr<PtyProcess> createPlatformPty()
+{
+    return std::make_unique<ConPtyProcess>();
+}
 
 ConPtyProcess::ConPtyProcess() = default;
 
@@ -84,7 +170,8 @@ bool ConPtyProcess::start(const QString &command,
                           int cols,
                           int rows,
                           OutputCallback onOutput,
-                          ExitCallback onExit)
+                          ExitCallback onExit,
+                          const QMap<QString, QString> &extraEnv)
 {
     stop();
 
@@ -94,12 +181,14 @@ bool ConPtyProcess::start(const QString &command,
         return false;
     }
     m_conptyModule = api.module;
+    m_usesConptyRelease = api.usesConptyRelease;
 
     m_cols = qMax(2, cols);
     m_rows = qMax(1, rows);
     m_onOutput = std::move(onOutput);
     m_onExit = std::move(onExit);
     m_stopping.store(false, std::memory_order_release);
+    m_interruptPending.store(false, std::memory_order_release);
 
     HANDLE pipeInRead = INVALID_HANDLE_VALUE;
     HANDLE pipeInWrite = INVALID_HANDLE_VALUE;
@@ -125,7 +214,6 @@ bool ConPtyProcess::start(const QString &command,
 
     HPCON hpc = nullptr;
     HRESULT hr = api.create(size, pipeInRead, pipeOutWrite, 0, &hpc);
-    // ConPTY duplicates the pipe ends it uses; close our copies of the child ends
     CloseHandle(pipeInRead);
     CloseHandle(pipeOutWrite);
 
@@ -157,15 +245,9 @@ bool ConPtyProcess::start(const QString &command,
     si.StartupInfo.hStdError = nullptr;
     si.lpAttributeList = attrList;
 
-    // Ensure Ctrl+C (SIGINT / CTRL_C_EVENT) is enabled even if parent launched us with CREATE_NEW_PROCESS_GROUP
     SetConsoleCtrlHandler(nullptr, FALSE);
 
-    // Set terminal environment hints cleanly for modern CLI agents (claude, codex, pwsh, git)
-    SetEnvironmentVariableW(L"TERM", L"xterm-256color");
-    SetEnvironmentVariableW(L"COLORTERM", L"truecolor");
-    SetEnvironmentVariableW(L"TERM_PROGRAM", L"Castor");
-    SetEnvironmentVariableW(L"FORCE_COLOR", L"1");
-
+    std::vector<wchar_t> envBlock = buildChildEnvironmentBlock(extraEnv);
     const QString cmdLine = resolveDefaultShell(command);
     std::wstring cmdW = cmdLine.toStdWString();
     std::wstring cwdW;
@@ -175,6 +257,7 @@ bool ConPtyProcess::start(const QString &command,
         cwdPtr = cwdW.c_str();
     }
 
+    // Launch suspended so Job Object binds BEFORE any child process can spawn or escape.
     PROCESS_INFORMATION pi{};
     BOOL created = CreateProcessW(
         nullptr,
@@ -182,8 +265,8 @@ bool ConPtyProcess::start(const QString &command,
         nullptr,
         nullptr,
         FALSE,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-        nullptr,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+        envBlock.data(),
         cwdPtr,
         &si.StartupInfo,
         &pi);
@@ -197,13 +280,27 @@ bool ConPtyProcess::start(const QString &command,
         return false;
     }
 
-    // Attach child tree to Job Object so closing tab or Castor kills all child agents cleanly
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
         jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
         AssignProcessToJobObject(job, pi.hProcess);
+    }
+
+    if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+        if (job) {
+            TerminateJobObject(job, 1);
+            CloseHandle(job);
+        } else {
+            TerminateProcess(pi.hProcess, 1);
+        }
+        api.close(hpc);
+        CloseHandle(pipeInWrite);
+        CloseHandle(pipeOutRead);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return false;
     }
 
     m_hpc = hpc;
@@ -223,7 +320,26 @@ bool ConPtyProcess::start(const QString &command,
     Q_UNUSED(rows);
     Q_UNUSED(onOutput);
     Q_UNUSED(onExit);
+    Q_UNUSED(extraEnv);
     return false;
+#endif
+}
+
+void ConPtyProcess::sendInterrupt()
+{
+#ifdef Q_OS_WIN
+    if (!m_running.load(std::memory_order_acquire)) {
+        return;
+    }
+    m_interruptPending.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    HANDLE h = static_cast<HANDLE>(m_pipeInWrite);
+    if (h && h != INVALID_HANDLE_VALUE) {
+        const char ctrlC = '\x03';
+        DWORD written = 0;
+        WriteFile(h, &ctrlC, 1, &written, nullptr);
+    }
+    m_interruptPending.store(false, std::memory_order_release);
 #endif
 }
 
@@ -233,15 +349,22 @@ void ConPtyProcess::write(const char *data, size_t len)
     if (!data || len == 0 || !m_running.load(std::memory_order_acquire)) {
         return;
     }
-    std::lock_guard<std::mutex> lock(m_writeMutex);
-    HANDLE h = static_cast<HANDLE>(m_pipeInWrite);
-    if (!h || h == INVALID_HANDLE_VALUE) {
+    if (len == 1 && data[0] == '\x03') {
+        sendInterrupt();
         return;
     }
     size_t offset = 0;
-    while (offset < len) {
+    while (offset < len && m_running.load(std::memory_order_acquire)) {
+        if (m_interruptPending.load(std::memory_order_acquire)) {
+            break;
+        }
+        std::lock_guard<std::mutex> lock(m_writeMutex);
+        HANDLE h = static_cast<HANDLE>(m_pipeInWrite);
+        if (!h || h == INVALID_HANDLE_VALUE) {
+            return;
+        }
         DWORD written = 0;
-        DWORD chunk = static_cast<DWORD>(std::min<size_t>(len - offset, 16384));
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(len - offset, 4096));
         if (!WriteFile(h, data + offset, chunk, &written, nullptr) || written == 0) {
             break;
         }
@@ -269,7 +392,10 @@ void ConPtyProcess::resize(int cols, int rows)
     m_rows = rows;
 
     HMODULE mod = m_conptyModule ? static_cast<HMODULE>(m_conptyModule) : GetModuleHandleW(L"kernel32.dll");
-    auto resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
+    auto resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ConptyResizePseudoConsole"));
+    if (!resizeFn) {
+        resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
+    }
     if (resizeFn) {
         COORD sz{static_cast<SHORT>(cols), static_cast<SHORT>(rows)};
         resizeFn(static_cast<HPCON>(m_hpc), sz);
@@ -285,7 +411,7 @@ void ConPtyProcess::readerLoop()
 #ifdef Q_OS_WIN
     std::vector<char> buf(65536);
     HANDLE hRead = static_cast<HANDLE>(m_pipeOutRead);
-    while (!m_stopping.load(std::memory_order_acquire)) {
+    while (true) {
         DWORD bytesRead = 0;
         BOOL ok = ReadFile(hRead, buf.data(), static_cast<DWORD>(buf.size()), &bytesRead, nullptr);
         if (!ok || bytesRead == 0) {
@@ -317,13 +443,38 @@ void ConPtyProcess::stop()
     m_stopping.store(true, std::memory_order_release);
     m_running.store(false, std::memory_order_release);
 
-    // 1. Close Job Object first to cleanly terminate child process tree
+    // 1. Terminate child process tree first so nothing keeps output pipes pinned open.
     if (m_job) {
+        TerminateJobObject(static_cast<HANDLE>(m_job), 0);
         CloseHandle(static_cast<HANDLE>(m_job));
         m_job = nullptr;
+    } else if (m_process) {
+        TerminateProcess(static_cast<HANDLE>(m_process), 0);
     }
 
-    // 2. Close input pipe
+    // 2. Close HPCON OUTSIDE m_writeMutex: unblocks any stuck WriteFile with ERROR_BROKEN_PIPE
+    //    and closes ConPTY's output write end so readerLoop drains cleanly to EOF.
+    HPCON hpcToClose = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_resizeMutex);
+        hpcToClose = static_cast<HPCON>(m_hpc);
+        m_hpc = nullptr;
+    }
+    if (hpcToClose) {
+        HMODULE mod = m_conptyModule ? static_cast<HMODULE>(m_conptyModule) : GetModuleHandleW(L"kernel32.dll");
+        ClosePseudoConsoleFn closeFn = nullptr;
+        if (m_usesConptyRelease) {
+            closeFn = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
+        }
+        if (!closeFn) {
+            closeFn = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+        }
+        if (closeFn) {
+            closeFn(hpcToClose);
+        }
+    }
+
+    // 3. Now safe to acquire m_writeMutex and close input pipe without deadlocking.
     {
         std::lock_guard<std::mutex> lock(m_writeMutex);
         if (m_pipeInWrite) {
@@ -332,23 +483,11 @@ void ConPtyProcess::stop()
         }
     }
 
-    // 3. Cancel blocked ReadFile on reader thread and close ConPTY safely
-    if (m_pipeOutRead) {
-        CancelIoEx(static_cast<HANDLE>(m_pipeOutRead), nullptr);
-    }
-
-    if (m_hpc) {
-        HMODULE mod = m_conptyModule ? static_cast<HMODULE>(m_conptyModule) : GetModuleHandleW(L"kernel32.dll");
-        auto closeFn = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
-        HPCON hpc = static_cast<HPCON>(m_hpc);
-        m_hpc = nullptr;
-        if (closeFn) {
-            // Drain happens as reader thread finishes while ConPTY closes its write end
-            closeFn(hpc);
-        }
-    }
-
+    // 4. Join reader thread as it finishes draining to EOF.
     if (m_readerThread.joinable()) {
+        if (m_pipeOutRead) {
+            CancelIoEx(static_cast<HANDLE>(m_pipeOutRead), nullptr);
+        }
         m_readerThread.join();
     }
 
@@ -367,6 +506,7 @@ void ConPtyProcess::stop()
     if (m_conptyModule) {
         FreeLibrary(static_cast<HMODULE>(m_conptyModule));
         m_conptyModule = nullptr;
+        m_usesConptyRelease = false;
     }
 #endif
 }

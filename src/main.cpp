@@ -1,6 +1,6 @@
 #include "agents/agent_bridge.h"
 #include "platform/win_acrylic.h"
-#include "terminal/conpty_process.h"
+#include "terminal/pty_process.h"
 #include "terminal/terminal_buffer.h"
 #include "terminal/terminal_item.h"
 #include "testing/debug_server.h"
@@ -39,10 +39,10 @@ static void castorMsgHandler(QtMsgType type, const QMessageLogContext &, const Q
 static int runHeadlessTerminalSelfTest()
 {
     TerminalBuffer buf(100, 30);
-    ConPtyProcess pty;
+    auto pty = createPlatformPty();
 
     buf.setReplyCallback([&pty](const std::string &r) {
-        pty.write(r.data(), r.size());
+        pty->write(r.data(), r.size());
     });
 
     auto dumpText = [&buf]() {
@@ -58,10 +58,10 @@ static int runHeadlessTerminalSelfTest()
         return false;
     };
 
-    if (!pty.start(QString(), QDir::currentPath(), 100, 30,
-                   [&buf](const char *d, size_t n) { buf.feed(d, n); },
-                   [](int) {})) {
-        std::fprintf(stderr, "FAIL: ConPtyProcess::start failed\n");
+    if (!pty->start(QString(), QDir::currentPath(), 100, 30,
+                    [&buf](const char *d, size_t n) { buf.feed(d, n); },
+                    [](int) {})) {
+        std::fprintf(stderr, "FAIL: PtyProcess::start failed\n");
         return 1;
     }
 
@@ -70,28 +70,27 @@ static int runHeadlessTerminalSelfTest()
 
     // Test 1: Typing + 3x Backspace (\x7f) + Enter (\r)
     const char *cmd1 = "echo \"CASTOR_BS_OK\"XXX\x7f\x7f\x7f\r";
-    pty.write(cmd1, std::strlen(cmd1));
+    pty->write(cmd1, std::strlen(cmd1));
     const bool bsOk = waitFor(QStringLiteral("CASTOR_BS_OK"), 4000) &&
                       !dumpText().contains(QStringLiteral("CASTOR_BS_OKXXX"));
 
     // Test 2: Blocking command + real Ctrl+C (\x03) interrupt + follow-up command
     const char *cmd2 = "ping -t 127.0.0.1\r";
-    pty.write(cmd2, std::strlen(cmd2));
+    pty->write(cmd2, std::strlen(cmd2));
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-    const char ctrlC = '\x03';
-    pty.write(&ctrlC, 1);
+    pty->sendInterrupt();
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
     const char *cmd3 = "echo \"CASTOR_CTRLC_OK\"\r";
-    pty.write(cmd3, std::strlen(cmd3));
+    pty->write(cmd3, std::strlen(cmd3));
     const bool ctrlCOk = waitFor(QStringLiteral("CASTOR_CTRLC_OK"), 4000);
 
     // Test 3: Real CLI agent binary check inside ConPTY
     const char *cmd4 = "codex --version; claude --version\r";
-    pty.write(cmd4, std::strlen(cmd4));
+    pty->write(cmd4, std::strlen(cmd4));
     const bool cliOk = waitFor(QStringLiteral("codex-cli"), 5000) ||
                        waitFor(QStringLiteral("Claude Code"), 5000);
 
-    pty.stop();
+    pty->stop();
 
     QFile f(QDir::temp().filePath(QStringLiteral("castor_selftest_result.txt")));
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {

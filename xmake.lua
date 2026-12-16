@@ -13,7 +13,11 @@ target("castor")
 
     add_files("src/main.cpp")
     add_files("src/platform/win_acrylic.h", "src/platform/win_acrylic.cpp")
-    add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
+    add_files("src/terminal/pty_process.h")
+    if is_plat("windows") then
+        add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
+        add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32")
+    end
     add_files("src/terminal/terminal_buffer.h", "src/terminal/terminal_buffer.cpp")
     add_files("src/terminal/terminal_item.h", "src/terminal/terminal_item.cpp")
     add_files("src/agents/agent_bridge.h", "src/agents/agent_bridge.cpp")
@@ -21,7 +25,6 @@ target("castor")
     add_files("src/ui/icon_provider.h", "src/ui/icon_provider.cpp")
     add_files("resources/resources.qrc")
 
-    add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
 
     before_build(function (target)

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/terminal-prefs.v1.schema.json",
+  "title": "CastorTerminalPreferences",
+  "description": "Safe non-conflicting terminal preferences imported from host terminal config (intentionally excludes color schemes/opacity).",
+  "type": "object",
+  "required": ["version", "fontFamily", "fontSizePx", "fontWeight"],
+  "properties": {
+    "version": { "const": 1 },
+    "source": { "enum": ["windows-terminal", "user-override", "default"] },
+    "shellCommand": { "type": "string" },
+    "fontFamily": { "type": "string", "minLength": 1 },
+    "fontSizePx": { "type": "integer", "minimum": 9, "maximum": 36 },
+    "fontWeight": { "enum": ["light", "normal", "medium", "demibold", "bold"] },
+    "cursorShape": { "enum": ["bar", "block", "underline"] }
+  },
+  "additionalProperties": false
+}

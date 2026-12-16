@@ -1,6 +1,6 @@
 #pragma once
 
-#include "conpty_process.h"
+#include "pty_process.h"
 #include "terminal_buffer.h"
 
 #include <QColor>
@@ -109,7 +109,7 @@ private:
     void clearSelection();
 
     std::unique_ptr<TerminalBuffer> m_buffer;
-    std::unique_ptr<ConPtyProcess> m_pty;
+    std::unique_ptr<PtyProcess> m_pty;
 
     QString m_title = QStringLiteral("pwsh");
     QString m_workingDir;
