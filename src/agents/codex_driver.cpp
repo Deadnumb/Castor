@@ -70,6 +70,51 @@ QProcessEnvironment buildCleanChildEnv()
     return env;
 }
 
+QString extractCodexErrorText(const QJsonObject &container)
+{
+    const QJsonValue errVal = container.value(QStringLiteral("error"));
+    QString msg;
+    QString detail;
+
+    if (errVal.isObject()) {
+        const QJsonObject errObj = errVal.toObject();
+        msg = errObj.value(QStringLiteral("message")).toString().trimmed();
+        detail = errObj.value(QStringLiteral("additionalDetails")).toString().trimmed();
+    } else if (errVal.isString()) {
+        msg = errVal.toString().trimmed();
+    }
+
+    if (msg.isEmpty()) {
+        msg = container.value(QStringLiteral("message")).toString().trimmed();
+    }
+    if (detail.isEmpty()) {
+        detail = container.value(QStringLiteral("additionalDetails")).toString().trimmed();
+    }
+
+    if (!detail.isEmpty() && !msg.contains(detail)) {
+        return msg.isEmpty() ? detail : (msg + QStringLiteral("\n") + detail);
+    }
+    return msg;
+}
+
+QString extractAgentMessageText(const QJsonObject &item)
+{
+    const QString direct = item.value(QStringLiteral("text")).toString();
+    if (!direct.isEmpty()) {
+        return direct;
+    }
+    const QJsonArray content = item.value(QStringLiteral("content")).toArray();
+    QString combined;
+    for (const QJsonValue &v : content) {
+        const QJsonObject part = v.toObject();
+        const QString t = part.value(QStringLiteral("text")).toString();
+        if (!t.isEmpty()) {
+            combined.append(t);
+        }
+    }
+    return combined;
+}
+
 } // namespace
 
 bool CodexDriver::resolveCodexInvocation(QString &outProgram, QStringList &outPrefixArgs)
@@ -142,11 +187,13 @@ bool CodexDriver::ensureStarted(const QString &workingDir)
     m_workingDir = workingDir.isEmpty() ? QDir::currentPath() : workingDir;
     m_initialized = false;
     m_openingThread = false;
+    m_turnReceivedDelta = false;
     m_stdoutBuf.clear();
     m_stderrTail.clear();
     m_pendingReplies.clear();
     m_activeTurnId.clear();
     m_stoppedTurnId.clear();
+    m_lastTurnError.clear();
 
     m_proc.setWorkingDirectory(m_workingDir);
     m_proc.setProcessEnvironment(buildCleanChildEnv());
@@ -272,6 +319,8 @@ void CodexDriver::dispatchPendingPrompt()
     const QString text = m_pendingPrompt;
     m_pendingPrompt.clear();
     m_stoppedTurnId.clear();
+    m_lastTurnError.clear();
+    m_turnReceivedDelta = false;
 
     QJsonObject item;
     item.insert(QStringLiteral("type"), QStringLiteral("text"));
@@ -442,6 +491,7 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
         }
         const QString delta = params.value(QStringLiteral("delta")).toString();
         if (!delta.isEmpty()) {
+            m_turnReceivedDelta = true;
             coalescedDelta.append(delta);
             ++coalescedCount;
             if (coalescedDelta.size() >= kMaxMergedDeltaChars || coalescedCount >= kMaxMergedDeltaRecords) {
@@ -456,12 +506,26 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     if (method == QLatin1String("turn/started")) {
         const QString tid = params.value(QStringLiteral("turn")).toObject().value(QStringLiteral("id")).toString();
         if (!tid.isEmpty()) m_activeTurnId = tid;
+        m_lastTurnError.clear();
+        m_turnReceivedDelta = false;
         return;
     }
 
     if (method == QLatin1String("item/started") || method == QLatin1String("item/completed")) {
         const QJsonObject item = params.value(QStringLiteral("item")).toObject();
         const QString itemType = item.value(QStringLiteral("type")).toString();
+        if (method == QLatin1String("item/completed") &&
+            itemType == QLatin1String("agentMessage") &&
+            !m_turnReceivedDelta) {
+            const QString turnId = params.value(QStringLiteral("turnId")).toString();
+            if (m_stoppedTurnId.isEmpty() || turnId != m_stoppedTurnId) {
+                const QString finalText = extractAgentMessageText(item);
+                if (!finalText.isEmpty()) {
+                    m_turnReceivedDelta = true;
+                    emit deltaReceived(finalText);
+                }
+            }
+        }
         if (itemType == QLatin1String("commandExecution") || itemType == QLatin1String("fileChange")) {
             const QString summary = item.value(QStringLiteral("command")).toString(itemType);
             emit traceUpdated(QStringLiteral("terminal"),
@@ -472,20 +536,42 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     }
 
     if (method == QLatin1String("turn/completed")) {
-        const QString status = params.value(QStringLiteral("turn")).toObject()
-                                   .value(QStringLiteral("status")).toString(QStringLiteral("completed"));
+        const QJsonObject turnObj = params.value(QStringLiteral("turn")).toObject();
+        const QString status = turnObj.value(QStringLiteral("status")).toString(QStringLiteral("completed"));
+        QString errDetail = extractCodexErrorText(turnObj);
+        if (errDetail.isEmpty()) {
+            errDetail = extractCodexErrorText(params);
+        }
+        if (errDetail.isEmpty() && status == QLatin1String("failed")) {
+            errDetail = m_lastTurnError.isEmpty()
+                ? QStringLiteral("Codex turn failed (check provider auth / proxy / model config).")
+                : m_lastTurnError;
+        }
         m_activeTurnId.clear();
+        m_lastTurnError.clear();
         emit traceUpdated(QStringLiteral("zap"),
                           QStringLiteral("codex · turn %1").arg(status),
                           QStringLiteral("%1 ms").arg(m_turnClock.elapsed()));
-        emit turnCompleted(status);
+        emit turnCompleted(status, errDetail);
         return;
     }
 
     if (method == QLatin1String("error")) {
-        const QString msg = params.value(QStringLiteral("message")).toString();
+        const QString msg = extractCodexErrorText(params);
+        const bool willRetry = params.value(QStringLiteral("willRetry")).toBool();
         if (!msg.isEmpty()) {
-            emit errorOccurred(msg);
+            if (willRetry) {
+                emit traceUpdated(QStringLiteral("zap"),
+                                  QStringLiteral("codex retry: %1").arg(msg.left(72)),
+                                  QStringLiteral("%1 ms").arg(m_turnClock.elapsed()));
+            } else if (!m_activeTurnId.isEmpty()) {
+                m_lastTurnError = msg;
+                emit traceUpdated(QStringLiteral("zap"),
+                                  QStringLiteral("codex error: %1").arg(msg.left(72)),
+                                  QStringLiteral("%1 ms").arg(m_turnClock.elapsed()));
+            } else {
+                emit errorOccurred(msg);
+            }
         }
     }
 }

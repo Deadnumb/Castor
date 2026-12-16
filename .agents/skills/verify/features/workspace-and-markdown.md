@@ -1,39 +1,40 @@
 # Workspace and Markdown
 
-Users can switch active projects from the left Acrylic sidebar, load real local Markdown documents (such as `docs/SPEC.md`), and hide or restore the Markdown document pane without disturbing the chat or terminal.
+The translucent Acrylic sidebar presents a zero-overhead 2-tier tree (`Project -> Sessions`) by default, keeping Git Worktrees hidden until explicitly enabled. Local Markdown files (`README.md`, `docs/SPEC.md`) open cleanly in any split leaf, and `WorkspaceLayoutStore` persists exact tabs, splits, sidebar state, and skin to `<dataDir>/workspace-layout.json`.
 
 ## Sub-features
 
-- `project-switch` updates the top workspace title and loads the selected project's document.
-- `markdown-load-spec` loads the real local `docs/SPEC.md` when `castor-spec` is selected.
-- `markdown-close` closes the Markdown pane via its tab `×` button.
-- `markdown-reopen` restores the Markdown pane via the top bar `</> Code` toggle button.
+- `project-switch` clicks a project row (`proj_Castor`, `proj_castor-spec`) and loads its local Markdown (`README.md` or `docs/SPEC.md`).
+- `session-switch` clicks a session row (`sess_s-conpty`, `sess_s-theme`, `sess_s-codex`) to load its local JSONL transcript immediately without spawning any background agent process.
+- `worktree-opt-in` reveals the 3rd Worktree grouping tier (`main`, `wt/theme-tokens`) ONLY when toggled on via `btn_prefs` -> `btn_toggle_worktree`.
+- `sidebar-collapse` collapses/expands the left sidebar via `btn_collapse_sidebar` / `btn_expand_sidebar` (or `Ctrl+B`).
+- `layout-persistence` writes `workspace-layout.json` inside the instance's isolated `dataDir` on every layout/skin/worktree change.
 
 ## How to get to it (user POV)
 
-- Click any item under `Recent` in the left Acrylic sidebar (`proj_ai-coding-agent`, `proj_castor-spec`, etc.).
-- Click the `×` button (`btn_close_markdown`) on the Markdown tab header to collapse the document pane.
-- Click the `Code` button (`btn_toggle_code`) in the center top bar to toggle the Markdown pane back open or closed.
+- Click any project (`proj_Castor`, `proj_castor-spec`) or session (`sess_s-conpty`, `sess_s-theme`, `sess_s-codex`) in the left sidebar.
+- Click the preferences button (`btn_prefs`) in the sidebar footer, then toggle `Worktree` (`btn_toggle_worktree`).
+- Close or split the Markdown leaf via its `CastorPaneHeader` buttons (`btn_split_h_markdown_pane`, `btn_close_markdown_pane`).
 
 ## Driving it with castor_ctl.py
 
 Preconditions:
 
-- Isolated Castor instance is healthy (`doctor` reports `activeWorkspace: "ai-coding-agent"`, `activeDocTitle: "README.md"`).
+- Isolated Castor instance is healthy (`doctor` reports `activeDocTitle: "README.md"`).
 - `docs/SPEC.md` exists in the repo root.
 
-- **Switch to `castor-spec`.** Run `python tests\castor_ctl.py click --run-id $RUN_ID proj_castor-spec`.
-  - Check `python tests\castor_ctl.py prop --run-id $RUN_ID workspace_title text` -> `"castor-spec"`.
-  - Check `python tests\castor_ctl.py prop --run-id $RUN_ID markdown_title text` -> `"SPEC.md"`.
-- **Close Markdown pane.** Run `python tests\castor_ctl.py click --run-id $RUN_ID btn_close_markdown`.
-  - Check `python tests\castor_ctl.py prop --run-id $RUN_ID markdown_pane visible` -> `false`.
-- **Reopen Markdown pane via `Code` toggle.** Run `python tests\castor_ctl.py click --run-id $RUN_ID btn_toggle_code`.
-  - Check `python tests\castor_ctl.py prop --run-id $RUN_ID markdown_pane visible` -> `true`.
-- **Proof.** Capture tree snapshot and screenshot:
-  - `python tests\castor_ctl.py tree --run-id $RUN_ID --out build\verify\$RUN_ID\workspace-tree.json`
-  - `python tests\castor_ctl.py screenshot --run-id $RUN_ID build\verify\$RUN_ID\workspace-spec.png`
+- **Switch to `castor-spec` and load real `SPEC.md`:**
+  - `python tests\castor_ctl.py click --run-id $RUN_ID proj_castor-spec`
+  - `python tests\castor_ctl.py prop --run-id $RUN_ID markdown_title text` -> `"SPEC.md"`.
+- **Toggle optional Worktree 3rd tier:**
+  - `python tests\castor_ctl.py click --run-id $RUN_ID btn_prefs`
+  - `python tests\castor_ctl.py click --run-id $RUN_ID btn_toggle_worktree`
+  - Observable result: sidebar groups sessions under `main` and `wt/theme-tokens` branch headers and persists `"worktreesEnabled": true` in `workspace-layout.json`.
+- **Collapse and restore sidebar:**
+  - `python tests\castor_ctl.py click --run-id $RUN_ID btn_collapse_sidebar`
+  - `python tests\castor_ctl.py click --run-id $RUN_ID btn_expand_sidebar`
 
 ## Gotchas
 
-- `castor-spec` resolves `docs/SPEC.md` upward from the current/exe directory; if absent, `markdown_title` falls back to `README.md`.
-- Toggling `markdown_pane` hidden redistributes center width to `chat_pane`; assert `visible: false` rather than checking geometry width alone.
+- `castor-spec` resolves `docs/SPEC.md` upward from the workspace/exe directory; if absent, `markdown_title` falls back to `README.md`.
+- Every sandboxed verification run uses its own isolated `dataDir` under `build/verify/runs/$RUN_ID/sandbox/data/`, so `workspace-layout.json` and `sessions/*.jsonl` never pollute user app data.

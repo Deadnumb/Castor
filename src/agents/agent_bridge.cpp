@@ -133,8 +133,17 @@ void AgentBridge::wireCodexDriver()
         emit messagesChanged();
     });
 
-    connect(m_codex.get(), &CodexDriver::turnCompleted, this, [this](const QString &) {
+    connect(m_codex.get(), &CodexDriver::turnCompleted, this, [this](const QString &, const QString &errorDetail) {
         if (!m_messages.isEmpty()) {
+            QVariantMap last = m_messages.last().toMap();
+            if (!errorDetail.isEmpty() && last.value(QStringLiteral("role")).toString() == QLatin1String("assistant")) {
+                const QString existing = last.value(QStringLiteral("text")).toString();
+                if (!existing.contains(errorDetail)) {
+                    last.insert(QStringLiteral("text"), existing.isEmpty() ? errorDetail : (existing + QStringLiteral("\n\n") + errorDetail));
+                    m_messages[m_messages.size() - 1] = last;
+                    emit messagesChanged();
+                }
+            }
             appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
         }
         if (m_streaming) {
@@ -153,6 +162,7 @@ void AgentBridge::wireCodexDriver()
                 last.insert(QStringLiteral("traceText"), QStringLiteral("codex app-server error"));
                 m_messages[m_messages.size() - 1] = last;
                 emit messagesChanged();
+                appendSessionEvent(m_activeSessionId, last);
             }
         }
         if (m_streaming) {

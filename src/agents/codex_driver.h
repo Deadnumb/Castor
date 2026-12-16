@@ -34,7 +34,7 @@ signals:
     void traceUpdated(const QString &icon, const QString &text, const QString &elapsedMs);
     void threadOpened(const QString &threadId, const QString &modelName);
     void deltaReceived(const QString &deltaText);
-    void turnCompleted(const QString &finalStatus);
+    void turnCompleted(const QString &finalStatus, const QString &errorDetail);
     void errorOccurred(const QString &message);
     void processStopped();
 
@@ -65,11 +65,13 @@ private:
 
     bool m_initialized = false;
     bool m_openingThread = false;
+    bool m_turnReceivedDelta = false;
     QString m_workingDir;
     QString m_threadId;
     QString m_resumeThreadId;
     QString m_activeTurnId;
     QString m_stoppedTurnId;
+    QString m_lastTurnError;
     QString m_reportedModel;
     QString m_pendingPrompt;
     QElapsedTimer m_turnClock;
