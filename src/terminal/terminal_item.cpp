@@ -1,4 +1,5 @@
 #include "terminal_item.h"
+#include "terminal_profile.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -10,6 +11,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QQuickWindow>
 #include <QScreen>
 #include <QSGGeometry>
@@ -127,12 +129,13 @@ struct GlyphKeyHash {
 struct GlyphEntry {
     float u0, v0, u1, v1;
     float drawW, drawH;
+    float offsetX = 0.0f;
 };
 
 // Scene-graph-owned GPU node containing 1 background/cursor batch + 1 glyph-atlas batch
 class TerminalRootNode : public QSGNode {
 public:
-    static constexpr int kAtlasSize = 512;
+    static constexpr int kAtlasSize = 1024;
 
     TerminalRootNode()
     {
@@ -155,7 +158,7 @@ public:
         glyphNode->setFlag(QSGNode::OwnsMaterial);
         appendChildNode(glyphNode);
 
-        resetAtlas(QStringLiteral("Cascadia Mono"), 13, 1.0, 8.0, 18.0, 14.0);
+        resetAtlas(QStringLiteral("Cascadia Mono"), 13, QFont::Normal, 1.0, 8.0, 18.0, 14.0);
     }
 
     ~TerminalRootNode() override
@@ -164,18 +167,20 @@ public:
         atlasTexture = nullptr;
     }
 
-    void ensureAtlasParams(const QString &family, int fontPx, qreal dpr, qreal cellW, qreal cellH, qreal baseline)
+    void ensureAtlasParams(const QString &family, int fontPx, int fontWeight, qreal dpr, qreal cellW, qreal cellH, qreal baseline)
     {
-        if (cachedFamily != family || cachedFontPx != fontPx || std::abs(cachedDpr - dpr) > 0.01 ||
-            std::abs(cachedCellW - cellW) > 0.01 || std::abs(cachedCellH - cellH) > 0.01) {
-            resetAtlas(family, fontPx, dpr, cellW, cellH, baseline);
+        if (cachedFamily != family || cachedFontPx != fontPx || cachedFontWeight != fontWeight ||
+            std::abs(cachedDpr - dpr) > 0.01 || std::abs(cachedCellW - cellW) > 0.01 ||
+            std::abs(cachedCellH - cellH) > 0.01) {
+            resetAtlas(family, fontPx, fontWeight, dpr, cellW, cellH, baseline);
         }
     }
 
-    void resetAtlas(const QString &family, int fontPx, qreal dpr, qreal cellW, qreal cellH, qreal baseline)
+    void resetAtlas(const QString &family, int fontPx, int fontWeight, qreal dpr, qreal cellW, qreal cellH, qreal baseline)
     {
         cachedFamily = family;
         cachedFontPx = fontPx;
+        cachedFontWeight = fontWeight;
         cachedDpr = std::max<qreal>(1.0, dpr);
         cachedCellW = cellW;
         cachedCellH = cellH;
@@ -190,6 +195,80 @@ public:
         atlasDirty = true;
     }
 
+    static bool isProceduralPowerline(char32_t cp) noexcept
+    {
+        return cp == 0xE0B0 || cp == 0xE0B1 || cp == 0xE0B2 || cp == 0xE0B3 ||
+               cp == 0xE0B4 || cp == 0xE0B5 || cp == 0xE0B6 || cp == 0xE0B7;
+    }
+
+    static bool isNerdFontPua(char32_t cp) noexcept
+    {
+        return (cp >= 0xE000 && cp <= 0xF8FF) || (cp >= 0xF0000 && cp <= 0xFFFFD);
+    }
+
+    static void drawProceduralPowerline(QPainter &painter, char32_t cp, qreal x, qreal y, qreal w, qreal h)
+    {
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath path;
+        const qreal midY = y + h * 0.5;
+        const qreal strokeW = std::max<qreal>(1.0, w * 0.12);
+
+        switch (cp) {
+        case 0xE0B0: // Right solid triangle
+            path.moveTo(x, y);
+            path.lineTo(x + w, midY);
+            path.lineTo(x, y + h);
+            path.closeSubpath();
+            painter.fillPath(path, Qt::white);
+            break;
+        case 0xE0B1: // Right thin chevron
+            path.moveTo(x + w * 0.12, y);
+            path.lineTo(x + w * 0.88, midY);
+            path.lineTo(x + w * 0.12, y + h);
+            painter.strokePath(path, QPen(Qt::white, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            break;
+        case 0xE0B2: // Left solid triangle
+            path.moveTo(x + w, y);
+            path.lineTo(x, midY);
+            path.lineTo(x + w, y + h);
+            path.closeSubpath();
+            painter.fillPath(path, Qt::white);
+            break;
+        case 0xE0B3: // Left thin chevron
+            path.moveTo(x + w * 0.88, y);
+            path.lineTo(x + w * 0.12, midY);
+            path.lineTo(x + w * 0.88, y + h);
+            painter.strokePath(path, QPen(Qt::white, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            break;
+        case 0xE0B4: // Right half circle (Oh My Posh pill end)
+            path.moveTo(x, y);
+            path.arcTo(QRectF(x - w, y, w * 2.0, h), 90.0, -180.0);
+            path.closeSubpath();
+            painter.fillPath(path, Qt::white);
+            break;
+        case 0xE0B5: // Right half circle outline
+            path.arcMoveTo(QRectF(x - w + strokeW, y + strokeW * 0.5, (w - strokeW) * 2.0, h - strokeW), 90.0);
+            path.arcTo(QRectF(x - w + strokeW, y + strokeW * 0.5, (w - strokeW) * 2.0, h - strokeW), 90.0, -180.0);
+            painter.strokePath(path, QPen(Qt::white, strokeW));
+            break;
+        case 0xE0B6: // Left half circle (Oh My Posh pill start)
+            path.moveTo(x + w, y);
+            path.arcTo(QRectF(x, y, w * 2.0, h), 90.0, 180.0);
+            path.closeSubpath();
+            painter.fillPath(path, Qt::white);
+            break;
+        case 0xE0B7: // Left half circle outline
+            path.arcMoveTo(QRectF(x + strokeW * 0.5, y + strokeW * 0.5, (w - strokeW * 0.5) * 2.0, h - strokeW), 90.0);
+            path.arcTo(QRectF(x + strokeW * 0.5, y + strokeW * 0.5, (w - strokeW * 0.5) * 2.0, h - strokeW), 90.0, 180.0);
+            painter.strokePath(path, QPen(Qt::white, strokeW));
+            break;
+        default:
+            break;
+        }
+        painter.restore();
+    }
+
     const GlyphEntry &getOrRasterize(char32_t cp, bool bold, bool italic, int cellSpan)
     {
         const uint8_t style = (bold ? 1u : 0u) | (italic ? 2u : 0u) | (cellSpan == 2 ? 4u : 0u);
@@ -199,8 +278,17 @@ public:
             return it->second;
         }
 
-        const int gw = std::max(1, static_cast<int>(std::ceil(cachedCellW * cellSpan * cachedDpr)) + 2);
-        const int gh = std::max(1, static_cast<int>(std::ceil(cachedCellH * cachedDpr)) + 2);
+        const bool procedural = isProceduralPowerline(cp);
+        const bool nerdPua = !procedural && isNerdFontPua(cp);
+        const qreal cellPhysW = cachedCellW * cellSpan * cachedDpr;
+        const qreal cellPhysH = cachedCellH * cachedDpr;
+
+        const int gw = procedural
+            ? std::max(1, static_cast<int>(std::lround(cellPhysW)))
+            : std::max(1, static_cast<int>(std::ceil(cellPhysW)) + 2);
+        const int gh = procedural
+            ? std::max(1, static_cast<int>(std::lround(cellPhysH)))
+            : std::max(1, static_cast<int>(std::ceil(cellPhysH)) + 2);
 
         if (penX + gw + 1 >= kAtlasSize) {
             penX = 1;
@@ -208,7 +296,6 @@ public:
             shelfH = 0;
         }
         if (penY + gh + 1 >= kAtlasSize) {
-            // Atlas full: clear and restart cleanly
             atlasImage.fill(Qt::transparent);
             entries.clear();
             penX = 1;
@@ -216,26 +303,44 @@ public:
             shelfH = 0;
         }
 
-        QFont font(cachedFamily);
-        font.setPixelSize(std::max(8, static_cast<int>(std::lround(cachedFontPx * cachedDpr))));
-        font.setBold(bold);
-        font.setItalic(italic);
-        font.setHintingPreference(QFont::PreferFullHinting);
-        // Grayscale AA + full pixel hinting prevents ClearType fringing on Acrylic while staying razor-sharp
-        font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
-            QFont::PreferAntialias | QFont::NoSubpixelAntialias));
-
         QPainter painter(&atlasImage);
-        painter.setRenderHint(QPainter::TextAntialiasing, true);
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.fillRect(penX, penY, gw, gh, Qt::transparent);
         painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        painter.setFont(font);
-        painter.setPen(Qt::white);
 
-        const QString text = QString::fromUcs4(&cp, 1);
-        const qreal baseY = penY + std::round(cachedBaseline * cachedDpr);
-        painter.drawText(QPointF(penX + 1.0, baseY), text);
+        if (procedural) {
+            drawProceduralPowerline(painter, cp, penX, penY, static_cast<qreal>(gw), static_cast<qreal>(gh));
+        } else {
+            QFont font(cachedFamily);
+            const int targetPx = std::max(8, static_cast<int>(std::lround(cachedFontPx * cachedDpr)));
+            font.setPixelSize(targetPx);
+            const QFont::Weight baseWeight = static_cast<QFont::Weight>(cachedFontWeight);
+            font.setWeight(bold ? std::max(baseWeight, QFont::Bold) : baseWeight);
+            font.setItalic(italic);
+            font.setHintingPreference(QFont::PreferFullHinting);
+            font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
+                QFont::PreferAntialias | QFont::NoSubpixelAntialias));
+
+            painter.setRenderHint(QPainter::TextAntialiasing, true);
+            const QString text = QString::fromUcs4(&cp, 1);
+            if (nerdPua) {
+                // Non-mono Nerd Font icons can be wider than 1 cell; fit and center cleanly inside cellPhysW.
+                QFontMetricsF nfm(font);
+                const QRectF br = nfm.tightBoundingRect(text);
+                if (br.width() > cellPhysW * 0.94 && br.width() > 1.0) {
+                    const qreal scale = (cellPhysW * 0.92) / br.width();
+                    font.setPixelSize(std::max(8, static_cast<int>(std::floor(targetPx * scale))));
+                }
+                painter.setFont(font);
+                painter.setPen(Qt::white);
+                painter.drawText(QRectF(penX + 1.0, penY, cellPhysW, cellPhysH), Qt::AlignCenter, text);
+            } else {
+                painter.setFont(font);
+                painter.setPen(Qt::white);
+                const qreal baseY = penY + std::round(cachedBaseline * cachedDpr);
+                painter.drawText(QPointF(penX + 1.0, baseY), text);
+            }
+        }
         painter.end();
 
         GlyphEntry entry;
@@ -245,6 +350,7 @@ public:
         entry.v1 = static_cast<float>(penY + gh) / static_cast<float>(kAtlasSize);
         entry.drawW = static_cast<float>(gw / cachedDpr);
         entry.drawH = static_cast<float>(gh / cachedDpr);
+        entry.offsetX = procedural ? 0.0f : static_cast<float>(-1.0 / cachedDpr);
 
         penX += gw + 1;
         shelfH = std::max(shelfH, gh);
@@ -279,6 +385,7 @@ public:
     std::unordered_map<GlyphKey, GlyphEntry, GlyphKeyHash> entries;
     QString cachedFamily;
     int cachedFontPx = 13;
+    int cachedFontWeight = QFont::Normal;
     qreal cachedDpr = 1.0;
     qreal cachedCellW = 8.0;
     qreal cachedCellH = 18.0;
@@ -292,9 +399,10 @@ public:
 QString resolveMonoFont(const QString &preferred)
 {
     const QStringList candidates = {
+        preferred,
+        QStringLiteral("Monaspace Xenon NF"),
         QStringLiteral("CaskaydiaCove NFM"),
         QStringLiteral("CaskaydiaCove NF"),
-        preferred,
         QStringLiteral("Cascadia Mono"),
         QStringLiteral("Cascadia Code"),
         QStringLiteral("JetBrains Mono"),
@@ -303,8 +411,12 @@ QString resolveMonoFont(const QString &preferred)
     };
     const QStringList families = QFontDatabase::families();
     for (const QString &cand : candidates) {
-        if (!cand.isEmpty() && families.contains(cand, Qt::CaseInsensitive)) {
-            return cand;
+        if (!cand.isEmpty()) {
+            for (const QString &f : families) {
+                if (f.compare(cand, Qt::CaseInsensitive) == 0) {
+                    return f;
+                }
+            }
         }
     }
     return QStringLiteral("Consolas");
@@ -333,7 +445,20 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     setClip(true);
     setCursor(Qt::IBeamCursor);
 
-    m_fontFamily = resolveMonoFont(m_fontFamily);
+    const TerminalPrefsData hostDefaults = TerminalProfile::detectHostDefaults();
+    m_fontFamily = resolveMonoFont(hostDefaults.fontFamily);
+    m_fontSize = hostDefaults.fontSizePx;
+    m_fontWeight = static_cast<int>(TerminalProfile::parseWeight(hostDefaults.fontWeightName));
+    m_cursorShape = hostDefaults.cursorShape;
+    if (m_shellCommand.isEmpty()) {
+        m_shellCommand = hostDefaults.shellCommand;
+    }
+    QFont::insertSubstitutions(m_fontFamily, {
+        QStringLiteral("CaskaydiaCove NFM"),
+        QStringLiteral("CaskaydiaCove NF"),
+        QStringLiteral("Segoe UI Symbol"),
+        QStringLiteral("Microsoft YaHei UI")
+    });
     recomputeCellMetrics();
 
     m_buffer->setReplyCallback([this](const std::string &reply) {
@@ -380,6 +505,7 @@ void TerminalItem::recomputeCellMetrics()
                                                           : 1.0);
     QFont font(m_fontFamily);
     font.setPixelSize(std::max(8, static_cast<int>(std::lround(m_fontSize * dpr))));
+    font.setWeight(static_cast<QFont::Weight>(m_fontWeight));
     font.setHintingPreference(QFont::PreferFullHinting);
     font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
         QFont::PreferAntialias | QFont::NoSubpixelAntialias));
@@ -413,10 +539,35 @@ void TerminalItem::setFontFamily(const QString &family)
     const QString resolved = resolveMonoFont(family);
     if (m_fontFamily == resolved) return;
     m_fontFamily = resolved;
+    QFont::insertSubstitutions(m_fontFamily, {
+        QStringLiteral("CaskaydiaCove NFM"),
+        QStringLiteral("CaskaydiaCove NF"),
+        QStringLiteral("Segoe UI Symbol"),
+        QStringLiteral("Microsoft YaHei UI")
+    });
     recomputeCellMetrics();
     updateGridDimensions(true);
     update();
     emit fontFamilyChanged();
+}
+
+void TerminalItem::setFontWeight(int weight)
+{
+    weight = std::clamp(weight, static_cast<int>(QFont::Thin), static_cast<int>(QFont::Black));
+    if (m_fontWeight == weight) return;
+    m_fontWeight = weight;
+    recomputeCellMetrics();
+    updateGridDimensions(true);
+    update();
+    emit fontWeightChanged();
+}
+
+void TerminalItem::setCursorShape(const QString &shape)
+{
+    if (m_cursorShape == shape) return;
+    m_cursorShape = shape;
+    update();
+    emit cursorShapeChanged();
 }
 
 void TerminalItem::setWorkingDirectory(const QString &dir)
@@ -1045,7 +1196,7 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     auto snapPx = [dpr](qreal v) -> float {
         return static_cast<float>(std::round(v * dpr) / dpr);
     };
-    root->ensureAtlasParams(m_fontFamily, m_fontSize, dpr, m_cellW, m_cellH, m_baseline);
+    root->ensureAtlasParams(m_fontFamily, m_fontSize, m_fontWeight, dpr, m_cellW, m_cellH, m_baseline);
 
     TermRenderSnapshot snap;
     m_buffer->copyRenderSnapshot(snap);
@@ -1141,26 +1292,37 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
                            static_cast<uint8_t>((bg >> 16) & 0xFF),
                            static_cast<uint8_t>((bg >> 8) & 0xFF),
                            static_cast<uint8_t>(bg & 0xFF),
-                           235);
+                           255);
             }
 
             if (isSelected(c, r)) {
                 pushBgQuad(x, y, cw, ch, 88, 166, 255, 86);
             }
 
-            // Cursor block underneath glyph when focused and visible
             const bool isCursorCell = snap.cursorVisible && r == snap.cursorRow && c == snap.cursorCol;
             if (isCursorCell && m_cursorBlinkOn) {
                 if (hasActiveFocus()) {
-                    pushBgQuad(x, y + 1.0f, static_cast<float>(m_cellW), ch - 2.0f,
-                               static_cast<uint8_t>(m_cursorColor.red()),
-                               static_cast<uint8_t>(m_cursorColor.green()),
-                               static_cast<uint8_t>(m_cursorColor.blue()),
-                               225);
-                    // Contrast glyph under solid cursor
-                    fg = 0xFF0F1116u;
+                    if (m_cursorShape == QLatin1String("bar")) {
+                        pushBgQuad(x, y + 1.0f, std::max(2.0f, static_cast<float>(2.0 * invDpr)), ch - 2.0f,
+                                   static_cast<uint8_t>(m_cursorColor.red()),
+                                   static_cast<uint8_t>(m_cursorColor.green()),
+                                   static_cast<uint8_t>(m_cursorColor.blue()),
+                                   240);
+                    } else if (m_cursorShape == QLatin1String("underline")) {
+                        pushBgQuad(x, y + ch - 3.0f, static_cast<float>(m_cellW), 2.0f,
+                                   static_cast<uint8_t>(m_cursorColor.red()),
+                                   static_cast<uint8_t>(m_cursorColor.green()),
+                                   static_cast<uint8_t>(m_cursorColor.blue()),
+                                   240);
+                    } else {
+                        pushBgQuad(x, y + 1.0f, static_cast<float>(m_cellW), ch - 2.0f,
+                                   static_cast<uint8_t>(m_cursorColor.red()),
+                                   static_cast<uint8_t>(m_cursorColor.green()),
+                                   static_cast<uint8_t>(m_cursorColor.blue()),
+                                   225);
+                        fg = 0xFF0F1116u;
+                    }
                 } else {
-                    // Crisp hollow outline when unfocused
                     const float t = 1.0f;
                     pushBgQuad(x, y + 1.0f, static_cast<float>(m_cellW), t, 180, 188, 200, 170);
                     pushBgQuad(x, y + ch - 2.0f, static_cast<float>(m_cellW), t, 180, 188, 200, 170);
@@ -1180,7 +1342,7 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
                     (cell.attrs & TermCell::AttrBold) != 0,
                     (cell.attrs & TermCell::AttrItalic) != 0,
                     span);
-                pushGlyphQuad(x - invDpr, y, ge, fr, fgC, fb, fa);
+                pushGlyphQuad(x + ge.offsetX, y, ge, fr, fgC, fb, fa);
             }
 
             if (cell.attrs & TermCell::AttrUnderline) {
@@ -1212,7 +1374,7 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
             pushBgQuad(px, py, cw, static_cast<float>(m_cellH), 34, 42, 56, 240);
             pushBgQuad(px, py + static_cast<float>(m_cellH) - 2.0f, cw, 2.0f, 96, 165, 250, 255);
             const auto &ge = root->getOrRasterize(cp, false, false, span);
-            pushGlyphQuad(px - invDpr, py, ge, 0.96f, 0.97f, 1.0f, 1.0f);
+            pushGlyphQuad(px + ge.offsetX, py, ge, 0.96f, 0.97f, 1.0f, 1.0f);
             px += cw;
         }
     }

@@ -17,6 +17,8 @@ class TerminalItem : public QQuickItem {
     Q_PROPERTY(int cols READ cols NOTIFY gridSizeChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
+    Q_PROPERTY(int fontWeight READ fontWeight WRITE setFontWeight NOTIFY fontWeightChanged)
+    Q_PROPERTY(QString cursorShape READ cursorShape WRITE setCursorShape NOTIFY cursorShapeChanged)
     Q_PROPERTY(QString workingDirectory READ workingDirectory WRITE setWorkingDirectory NOTIFY workingDirectoryChanged)
     Q_PROPERTY(QString shellCommand READ shellCommand WRITE setShellCommand NOTIFY shellCommandChanged)
     Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY autoStartChanged)
@@ -38,6 +40,12 @@ public:
 
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
+
+    int fontWeight() const { return m_fontWeight; }
+    void setFontWeight(int weight);
+
+    QString cursorShape() const { return m_cursorShape; }
+    void setCursorShape(const QString &shape);
 
     QString workingDirectory() const { return m_workingDir; }
     void setWorkingDirectory(const QString &dir);
@@ -71,6 +79,8 @@ signals:
     void gridSizeChanged();
     void fontSizeChanged();
     void fontFamilyChanged();
+    void fontWeightChanged();
+    void cursorShapeChanged();
     void workingDirectoryChanged();
     void shellCommandChanged();
     void autoStartChanged();
@@ -116,6 +126,8 @@ private:
     QString m_shellCommand;
     QString m_fontFamily = QStringLiteral("Cascadia Mono");
     int m_fontSize = 13;
+    int m_fontWeight = QFont::Normal;
+    QString m_cursorShape = QStringLiteral("block");
     bool m_autoStart = true;
     bool m_running = false;
     bool m_startedOnce = false;

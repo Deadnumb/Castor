@@ -431,7 +431,11 @@ Item {
                                     SplitView.minimumWidth: 160
                                     SplitView.minimumHeight: 120
                                     workingDirectory: agentBridge.workspacePath
-                                    fontSize: 13
+                                    shellCommand: terminalPrefs.shellCommand
+                                    fontFamily: terminalPrefs.fontFamily
+                                    fontSize: terminalPrefs.fontSizePx
+                                    fontWeight: terminalPrefs.qtFontWeight
+                                    cursorShape: terminalPrefs.cursorShape
                                     autoStart: true
 
                                     onTitleChanged: {
@@ -464,7 +468,11 @@ Item {
                                     sourceComponent: CastorTerminal {
                                         objectName: "term_secondary_" + tabContainer.index
                                         workingDirectory: agentBridge.workspacePath
-                                        fontSize: 13
+                                        shellCommand: terminalPrefs.shellCommand
+                                        fontFamily: terminalPrefs.fontFamily
+                                        fontSize: terminalPrefs.fontSizePx
+                                        fontWeight: terminalPrefs.qtFontWeight
+                                        cursorShape: terminalPrefs.cursorShape
                                         autoStart: true
                                     }
                                 }

@@ -19,6 +19,7 @@ target("castor")
         add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32")
     end
     add_files("src/terminal/terminal_buffer.h", "src/terminal/terminal_buffer.cpp")
+    add_files("src/terminal/terminal_profile.h", "src/terminal/terminal_profile.cpp")
     add_files("src/terminal/terminal_item.h", "src/terminal/terminal_item.cpp")
     add_files("src/agents/agent_bridge.h", "src/agents/agent_bridge.cpp")
     add_files("src/testing/debug_server.h", "src/testing/debug_server.cpp")

@@ -3,6 +3,7 @@
 #include "terminal/pty_process.h"
 #include "terminal/terminal_buffer.h"
 #include "terminal/terminal_item.h"
+#include "terminal/terminal_profile.h"
 #include "testing/debug_server.h"
 #include "ui/icon_provider.h"
 
@@ -168,6 +169,7 @@ int main(int argc, char *argv[])
 
     WinAcrylicController acrylic;
     AgentBridge agentBridge;
+    TerminalProfile terminalPrefs(dataDir);
     if (!workDir.isEmpty() && QDir(workDir).exists()) {
         agentBridge.setWorkspacePath(workDir);
     }
@@ -176,6 +178,7 @@ int main(int argc, char *argv[])
     engine.addImageProvider(QStringLiteral("castor-icon"), new CastorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("acrylic"), &acrylic);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);
     engine.rootContext()->setContextProperty(QStringLiteral("castorHeadlessCheck"), checkQmlOnly);
     engine.rootContext()->setContextProperty(QStringLiteral("castorVerifyOffscreen"), verifyOffscreen);
 
