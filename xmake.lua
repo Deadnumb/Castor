@@ -63,3 +63,13 @@ target("castor")
         end
     end)
 target_end()
+
+task("lint")
+    set_menu {
+        usage = "xmake lint",
+        description = "Run Castor mechanical repository guardrails (tests/lint_repo.py)"
+    }
+    on_run(function ()
+        os.execv("python", {path.join(os.projectdir(), "tests", "lint_repo.py")})
+    end)
+task_end()

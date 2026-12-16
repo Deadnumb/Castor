@@ -1,9 +1,10 @@
 import QtQuick
+import Castor 1.0
 
 Item {
     id: root
     property string name: ""
-    property color color: "#374151"
+    property color color: Theme.textSecondary
     property real strokeWidth: 1.65
 
     implicitWidth: 16

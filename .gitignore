@@ -13,7 +13,8 @@ tests/flaui-probe/obj/
 *.dll
 *.log
 
-# Local MCP / editor / OS junk
+# Local MCP / editor / OS junk / local audit trails
+.audit/
 .qt-commander/
 .DS_Store
 Thumbs.db

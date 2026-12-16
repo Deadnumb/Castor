@@ -99,8 +99,7 @@ Rectangle {
                             width: 24
                             height: 24
                             radius: 6
-                            color: msgDelegate.isUser ? Theme.userBubbleBg
-                                                      : (Theme.dark ? "#F3F4F6" : "#181B22")
+                            color: msgDelegate.isUser ? Theme.userBubbleBg : Theme.brandBg
                             border.width: msgDelegate.isUser ? 1 : 0
                             border.color: Theme.border
 
@@ -109,8 +108,7 @@ Rectangle {
                                 width: 13
                                 height: 13
                                 name: msgDelegate.isUser ? "user" : "castor"
-                                color: msgDelegate.isUser ? Theme.textSecondary
-                                                          : (Theme.dark ? "#111827" : "#FFFFFF")
+                                color: msgDelegate.isUser ? Theme.textSecondary : Theme.brandFg
                             }
                         }
 
@@ -156,7 +154,7 @@ Rectangle {
                                     font.pixelSize: 13
                                     color: Theme.textPrimary
                                     renderType: Text.NativeRendering
-                                    selectionColor: Qt.rgba(0.15, 0.39, 0.92, 0.18)
+                                    selectionColor: Theme.accentSelection
                                 }
 
                                 // Optional clean code artifact card (matching main.py card in reference)
@@ -222,7 +220,7 @@ Rectangle {
                                             text: msgDelegate.modelData.codeBody || ""
                                             font.family: "Cascadia Mono"
                                             font.pixelSize: 12
-                                            color: Theme.dark ? "#D1D5DB" : "#1E3A5F"
+                                            color: Theme.codeText
                                             renderType: Text.NativeRendering
                                         }
                                     }
@@ -297,7 +295,7 @@ Rectangle {
                                 width: 14
                                 height: 14
                                 name: "send"
-                                color: promptInput.text.trim().length > 0 ? "#FFFFFF" : Theme.textMuted
+                                color: promptInput.text.trim().length > 0 ? Theme.accentForeground : Theme.textMuted
                             }
 
                             MouseArea {
@@ -338,6 +336,8 @@ Rectangle {
 
                     Rectangle {
                         objectName: "btn_model_selector"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Select Model"
                         height: 24
                         implicitWidth: modelRow.implicitWidth + 14
                         radius: 6

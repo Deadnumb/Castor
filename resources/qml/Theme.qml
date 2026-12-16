@@ -39,6 +39,28 @@ QtObject {
     readonly property color inputBg: dark ? "#1C1F27" : "#FFFFFF"
     readonly property color userBubbleBg: dark ? "#222630" : "#F4F5F7"
     readonly property color codeCardBg: dark ? "#14171D" : "#FAFBFC"
+    readonly property color codeText: dark ? "#D1D5DB" : "#1E3A5F"
     readonly property color accent: "#2563EB"
+    readonly property color accentForeground: "#FFFFFF"
+    readonly property color accentSelection: Qt.rgba(0.15, 0.39, 0.92, 0.18)
+    readonly property color brandBg: dark ? "#F3F4F6" : "#181B22"
+    readonly property color brandFg: dark ? "#111827" : "#FFFFFF"
     readonly property color statusGreen: "#22C55E"
+    readonly property color statusBlue: "#60A5FA"
+    readonly property color statusIdle: "#9CA3AF"
+    readonly property color dangerHoverBg: "#E81123"
+    readonly property color dangerHoverFg: "#FFFFFF"
+    readonly property color termIconActive: "#FFFFFF"
+    readonly property color termTextActive: "#F3F4F6"
+    readonly property color termTextSubtle: "#E5E7EB"
+    readonly property color termTextMuted: "#9CA3AF"
+    readonly property color termIconAdd: "#CBD5E1"
+    readonly property color termHoverBg: Qt.rgba(1, 1, 1, 0.08)
+    readonly property color termHoverSoftBg: Qt.rgba(1, 1, 1, 0.05)
+    readonly property color termActiveBg: Qt.rgba(1, 1, 1, 0.14)
+    readonly property color termAddHoverBg: Qt.rgba(1, 1, 1, 0.10)
+    readonly property color termDivider: Qt.rgba(1, 1, 1, 0.07)
+    readonly property color termSplitterBg: Qt.rgba(1, 1, 1, 0.08)
+    readonly property color termSplitterHover: Qt.rgba(1, 1, 1, 0.22)
+    readonly property color termSplitterPressed: "#60A5FA"
 }

@@ -107,7 +107,7 @@ Rectangle {
                 textFormat: TextEdit.RichText
                 text: agentBridge.activeDocHtml
                 color: Theme.textPrimary
-                selectionColor: Qt.rgba(0.15, 0.39, 0.92, 0.18)
+                selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.textPrimary
                 font.family: "Segoe UI Variable Text"
                 font.pixelSize: 14

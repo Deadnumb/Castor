@@ -22,12 +22,12 @@ Rectangle {
     ]
 
     readonly property var recentProjects: [
-        { name: "ai-coding-agent", dot: "#22C55E" },
-        { name: "castor-spec", dot: "#60A5FA" },
-        { name: "website-redesign", dot: "#9CA3AF" },
-        { name: "data-pipeline", dot: "#9CA3AF" },
-        { name: "mobile-app", dot: "#9CA3AF" },
-        { name: "docs-generator", dot: "#9CA3AF" }
+        { name: "ai-coding-agent", dotKind: "green" },
+        { name: "castor-spec", dotKind: "blue" },
+        { name: "website-redesign", dotKind: "idle" },
+        { name: "data-pipeline", dotKind: "idle" },
+        { name: "mobile-app", dotKind: "idle" },
+        { name: "docs-generator", dotKind: "idle" }
     ]
 
     ColumnLayout {
@@ -55,13 +55,13 @@ Rectangle {
                     width: 22
                     height: 22
                     radius: 6
-                    color: Theme.dark ? "#F3F4F6" : "#181B22"
+                    color: Theme.brandBg
                     VectorIcon {
                         anchors.centerIn: parent
                         width: 14
                         height: 14
                         name: "castor"
-                        color: Theme.dark ? "#111827" : "#FFFFFF"
+                        color: Theme.brandFg
                         strokeWidth: 1.5
                     }
                 }
@@ -200,7 +200,9 @@ Rectangle {
                             width: 7
                             height: 7
                             radius: 3.5
-                            color: projItem.modelData.dot
+                            color: projItem.modelData.dotKind === "green"
+                                   ? Theme.statusGreen
+                                   : (projItem.modelData.dotKind === "blue" ? Theme.statusBlue : Theme.statusIdle)
                         }
 
                         Text {
@@ -240,6 +242,8 @@ Rectangle {
         // Connected status footer (clean, minimal)
         Rectangle {
             objectName: "sidebar_model_status"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Cycle Active Model"
             Layout.fillWidth: true
             Layout.preferredHeight: 54
             color: footerMouse.containsMouse ? Theme.sidebarHover : "transparent"

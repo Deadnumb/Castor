@@ -104,6 +104,9 @@ Item {
                     spacing: 0
 
                     Rectangle {
+                        objectName: "btn_win_minimize"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Minimize Window"
                         width: 42
                         height: parent.height
                         color: minMa.containsMouse ? Theme.btnHover : "transparent"
@@ -123,6 +126,9 @@ Item {
                     }
 
                     Rectangle {
+                        objectName: "btn_win_maximize"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Toggle Maximize"
                         width: 42
                         height: parent.height
                         color: maxMa.containsMouse ? Theme.btnHover : "transparent"
@@ -142,14 +148,17 @@ Item {
                     }
 
                     Rectangle {
+                        objectName: "btn_win_close"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Close Window"
                         width: 44
                         height: parent.height
-                        color: closeWinMa.containsMouse ? "#E81123" : "transparent"
+                        color: closeWinMa.containsMouse ? Theme.dangerHoverBg : "transparent"
                         VectorIcon {
                             anchors.centerIn: parent
                             width: 11; height: 11
                             name: "close"
-                            color: closeWinMa.containsMouse ? "#FFFFFF" : Theme.textPrimary
+                            color: closeWinMa.containsMouse ? Theme.dangerHoverFg : Theme.textPrimary
                             strokeWidth: 1.5
                         }
                         MouseArea {
@@ -202,13 +211,15 @@ Item {
                                 required property string label
                                 required property int splitMode
                                 objectName: "term_tab_" + index
+                                Accessible.role: Accessible.PageTab
+                                Accessible.name: "Terminal Tab " + tabPill.label
                                 readonly property bool isActive: index === panel.activeTabIndex
 
                                 Layout.preferredHeight: 28
                                 implicitWidth: tabRow.implicitWidth + 18
                                 radius: 6
                                 color: isActive ? Theme.terminalTabActiveBg
-                                                : (tabMa.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent")
+                                                : (tabMa.containsMouse ? Theme.termHoverSoftBg : "transparent")
                                 border.width: isActive ? 1 : 0
                                 border.color: Theme.terminalTabBorder
 
@@ -220,27 +231,30 @@ Item {
                                     VectorIcon {
                                         width: 12; height: 12
                                         name: "terminal"
-                                        color: tabPill.isActive ? "#E5E7EB" : "#9CA3AF"
+                                        color: tabPill.isActive ? Theme.termTextSubtle : Theme.termTextMuted
                                     }
 
                                     Text {
                                         text: tabPill.label
                                         font.family: "Cascadia Mono"
                                         font.pixelSize: 12
-                                        color: tabPill.isActive ? "#F3F4F6" : "#9CA3AF"
+                                        color: tabPill.isActive ? Theme.termTextActive : Theme.termTextMuted
                                         renderType: Text.NativeRendering
                                     }
 
                                     Rectangle {
+                                        objectName: "btn_close_term_tab_" + tabPill.index
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: "Close Terminal Tab"
                                         visible: tabsModel.count > 1
                                         width: 16; height: 16; radius: 4
-                                        color: closeTabMa.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                                        color: closeTabMa.containsMouse ? Theme.termActiveBg : "transparent"
 
                                         VectorIcon {
                                             anchors.centerIn: parent
                                             width: 9; height: 9
                                             name: "close"
-                                            color: "#9CA3AF"
+                                            color: Theme.termTextMuted
                                         }
 
                                         MouseArea {
@@ -272,13 +286,13 @@ Item {
                             Accessible.role: Accessible.Button
                             Accessible.name: "New Terminal"
                             width: 26; height: 26; radius: 6
-                            color: addTabMa.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent"
+                            color: addTabMa.containsMouse ? Theme.termAddHoverBg : "transparent"
 
                             VectorIcon {
                                 anchors.centerIn: parent
                                 width: 12; height: 12
                                 name: "plus"
-                                color: "#CBD5E1"
+                                color: Theme.termIconAdd
                             }
 
                             MouseArea {
@@ -300,13 +314,13 @@ Item {
                             width: 26; height: 26; radius: 6
                             readonly property bool active: tabsModel.count > panel.activeTabIndex &&
                                                            tabsModel.get(panel.activeTabIndex).splitMode === 1
-                            color: active ? Qt.rgba(1, 1, 1, 0.14)
-                                          : (svMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent")
+                            color: active ? Theme.termActiveBg
+                                          : (svMa.containsMouse ? Theme.termHoverBg : "transparent")
                             VectorIcon {
                                 anchors.centerIn: parent
                                 width: 13; height: 13
                                 name: "splitV"
-                                color: parent.active ? "#FFFFFF" : "#9CA3AF"
+                                color: parent.active ? Theme.termIconActive : Theme.termTextMuted
                             }
                             MouseArea {
                                 id: svMa
@@ -325,13 +339,13 @@ Item {
                             width: 26; height: 26; radius: 6
                             readonly property bool active: tabsModel.count > panel.activeTabIndex &&
                                                            tabsModel.get(panel.activeTabIndex).splitMode === 2
-                            color: active ? Qt.rgba(1, 1, 1, 0.14)
-                                          : (shMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent")
+                            color: active ? Theme.termActiveBg
+                                          : (shMa.containsMouse ? Theme.termHoverBg : "transparent")
                             VectorIcon {
                                 anchors.centerIn: parent
                                 width: 13; height: 13
                                 name: "splitH"
-                                color: parent.active ? "#FFFFFF" : "#9CA3AF"
+                                color: parent.active ? Theme.termIconActive : Theme.termTextMuted
                             }
                             MouseArea {
                                 id: shMa
@@ -348,12 +362,12 @@ Item {
                             Accessible.role: Accessible.Button
                             Accessible.name: "Clear Terminal"
                             width: 26; height: 26; radius: 6
-                            color: clrMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                            color: clrMa.containsMouse ? Theme.termHoverBg : "transparent"
                             VectorIcon {
                                 anchors.centerIn: parent
                                 width: 13; height: 13
                                 name: "trash"
-                                color: "#9CA3AF"
+                                color: Theme.termTextMuted
                             }
                             MouseArea {
                                 id: clrMa
@@ -373,7 +387,7 @@ Item {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: Qt.rgba(1, 1, 1, 0.07)
+                        color: Theme.termDivider
                     }
                 }
 
@@ -405,8 +419,8 @@ Item {
                                 handle: Rectangle {
                                     implicitWidth: 3
                                     implicitHeight: 3
-                                    color: SplitHandle.pressed ? "#60A5FA"
-                                                               : (SplitHandle.hovered ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.08))
+                                    color: SplitHandle.pressed ? Theme.termSplitterPressed
+                                                               : (SplitHandle.hovered ? Theme.termSplitterHover : Theme.termSplitterBg)
                                 }
 
                                 CastorTerminal {
