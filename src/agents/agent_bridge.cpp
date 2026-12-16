@@ -85,16 +85,88 @@ QString defaultReadmeMarkdown()
 AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     : QObject(parent)
     , m_dataDir(dataDir)
+    , m_codex(std::make_unique<CodexDriver>(this))
 {
     m_workspacePath = QDir::currentPath();
-    m_streamTimer.setInterval(12);
-    connect(&m_streamTimer, &QTimer::timeout, this, &AgentBridge::advanceFallbackStream);
+    wireCodexDriver();
     seedOrLoadSessions();
 }
 
 AgentBridge::~AgentBridge()
 {
-    stopStreaming();
+    if (m_codex) {
+        m_codex->stop();
+    }
+}
+
+void AgentBridge::wireCodexDriver()
+{
+    connect(m_codex.get(), &CodexDriver::traceUpdated, this, [this](const QString &icon, const QString &text, const QString &ms) {
+        if (m_messages.isEmpty()) return;
+        QVariantMap last = m_messages.last().toMap();
+        if (last.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+        last.insert(QStringLiteral("traceIcon"), icon);
+        last.insert(QStringLiteral("traceText"), text);
+        last.insert(QStringLiteral("traceMs"), ms);
+        m_messages[m_messages.size() - 1] = last;
+        emit messagesChanged();
+    });
+
+    connect(m_codex.get(), &CodexDriver::threadOpened, this, [this](const QString &threadId, const QString &modelName) {
+        m_activeThreadId = threadId;
+        if (!modelName.isEmpty()) {
+            setActiveModel(QStringLiteral("codex · %1").arg(modelName));
+        }
+        appendSessionEvent(m_activeSessionId, QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("session.created")},
+            {QStringLiteral("provider"), QStringLiteral("codex")},
+            {QStringLiteral("threadId"), threadId},
+        });
+    });
+
+    connect(m_codex.get(), &CodexDriver::deltaReceived, this, [this](const QString &delta) {
+        if (m_messages.isEmpty()) return;
+        QVariantMap last = m_messages.last().toMap();
+        if (last.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+        last.insert(QStringLiteral("text"), last.value(QStringLiteral("text")).toString() + delta);
+        m_messages[m_messages.size() - 1] = last;
+        emit messagesChanged();
+    });
+
+    connect(m_codex.get(), &CodexDriver::turnCompleted, this, [this](const QString &) {
+        if (!m_messages.isEmpty()) {
+            appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
+        }
+        if (m_streaming) {
+            m_streaming = false;
+            emit streamingChanged();
+        }
+    });
+
+    connect(m_codex.get(), &CodexDriver::errorOccurred, this, [this](const QString &msg) {
+        if (!m_messages.isEmpty()) {
+            QVariantMap last = m_messages.last().toMap();
+            if (last.value(QStringLiteral("role")).toString() == QLatin1String("assistant")) {
+                const QString existing = last.value(QStringLiteral("text")).toString();
+                last.insert(QStringLiteral("text"), existing.isEmpty() ? msg : (existing + QStringLiteral("\n\n") + msg));
+                last.insert(QStringLiteral("traceIcon"), QStringLiteral("zap"));
+                last.insert(QStringLiteral("traceText"), QStringLiteral("codex app-server error"));
+                m_messages[m_messages.size() - 1] = last;
+                emit messagesChanged();
+            }
+        }
+        if (m_streaming) {
+            m_streaming = false;
+            emit streamingChanged();
+        }
+    });
+
+    connect(m_codex.get(), &CodexDriver::processStopped, this, [this]() {
+        if (m_streaming) {
+            m_streaming = false;
+            emit streamingChanged();
+        }
+    });
 }
 
 QString AgentBridge::sessionsDirPath() const
@@ -232,6 +304,7 @@ void AgentBridge::appendSessionEvent(const QString &sessionId, const QVariantMap
 void AgentBridge::loadSessionTranscript(const QString &sessionId)
 {
     m_messages.clear();
+    m_activeThreadId.clear();
     QFile f(sessionFilePath(sessionId));
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         while (!f.atEnd()) {
@@ -240,6 +313,10 @@ void AgentBridge::loadSessionTranscript(const QString &sessionId)
             const QJsonDocument doc = QJsonDocument::fromJson(line);
             if (!doc.isObject()) continue;
             const QVariantMap map = doc.object().toVariantMap();
+            const QString tid = map.value(QStringLiteral("threadId")).toString();
+            if (!tid.isEmpty()) {
+                m_activeThreadId = tid;
+            }
             const QString role = map.value(QStringLiteral("role")).toString();
             if (role == QLatin1String("user") || role == QLatin1String("assistant")) {
                 m_messages.append(map);
@@ -483,35 +560,15 @@ void AgentBridge::sendUserMessage(const QString &prompt)
     m_messages.append(replyMsg);
     emit messagesChanged();
 
-    m_pendingStreamText = QStringLiteral("已收到：%1").arg(clean);
-    m_streamCursor = 0;
     m_streaming = true;
     emit streamingChanged();
-    m_streamTimer.start();
-}
-
-void AgentBridge::advanceFallbackStream()
-{
-    if (m_messages.isEmpty() || m_streamCursor >= m_pendingStreamText.size()) {
-        if (!m_messages.isEmpty()) {
-            appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
-        }
-        stopStreaming();
-        return;
-    }
-
-    const int step = std::min(4, static_cast<int>(m_pendingStreamText.size()) - m_streamCursor);
-    m_streamCursor += step;
-
-    QVariantMap last = m_messages.last().toMap();
-    last.insert(QStringLiteral("text"), m_pendingStreamText.left(m_streamCursor));
-    m_messages[m_messages.size() - 1] = last;
-    emit messagesChanged();
+    m_codex->sendPrompt(m_workspacePath, m_activeThreadId, clean);
 }
 
 void AgentBridge::startNewTask()
 {
     stopStreaming();
+    m_activeThreadId.clear();
     const QString id = QStringLiteral("s-new-%1").arg(m_nextSessionNum++);
     const QString title = QStringLiteral("新会话 %1").arg(m_nextSessionNum - 1);
 
@@ -522,8 +579,8 @@ void AgentBridge::startNewTask()
             {QStringLiteral("id"), id},
             {QStringLiteral("title"), title},
             {QStringLiteral("worktree"), QStringLiteral("main")},
-            {QStringLiteral("live"), true},
-            {QStringLiteral("time"), QStringLiteral("刚刚")},
+            {QStringLiteral("live"), false},
+            {QStringLiteral("time"), QStringLiteral("新建")},
         });
         proj.insert(QStringLiteral("sessions"), sessions);
         m_projects[0] = proj;
@@ -532,7 +589,7 @@ void AgentBridge::startNewTask()
 
     m_activeSessionId = id;
     m_activeSessionTitle = title;
-    m_sessionLive = true;
+    m_sessionLive = false;
     m_messages.clear();
     emit sessionChanged();
     emit messagesChanged();
@@ -540,7 +597,9 @@ void AgentBridge::startNewTask()
 
 void AgentBridge::stopStreaming()
 {
-    m_streamTimer.stop();
+    if (m_codex && m_streaming) {
+        m_codex->interruptTurn();
+    }
     if (m_streaming) {
         m_streaming = false;
         emit streamingChanged();

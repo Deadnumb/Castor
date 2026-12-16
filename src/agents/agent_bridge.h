@@ -1,12 +1,12 @@
 #pragma once
 
+#include "codex_driver.h"
+
 #include <QObject>
 #include <QString>
-#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
-
-class CodexDriver;
+#include <memory>
 
 class AgentBridge : public QObject {
     Q_OBJECT
@@ -77,7 +77,7 @@ private:
     void appendSessionEvent(const QString &sessionId, const QVariantMap &event);
     void updateSessionLiveFlag(const QString &sessionId, bool live, const QString &timeLabel = QString());
     void renderMarkdownToHtml(const QString &title, const QString &markdown);
-    void advanceFallbackStream();
+    void wireCodexDriver();
 
     QString m_dataDir;
     QString m_workspaceName = QStringLiteral("Castor");
@@ -89,6 +89,7 @@ private:
     QString m_activeProvider = QStringLiteral("codex");
     QString m_activeSessionId = QStringLiteral("s-conpty");
     QString m_activeSessionTitle = QStringLiteral("ConPTY 退出死锁修复");
+    QString m_activeThreadId;
     bool m_sessionLive = false;
     bool m_darkMode = false;
     bool m_streaming = false;
@@ -96,8 +97,5 @@ private:
     QVariantList m_projects;
     QVariantList m_messages;
     int m_nextSessionNum = 1;
-
-    QTimer m_streamTimer;
-    QString m_pendingStreamText;
-    int m_streamCursor = 0;
+    std::unique_ptr<CodexDriver> m_codex;
 };

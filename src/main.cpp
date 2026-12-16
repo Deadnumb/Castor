@@ -1,4 +1,5 @@
 #include "agents/agent_bridge.h"
+#include "agents/codex_driver.h"
 #include "core/workspace_layout.h"
 #include "platform/win_acrylic.h"
 #include "terminal/pty_process.h"
@@ -118,6 +119,10 @@ int main(int argc, char *argv[])
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--test-terminal") == 0) {
             return runHeadlessTerminalSelfTest();
+        }
+        if (std::strcmp(argv[i], "--test-codex-handshake") == 0) {
+            QCoreApplication coreApp(argc, argv);
+            return CodexDriver::runHandshakeSelfTest(QDir::currentPath());
         }
         if (std::strcmp(argv[i], "--check-qml") == 0) {
             checkQmlOnly = true;
