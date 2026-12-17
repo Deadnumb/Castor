@@ -268,13 +268,13 @@ Window {
     }
 
     // Global keyboard shortcuts (skin, left/right sidebars, ZenMode, Ctrl +/-/0 zoom)
-    Shortcut { sequences: ["Ctrl+T"]; onActivated: layoutStore.cycleSkin() }
-    Shortcut { sequences: ["Ctrl+B"]; onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed }
-    Shortcut { sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
-    Shortcut { sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
-    Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
-    Shortcut { sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
-    Shortcut { sequences: ["Ctrl+0"]; onActivated: layoutStore.resetZoom() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+T"]; onActivated: layoutStore.cycleSkin() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+B"]; onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+0"]; onActivated: layoutStore.resetZoom() }
 
     Component { id: termPaneComp; TerminalPane {} }
     Component { id: chatPaneComp; AgentChatPane {} }
@@ -282,7 +282,37 @@ Window {
 
     Item {
         id: windowRoot
+        objectName: "window_root"
         anchors.fill: parent
+        focus: true
+
+        Keys.onPressed: function(ev) {
+            const ctrl = (ev.modifiers & Qt.ControlModifier) !== 0
+            const shift = (ev.modifiers & Qt.ShiftModifier) !== 0
+            const alt = (ev.modifiers & Qt.AltModifier) !== 0
+            if (ctrl && shift && !alt && ev.key === Qt.Key_Z) {
+                mainWindow.toggleZenMode()
+                ev.accepted = true
+            } else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) {
+                layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
+                ev.accepted = true
+            } else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) {
+                layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
+                ev.accepted = true
+            } else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) {
+                layoutStore.cycleSkin()
+                ev.accepted = true
+            } else if (ctrl && (ev.key === Qt.Key_Equal || ev.key === Qt.Key_Plus)) {
+                layoutStore.zoomIn()
+                ev.accepted = true
+            } else if (ctrl && ev.key === Qt.Key_Minus) {
+                layoutStore.zoomOut()
+                ev.accepted = true
+            } else if (ctrl && ev.key === Qt.Key_0) {
+                layoutStore.resetZoom()
+                ev.accepted = true
+            }
+        }
 
         // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Collapsible Right Sidebar
         RowLayout {

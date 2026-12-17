@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
@@ -431,6 +432,11 @@ ColumnLayout {
                     flickableDirection: Flickable.HorizontalFlick
                     boundsBehavior: Flickable.StopAtBounds
 
+                    ScrollBar.horizontal: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        height: 5
+                    }
+
                     Column {
                         id: tableInnerCol
                         width: tableCard.totalTableW
@@ -653,6 +659,11 @@ ColumnLayout {
                         flickableDirection: Flickable.HorizontalFlick
                         boundsBehavior: Flickable.StopAtBounds
 
+                        ScrollBar.horizontal: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            height: 5
+                        }
+
                         Column {
                             id: diffLinesCol
                             y: Math.round(6 * Theme.uiScale)
@@ -794,6 +805,11 @@ ColumnLayout {
                         clip: true
                         flickableDirection: Flickable.HorizontalFlick
                         boundsBehavior: Flickable.StopAtBounds
+
+                        ScrollBar.horizontal: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            height: 5
+                        }
 
                         TextEdit {
                             id: codeText

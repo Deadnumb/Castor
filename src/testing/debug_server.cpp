@@ -243,6 +243,12 @@ bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName, 
         QCoreApplication::sendEvent(item, &press);
         QCoreApplication::sendEvent(item, &release);
     } else {
+        if (!m_window->activeFocusItem() && m_window->contentItem()) {
+            const auto children = m_window->contentItem()->childItems();
+            if (!children.isEmpty() && children.first()) {
+                children.first()->forceActiveFocus(Qt::OtherFocusReason);
+            }
+        }
         QTest::keyClick(m_window.data(), qtKey, km, 10);
     }
     QCoreApplication::processEvents();
@@ -299,6 +305,15 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
                 warnings = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
             }
         }
+        int lastMsgChars = 0;
+        if (m_agentBridge) {
+            const QVariantList msgs = m_agentBridge->messages();
+            if (!msgs.isEmpty()) {
+                const QVariantMap last = msgs.last().toMap();
+                const QString body = last.value(QStringLiteral("text")).toString();
+                lastMsgChars = static_cast<int>(body.size());
+            }
+        }
         QJsonObject res{
             {QStringLiteral("ok"), true},
             {QStringLiteral("pid"), static_cast<qint64>(QCoreApplication::applicationPid())},
@@ -319,7 +334,9 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             {QStringLiteral("memoryText"), m_acrylic ? m_acrylic->memoryText() : QString()},
             {QStringLiteral("activeWorkspace"), m_agentBridge ? m_agentBridge->workspaceName() : QString()},
             {QStringLiteral("activeDocTitle"), m_agentBridge ? m_agentBridge->activeDocTitle() : QString()},
+            {QStringLiteral("streaming"), m_agentBridge ? m_agentBridge->streaming() : false},
             {QStringLiteral("messageCount"), m_agentBridge ? static_cast<int>(m_agentBridge->messages().size()) : 0},
+            {QStringLiteral("lastMessageChars"), lastMsgChars},
             {QStringLiteral("terminalCount"), m_window ? countTerminals(m_window->contentItem()) : 0},
             {QStringLiteral("qmlWarnings"), QJsonArray::fromStringList(warnings)}
         };
@@ -350,6 +367,37 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             {QStringLiteral("target"), target},
             {QStringLiteral("name"), propName},
             {QStringLiteral("value"), QJsonValue::fromVariant(val)}
+        }).toJson(QJsonDocument::Compact);
+    }
+
+    if (cmd == QLatin1String("set_prop")) {
+        const QString target = req.value(QStringLiteral("target")).toString();
+        const QString propName = req.value(QStringLiteral("name")).toString();
+        QQuickItem *item = findItem(target);
+        if (!item) {
+            return QJsonDocument(QJsonObject{
+                {QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}
+            }).toJson(QJsonDocument::Compact);
+        }
+        const bool ok = item->setProperty(propName.toUtf8().constData(),
+                                          req.value(QStringLiteral("value")).toVariant());
+        return QJsonDocument(QJsonObject{
+            {QStringLiteral("ok"), ok},
+            {QStringLiteral("target"), target},
+            {QStringLiteral("name"), propName},
+            {QStringLiteral("value"), QJsonValue::fromVariant(item->property(propName.toUtf8().constData()))}
+        }).toJson(QJsonDocument::Compact);
+    }
+
+    if (cmd == QLatin1String("set_session_status") && m_agentBridge) {
+        const QString sid = req.value(QStringLiteral("sessionId")).toString();
+        const QString status = req.value(QStringLiteral("status")).toString();
+        m_agentBridge->setSessionStatus(sid, status);
+        return QJsonDocument(QJsonObject{
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("sessionId"), sid},
+            {QStringLiteral("status"), status}
         }).toJson(QJsonDocument::Compact);
     }
 
@@ -443,8 +491,9 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         for (const QJsonValue &v : req.value(QStringLiteral("mods")).toArray()) {
             mods.append(v.toString());
         }
-        QQuickItem *item = target.isEmpty() ? nullptr : findItem(target);
-        if (!target.isEmpty() && !item) {
+        const bool windowTarget = target.isEmpty() || target == QLatin1String("main_window");
+        QQuickItem *item = windowTarget ? findItem(QStringLiteral("window_root")) : findItem(target);
+        if (!windowTarget && !item) {
             return QJsonDocument(QJsonObject{
                 {QStringLiteral("ok"), false},
                 {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}

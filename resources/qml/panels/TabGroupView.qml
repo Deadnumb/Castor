@@ -223,8 +223,13 @@ Rectangle {
                                 Accessible.name: tabTitle
 
                                 height: Math.round(28 * Theme.uiScale)
-                                width: Math.min(Math.max(Math.round(92 * Theme.uiScale), tabStripFlick.width - Math.round(34 * Theme.uiScale)),
-                                                Math.min(Math.round(188 * Theme.uiScale), pillContent.implicitWidth + Math.round(14 * Theme.uiScale)))
+                                readonly property real perTabBudget: Math.max(
+                                    Math.round(88 * Theme.uiScale),
+                                    Math.floor((tabStripFlick.width - Math.round(32 * Theme.uiScale) - Math.max(0, groupRoot.tabIds.length) * tabRow.spacing)
+                                               / Math.max(1, groupRoot.tabIds.length))
+                                )
+                                width: Math.min(Math.round(188 * Theme.uiScale),
+                                                Math.min(perTabBudget, pillContent.implicitWidth + Math.round(14 * Theme.uiScale)))
                                 radius: Theme.radiusTab
                                 color: isActive ? Theme.tabActiveBg
                                                 : (pillHover.hovered ? Theme.btnHover : "transparent")

@@ -32,6 +32,7 @@ Rectangle {
 
     Flickable {
         id: docFlick
+        objectName: "markdown_flick"
         anchors.fill: parent
         clip: true
         contentWidth: width

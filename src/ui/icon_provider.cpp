@@ -120,12 +120,22 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         folder.closeSubpath();
         p.drawPath(folder);
     } else if (name == QLatin1String("settings")) {
-        p.drawEllipse(QPointF(8.0, 8.0), 2.4, 2.4);
-        for (int i = 0; i < 8; ++i) {
-            const double rad = i * 3.14159265 / 4.0;
-            p.drawLine(QPointF(8.0 + std::cos(rad) * 4.2, 8.0 + std::sin(rad) * 4.2),
-                       QPointF(8.0 + std::cos(rad) * 5.7, 8.0 + std::sin(rad) * 5.7));
+        // Distinct 6-lobe hex cog clearly distinguishable from the 8-ray sun icon
+        p.drawEllipse(QPointF(8.0, 8.0), 2.1, 2.1);
+        QPainterPath cog;
+        constexpr int kTeeth = 6;
+        constexpr double kOuter = 5.9;
+        constexpr double kInner = 4.3;
+        constexpr double kPi = 3.14159265358979323846;
+        for (int i = 0; i < kTeeth * 2; ++i) {
+            const double angle = (i * kPi / kTeeth) - (kPi / 2.0);
+            const double r = (i % 2 == 0) ? kOuter : kInner;
+            const QPointF pt(8.0 + std::cos(angle) * r, 8.0 + std::sin(angle) * r);
+            if (i == 0) cog.moveTo(pt);
+            else cog.lineTo(pt);
         }
+        cog.closeSubpath();
+        p.drawPath(cog);
     } else if (name == QLatin1String("back")) {
         p.drawLine(QPointF(12.6, 8.0), QPointF(3.4, 8.0));
         QPainterPath arr;

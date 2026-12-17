@@ -44,6 +44,7 @@ Rectangle {
             }
 
             onCountChanged: Qt.callLater(positionViewAtEnd)
+            onContentHeightChanged: if (agentBridge.streaming) Qt.callLater(positionViewAtEnd)
 
             delegate: Item {
                 id: msgDelegate

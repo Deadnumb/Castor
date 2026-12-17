@@ -1,5 +1,6 @@
 #include "project_store.h"
 
+#include "core/git_client.h"
 #include "core/markdown_renderer.h"
 
 #include <QDateTime>
@@ -9,8 +10,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
@@ -24,9 +23,6 @@ namespace {
 
 constexpr int kProjectsSchemaVersion = 1;
 constexpr qint64 kMaxDocumentReadBytes = 256 * 1024;
-constexpr int kGitReadTimeoutMs = 1500;
-constexpr int kGitWriteTimeoutMs = 2500;
-constexpr int kMaxGitChangedFiles = 200;
 
 QString inferVendorFromHint(const QString &hint)
 {
@@ -83,149 +79,6 @@ QString providerForSchema(const QVariantMap &sess)
     if (v == QLatin1String("claude")) return QStringLiteral("claude");
     if (v == QLatin1String("openai")) return QStringLiteral("codex");
     return QString();
-}
-
-struct GitCmdResult {
-    bool ok = false;
-    QString stdoutText;
-    QString stderrText;
-    QString error;
-};
-
-GitCmdResult runGitCommand(const QString &workingDir, const QStringList &args, int timeoutMs)
-{
-    GitCmdResult res;
-    if (workingDir.isEmpty() || !QDir(workingDir).exists()) {
-        res.error = QStringLiteral("工作区目录不存在");
-        return res;
-    }
-
-    QProcess proc;
-    proc.setWorkingDirectory(workingDir);
-    proc.setProgram(QStringLiteral("git"));
-
-    QStringList fullArgs;
-    fullArgs.reserve(args.size() + 2);
-    fullArgs << QStringLiteral("-c") << QStringLiteral("core.quotepath=false");
-    fullArgs.append(args);
-    proc.setArguments(fullArgs);
-
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
-    proc.setProcessEnvironment(env);
-
-    proc.start();
-    if (!proc.waitForStarted(qMin(timeoutMs, 500))) {
-        res.error = QStringLiteral("无法启动 git");
-        return res;
-    }
-    if (!proc.waitForFinished(timeoutMs)) {
-        proc.kill();
-        proc.waitForFinished(200);
-        res.error = QStringLiteral("Git 命令超时");
-        return res;
-    }
-
-    res.stdoutText = QString::fromUtf8(proc.readAllStandardOutput());
-    res.stderrText = QString::fromUtf8(proc.readAllStandardError());
-    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-        const QString detail = res.stderrText.trimmed().isEmpty()
-            ? res.stdoutText.trimmed()
-            : res.stderrText.trimmed();
-        res.error = detail.isEmpty() ? QStringLiteral("Git 命令执行失败") : detail.left(200);
-        return res;
-    }
-
-    res.ok = true;
-    return res;
-}
-
-QString mapPorcelainStatus(QChar x, QChar y)
-{
-    if (x == QLatin1Char('?') && y == QLatin1Char('?')) return QStringLiteral("?");
-    if (x == QLatin1Char('R') || y == QLatin1Char('R')) return QStringLiteral("R");
-    if (x == QLatin1Char('A') || y == QLatin1Char('A')) return QStringLiteral("A");
-    if (x == QLatin1Char('D') || y == QLatin1Char('D')) return QStringLiteral("D");
-    return QStringLiteral("M");
-}
-
-QString resolveGitDir(const QString &repoPath)
-{
-    if (repoPath.isEmpty()) return QString();
-    const QDir dir(repoPath);
-    QString gitDirPath = dir.filePath(QStringLiteral(".git"));
-    const QFileInfo gi(gitDirPath);
-    if (!gi.exists()) return QString();
-
-    if (gi.isFile()) {
-        QFile gf(gitDirPath);
-        if (gf.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            const QString line = QString::fromUtf8(gf.readLine()).trimmed();
-            if (line.startsWith(QStringLiteral("gitdir:"))) {
-                const QString target = line.mid(7).trimmed();
-                gitDirPath = QFileInfo(target).isAbsolute() ? target : dir.filePath(target);
-            }
-        }
-    }
-    return QDir::cleanPath(gitDirPath);
-}
-
-QString readHeadBranch(const QString &headFilePath)
-{
-    QFile headFile(headFilePath);
-    if (!headFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return QString();
-    }
-    const QString head = QString::fromUtf8(headFile.readLine()).trimmed();
-    const QString prefix = QStringLiteral("ref: refs/heads/");
-    if (head.startsWith(prefix)) {
-        return head.mid(prefix.size());
-    }
-    return head.left(7);
-}
-
-QString readGitBranchDirect(const QString &repoPath)
-{
-    const QString gitDirPath = resolveGitDir(repoPath);
-    if (gitDirPath.isEmpty()) return QString();
-    return readHeadBranch(QDir(gitDirPath).filePath(QStringLiteral("HEAD")));
-}
-
-QVariantList readGitWorktreesDirect(const QString &repoPath, const QString &mainBranch)
-{
-    QVariantList result;
-    if (!mainBranch.isEmpty()) {
-        result.append(mainBranch);
-    }
-
-    const QString gitDirPath = resolveGitDir(repoPath);
-    if (gitDirPath.isEmpty()) return result;
-
-    // Linked worktrees store a `commondir` pointer back to the shared `.git` root
-    // where sibling worktree metadata lives under `worktrees/`.
-    QString commonGitDir = gitDirPath;
-    QFile commonFile(QDir(gitDirPath).filePath(QStringLiteral("commondir")));
-    if (commonFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        const QString rel = QString::fromUtf8(commonFile.readLine()).trimmed();
-        if (!rel.isEmpty()) {
-            commonGitDir = QFileInfo(rel).isAbsolute()
-                ? QDir::cleanPath(rel)
-                : QDir::cleanPath(QDir(gitDirPath).filePath(rel));
-        }
-    }
-
-    QDir wtDir(QDir(commonGitDir).filePath(QStringLiteral("worktrees")));
-    if (!wtDir.exists()) return result;
-
-    const QStringList entries = wtDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QString &name : entries) {
-        const QString parsed = readHeadBranch(wtDir.filePath(name + QStringLiteral("/HEAD")));
-        const QString branch = parsed.isEmpty() ? name : parsed;
-        if (!result.contains(branch)) {
-            result.append(branch);
-        }
-    }
-    return result;
 }
 
 QString monogramLetter(const QString &name)
@@ -298,9 +151,9 @@ QString ProjectStore::projectsStorePath() const
 void ProjectStore::refreshGitMetadata(QVariantMap &proj) const
 {
     const QString path = proj.value(QStringLiteral("path")).toString();
-    const QString branch = readGitBranchDirect(path);
+    const QString branch = GitClient::readBranchDirect(path);
     proj.insert(QStringLiteral("branch"), branch);
-    proj.insert(QStringLiteral("worktrees"), readGitWorktreesDirect(path, branch));
+    proj.insert(QStringLiteral("worktrees"), GitClient::readWorktreesDirect(path, branch));
 }
 
 void ProjectStore::load()
@@ -327,6 +180,13 @@ void ProjectStore::load()
                 QVariantMap proj = v.toMap();
                 const QString path = proj.value(QStringLiteral("path")).toString();
                 if (path.isEmpty() || !QDir(path).exists()) continue;
+                const QString projName = proj.value(QStringLiteral("name")).toString();
+                if (proj.value(QStringLiteral("badgeLetter")).toString().trimmed().isEmpty()) {
+                    proj.insert(QStringLiteral("badgeLetter"), monogramLetter(projName));
+                }
+                if (!proj.contains(QStringLiteral("colorIndex"))) {
+                    proj.insert(QStringLiteral("colorIndex"), stableColorIndex(projName));
+                }
                 refreshGitMetadata(proj);
 
                 // Reset runtime-only live indicators on startup because no child agents
@@ -428,7 +288,7 @@ void ProjectStore::setActiveProjectPath(const QString &path)
     if (m_activeProjectPath == path) return;
     m_activeProjectPath = path;
     refreshFiles();
-    m_gitBranch = readGitBranchDirect(m_activeProjectPath);
+    m_gitBranch = GitClient::readBranchDirect(m_activeProjectPath);
     m_gitDirtyCount = 0;
     m_gitChangedFiles.clear();
     m_gitCommits.clear();
@@ -654,7 +514,7 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
     if (switchingProject) {
         m_fileBrowserRelPath.clear();
         refreshFiles();
-        m_gitBranch = readGitBranchDirect(m_activeProjectPath);
+        m_gitBranch = GitClient::readBranchDirect(m_activeProjectPath);
         m_gitDirtyCount = 0;
         m_gitChangedFiles.clear();
         m_gitCommits.clear();
@@ -799,150 +659,26 @@ void ProjectStore::refreshGitStatus()
 {
     m_gitRefreshScheduled = false;
 
-    if (m_activeProjectPath.isEmpty() || resolveGitDir(m_activeProjectPath).isEmpty()) {
+    if (m_activeProjectPath.isEmpty() || GitClient::resolveGitDir(m_activeProjectPath).isEmpty()) {
         clearGitState();
         return;
     }
 
-    const QString repoPath = m_activeProjectPath;
-    m_gitBranch = readGitBranchDirect(repoPath);
-
-    QVariantList changedFiles;
-    int dirtyCount = 0;
-    const GitCmdResult statusRes = runGitCommand(
-        repoPath,
-        {QStringLiteral("--no-optional-locks"), QStringLiteral("status"), QStringLiteral("--porcelain=v1")},
-        kGitReadTimeoutMs);
-    if (statusRes.ok) {
-        const QStringList lines = statusRes.stdoutText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        for (QString line : lines) {
-            if (line.endsWith(QLatin1Char('\r'))) {
-                line.chop(1);
-            }
-            if (line.size() < 4) continue;
-
-            const QChar x = line.at(0);
-            const QChar y = line.at(1);
-            QString rawPath = line.mid(3).trimmed();
-            if (rawPath.isEmpty()) continue;
-
-            const qsizetype arrowIdx = rawPath.indexOf(QLatin1String(" -> "));
-            if (arrowIdx >= 0) {
-                rawPath = rawPath.mid(arrowIdx + 4).trimmed();
-            }
-            if (rawPath.size() >= 2 && rawPath.startsWith(QLatin1Char('"')) && rawPath.endsWith(QLatin1Char('"'))) {
-                rawPath = rawPath.mid(1, rawPath.size() - 2);
-            }
-
-            QString normPath = rawPath;
-            normPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
-            const QString trimmedPath = normPath.endsWith(QLatin1Char('/'))
-                ? normPath.left(normPath.size() - 1)
-                : normPath;
-            const qsizetype slash = trimmedPath.lastIndexOf(QLatin1Char('/'));
-            const QString name = (slash >= 0) ? trimmedPath.mid(slash + 1) : trimmedPath;
-            const QString dir = (slash >= 0) ? trimmedPath.left(slash) : QString();
-
-            ++dirtyCount;
-            if (changedFiles.size() < kMaxGitChangedFiles) {
-                changedFiles.append(QVariantMap{
-                    {QStringLiteral("path"), normPath},
-                    {QStringLiteral("name"), name},
-                    {QStringLiteral("dir"), dir},
-                    {QStringLiteral("status"), mapPorcelainStatus(x, y)},
-                });
-            }
-        }
-    }
-
-    QVariantList commits;
-    const GitCmdResult logRes = runGitCommand(
-        repoPath,
-        {QStringLiteral("--no-optional-locks"),
-         QStringLiteral("log"),
-         QStringLiteral("-n"),
-         QStringLiteral("15"),
-         QStringLiteral("--format=%h%x1f%s%x1f%D")},
-        kGitReadTimeoutMs);
-    if (logRes.ok) {
-        const QStringList lines = logRes.stdoutText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        for (QString line : lines) {
-            if (line.endsWith(QLatin1Char('\r'))) {
-                line.chop(1);
-            }
-            const QStringList parts = line.split(QChar(0x1f));
-            if (parts.isEmpty()) continue;
-            const QString hash = parts.value(0).trimmed();
-            if (hash.isEmpty()) continue;
-            const QString subject = parts.value(1).trimmed();
-            const QString refsRaw = parts.value(2).trimmed();
-
-            bool isHead = false;
-            QString refName;
-            if (!refsRaw.isEmpty()) {
-                const QStringList refs = refsRaw.split(QLatin1Char(','), Qt::SkipEmptyParts);
-                for (const QString &rawRef : refs) {
-                    const QString piece = rawRef.trimmed();
-                    if (piece.startsWith(QLatin1String("HEAD -> "))) {
-                        isHead = true;
-                        refName = piece.mid(8).trimmed();
-                    } else if (piece == QLatin1String("HEAD")) {
-                        isHead = true;
-                        if (refName.isEmpty()) {
-                            refName = QStringLiteral("HEAD");
-                        }
-                    } else if (refName.isEmpty() && !piece.endsWith(QLatin1String("/HEAD"))) {
-                        refName = piece.startsWith(QLatin1String("tag: "))
-                            ? piece.mid(5).trimmed()
-                            : piece;
-                    }
-                }
-            }
-
-            const int lane = (!isHead && !refName.isEmpty() && refName != m_gitBranch) ? 1 : 0;
-            commits.append(QVariantMap{
-                {QStringLiteral("hash"), hash},
-                {QStringLiteral("subject"), subject},
-                {QStringLiteral("refName"), refName},
-                {QStringLiteral("isHead"), isHead},
-                {QStringLiteral("lane"), lane},
-            });
-        }
-    }
-
-    m_gitDirtyCount = dirtyCount;
-    m_gitChangedFiles = changedFiles;
-    m_gitCommits = commits;
+    const GitStatusSnapshot snap = GitClient::readStatusAndLog(m_activeProjectPath, 15);
+    m_gitBranch = snap.branch;
+    m_gitDirtyCount = snap.dirtyCount;
+    m_gitChangedFiles = snap.changedFiles;
+    m_gitCommits = snap.commits;
     emit gitChanged();
 }
 
 QString ProjectStore::commitAllChanges(const QString &message)
 {
-    const QString trimmed = message.trimmed();
-    if (trimmed.isEmpty()) {
-        return QStringLiteral("请输入提交信息");
+    const QString err = GitClient::commitAllChanges(m_activeProjectPath, message);
+    if (!m_activeProjectPath.isEmpty() && !GitClient::resolveGitDir(m_activeProjectPath).isEmpty()) {
+        refreshGitStatus();
     }
-    if (m_activeProjectPath.isEmpty() || resolveGitDir(m_activeProjectPath).isEmpty()) {
-        return QStringLiteral("当前目录不是 Git 仓库");
-    }
-
-    const GitCmdResult addRes = runGitCommand(
-        m_activeProjectPath,
-        {QStringLiteral("add"), QStringLiteral("-A")},
-        kGitReadTimeoutMs);
-    if (!addRes.ok) {
-        return addRes.error;
-    }
-
-    const GitCmdResult commitRes = runGitCommand(
-        m_activeProjectPath,
-        {QStringLiteral("commit"), QStringLiteral("-m"), trimmed},
-        kGitWriteTimeoutMs);
-    refreshGitStatus();
-    if (!commitRes.ok) {
-        return commitRes.error;
-    }
-    return QString();
+    return err;
 }
 
 void ProjectStore::browseSubdir(const QString &relPath)

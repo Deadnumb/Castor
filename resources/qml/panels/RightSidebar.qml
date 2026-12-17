@@ -384,8 +384,11 @@ Rectangle {
             ColumnLayout {
                 visible: rightBar.changesExpanded
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredHeight: rightBar.graphExpanded ? 46 : 100
+                Layout.fillHeight: !rightBar.graphExpanded
+                Layout.preferredHeight: rightBar.graphExpanded
+                    ? Math.min(Math.round(rightBar.height * 0.44),
+                               Math.round((118 + Math.max(1, gitChangesList.count) * 27) * Theme.uiScale))
+                    : 100
                 spacing: Math.round(6 * Theme.uiScale)
 
                 Rectangle {
