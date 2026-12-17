@@ -5,9 +5,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// VS Code-style recursive Tab-Group split tree + persistent live tab pool.
-// Splitting, dragging tabs across groups, or switching active tabs emits ONLY layoutChanged()
-// (never allTabsChanged()), so live terminals and chats stay alive without respawning.
+// Recursive binary tab-group split tree paired with a flat live-tab metadata pool.
+// Layout-only mutations (splitting, dragging tabs across groups, or switching active tabs)
+// emit layoutChanged() without allTabsChanged(), keeping live terminals and chats alive.
 class WorkspaceLayoutStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString skin READ skin WRITE setSkin NOTIFY skinChanged)

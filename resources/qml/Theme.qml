@@ -4,7 +4,7 @@ import QtQuick
 // Pure numeric design tokens for Castor's 3 skins + global uiScale:
 //   "light" — Light Acrylic
 //   "dark"  — Dark Acrylic (graphite)
-//   "pure"  — Pure Acrylic ("Linux 嘉豪": full-window glass + 1px hairlines)
+//   "pure"  — Pure Acrylic (full-window translucent glass with 1px hairlines)
 QtObject {
     property string skin: "dark"
     property real uiScale: 1.0
@@ -34,7 +34,7 @@ QtObject {
     readonly property int radiusControl: 4
     readonly property int radiusCard: 6
 
-    // Orca-style project monogram badge palette
+    // Deterministic 8-color project monogram badge palette
     readonly property var badgeColors: [
         "#3B82F6", "#8B5CF6", "#10B981", "#F59E0B",
         "#EC4899", "#06B6D4", "#6366F1", "#EF4444"
@@ -94,7 +94,7 @@ QtObject {
         ? Qt.rgba(1, 1, 1, 0.18)
         : (dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0.06, 0.09, 0.16, 0.15))
 
-    // VS Code drag-to-split drop preview overlay
+    // Drag-to-split drop-zone preview overlay
     readonly property color dropOverlayFill: Qt.rgba(0.23, 0.51, 0.96, 0.22)
     readonly property color dropOverlayBorder: Qt.rgba(0.38, 0.65, 0.98, 0.88)
 

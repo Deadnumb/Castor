@@ -6,6 +6,8 @@
 #include <QQuickWindow>
 #include <QTimer>
 
+// Manages the Windows 11 DWM Acrylic backdrop, frameless non-client hit-testing
+// (WM_NCCALCSIZE / WM_NCHITTEST), native folder picker, and process memory telemetry.
 class WinAcrylicController : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     Q_PROPERTY(bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)

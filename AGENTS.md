@@ -11,6 +11,10 @@ Every mechanical rule is enforced by `xmake lint` (`tests/lint_repo.py`) and `.a
 | Zero `QtQuick.Shapes`, zero Emoji UI icons | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`) |
 | All QML colors live in `resources/qml/Theme.qml` (pure numeric tokens) | `xmake lint` (`[theme-tokens-only]`) |
 | Interactive QML controls expose `objectName` + `Accessible.name` (or use `resources/qml/ui/`) | `xmake lint` (`[qml-a11y]`) |
+| Zero tombstone comments or stage/changelog narration in code comments & docs (ZH+EN) | `xmake lint` (`[no-tombstones]`) |
+| Zero internal workflow jargon or opaque shorthand in comments & docs | `xmake lint` (`[no-internal-jargon]`) |
+| Zero hand-maintained directory trees in docs | `xmake lint` (`[no-dir-tree]`) |
+| Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json` | `python -m unittest discover -s tests -p "test_schemas.py"` |
 | UI changes pass Light/Dark/Pure Acrylic screenshots, H.264 `demo.mp4`, and `FlaUI.UIA3` | `.agents/skills/verify/SKILL.md` |
 
 ## Judgment Calls (Not Mechanically Checkable)

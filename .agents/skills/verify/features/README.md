@@ -28,6 +28,6 @@ This directory is the maintained source for verifying user-facing behavior in **
 ## Features
 
 - [Terminal and splits](./terminal-and-splits.md) covers GPU terminal keyboard input (`Backspace`, `Ctrl+C`, real CLI execution), Windows Terminal font/shell inheritance, adding universal tabs, and arbitrary recursive split panes.
-- [Workspace and Markdown](./workspace-and-markdown.md) covers 2-tier `Project -> Sessions` sidebar, optional Worktree tier toggle, local Markdown (`README.md` / `docs/SPEC.md`), and layout persistence across restarts.
+- [Workspace and Markdown](./workspace-and-markdown.md) covers opening local project folders (`--open-dir`), 2-tier `Project -> Sessions` sidebar with customizable badges, optional Worktree tier toggle, collapsible Right Sidebar file tree, `md4c` Markdown & syntax-highlighted source viewer, and layout persistence across restarts.
 - [Agent chat](./agent-chat.md) covers zero-jitter hibernated JSONL transcript loading, on-demand `codex app-server` wake + streaming/error diagnostics, `--test-codex-handshake`, and creating new sessions via `New Task`.
 - [Theme and window chrome](./theme-and-chrome.md) covers Light / Dark / Pure Acrylic ("Linux 嘉豪") 3-skin pure-numeric switching via button, prefs drawer, and `Ctrl+T`, real memory reporting, and visual-gate compliance.

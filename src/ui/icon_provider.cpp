@@ -41,6 +41,7 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
     QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
 
+    // All icon paths are defined in a normalized 16x16 logical viewBox.
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.scale(static_cast<qreal>(w) / 16.0, static_cast<qreal>(h) / 16.0);

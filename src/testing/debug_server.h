@@ -8,8 +8,8 @@
 class AgentBridge;
 class WinAcrylicController;
 
-// Zero-overhead local JSON-lines automation bridge (Qt6Test-backed CDP equivalent for Qt Quick).
-// Only instantiated when `--debug-port <port>` is explicitly passed on the CLI.
+// Localhost-only JSON-lines UI automation bridge backed by Qt6Test.
+// Instantiated strictly when `--debug-port <port>` is passed on the CLI.
 class CastorDebugServer : public QObject {
     Q_OBJECT
 

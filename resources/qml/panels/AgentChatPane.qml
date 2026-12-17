@@ -5,14 +5,14 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Real Codex Agent Chat pane: md4c + syntax highlighted replies, proportional multi-line composer, zero "休眠"
+// Agent chat pane with md4c Markdown rendering, tool trace strip, and auto-sizing multi-line composer.
 Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
     property string sessionId: ""
     color: Theme.centerBg
 
-    // Proportional composer sizing: adapts smoothly to both pane height AND Theme.uiScale
+    // Proportional composer sizing clamped to both pane height and Theme.uiScale.
     readonly property real minComposerH: Math.round(Math.max(108 * Theme.uiScale, Math.min(220 * Theme.uiScale, height * 0.20)))
     readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(360 * Theme.uiScale, height * 0.38)))
     readonly property real contentComposerH: Math.round(promptInput.contentHeight + 56 * Theme.uiScale)

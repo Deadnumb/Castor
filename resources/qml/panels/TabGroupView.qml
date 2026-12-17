@@ -5,8 +5,8 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// VS Code-style Tab Group: owns its own tab strip, supports dragging any tab to top/bottom/left/right
-// edges of ANY group to split, and reports its contentSlot geometry to Main.qml's persistent paneStage.
+// Dockable tab group: renders its own tab strip, supports edge drag-to-split across groups,
+// and reports its contentSlot geometry to Main.qml's persistent paneStage.
 Rectangle {
     id: groupRoot
     property var groupData: ({})
@@ -50,7 +50,7 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Browser / VS Code-style Tab Strip for this split group
+        // Tab strip and split actions for this group
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.tabBarHeight

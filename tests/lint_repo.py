@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical guardrail linter for Castor (poteto-mode Level 3 cage).
+"""Mechanical guardrail linter for Castor.
 
 Every violation prints file:line, the rule violated, and the exact fix.
 Run directly via `python tests/lint_repo.py` or `xmake lint`.
@@ -61,6 +61,190 @@ QML_RGBA_RE = re.compile(r"\bQt\.rgba\s*\(")
 
 # Interactive QML click handler check (excluding frameless window move drag handlers)
 MOUSE_AREA_CLICK_RE = re.compile(r"\bonClicked\s*:")
+
+# Bilingual tombstone, changelog-narration, and milestone-bragging patterns.
+# Code comments and active docs must describe what exists now, never git history or deleted items.
+TOMBSTONE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(
+            r"(当前已落地|已落地|现已落地|已完成落地|奠基版|纪念版|先行版|过渡版|临时版|"
+            r"第一阶段|第二阶段|第三阶段|阶段一|阶段二|阶段三|阶段性|"
+            r"里程碑|本阶段|下一阶段|后续阶段|本轮|今晚|本次迭代|本次改动|本次修改|本次重构|本次修复)"
+        ),
+        "Chinese milestone/stage narration is banned; describe current behavior timelessly without phase/release status.",
+    ),
+    (
+        re.compile(
+            r"(已移除|已删除|已删掉|已清理|已废弃|已弃用|已下线|已剥离|"
+            r"已替换|已改为|已改用|已重构|已迁移|已升级为|已修复|已解决|"
+            r"不再使用|不再保留|不再需要|不再依赖|不再通过|不再显示|"
+            r"之前是|之前为|之前用|此前|原先|原本|曾经|旧版|旧实现|历史遗留|遗留代码|"
+            r"去掉了|删掉了|移除了|替代了|取代了|新增了|修复了|解决了|重构了|优化了|升级了|改成了|换成了|零\s*mock|无\s*mock)",
+            re.IGNORECASE,
+        ),
+        "Chinese tombstone/diff comment is banned; delete references to removed/old behavior (git history owns diffs).",
+    ),
+    (
+        re.compile(
+            r"\b(?:Phase\s*[0-9]+(?:\.[0-9]+)?|Milestone\s*[0-9]+(?:\.[0-9]+)?|M[0-9]+\.[0-9]+|"
+            r"v0\.[0-9]+(?:\.[0-9]+)?|currently\s+implemented|already\s+implemented|"
+            r"landed\s+in|shipped\s+in|added\s+in\s+v?[0-9]|foundation\s+edition|"
+            r"this\s+PR|this\s+commit|this\s+refactor|this\s+change|in\s+this\s+wave|in\s+this\s+sprint)\b",
+            re.IGNORECASE,
+        ),
+        "English milestone/version/stage narration is banned; state what the system does now without version/phase labels.",
+    ),
+    (
+        re.compile(
+            r"(?:\b(?:removed|deleted|dropped|stripped)\s+(?:the\s+)?(?:old|legacy|previous|mock|fake|unused|dead|redundant|duplicate)\b|"
+            r"\b(?:replaced|replaces)\s+(?:the\s+)?(?:old|legacy|previous|Qt|SplitView|Repeater|mock)\b|"
+            r"\b(?:replaced\s+with|migrated\s+from|refactored\s+from|moved\s+from|converted\s+from|switched\s+from)\b|"
+            r"\b(?:no\s+longer\s+(?:uses?|needs?|has|renders?|shows?|spawns?|reparents?|relies|supports?))\b|"
+            r"\b(?:used\s+to\s+(?:be|have|use|render|cause|crash))\b|"
+            r"\b(?:previously|formerly|historically)\b|"
+            r"\blegacy\s+(?:code|api|impl|implementation|behavior|path|fallback|layout|pane|ui)\b|"
+            r"\b(?:zero|no)\s+(?:mock(?:\s+data)?|fake(?:\s+data)?|noisy\s+idle\s+badges)\b|"
+            r"\bzero\s+[\"']休眠[\"']|"
+            r"\bfixed\s+(?:the\s+)?(?:bug|crash|deadlock|race|issue|leak)\s+where\b|"
+            r"\binstead\s+of\s+(?:the\s+)?(?:old|legacy|previous|mock|fake)\b)",
+            re.IGNORECASE,
+        ),
+        "English tombstone/changelog comment is banned; describe current invariants only, never removed or prior code.",
+    ),
+]
+
+DIR_TREE_HEADING_RE = re.compile(
+    r"^\s*#{1,6}\s*(?:目录结构|项目结构|文件结构|仓库结构|代码结构|"
+    r"Directory\s+Structure|Project\s+Structure|Repository\s+Structure|Folder\s+Structure|File\s+Tree)\b",
+    re.IGNORECASE,
+)
+DIR_TREE_GLYPH_RE = re.compile(r"[├└]──")
+
+# Internal agent-harness jargon and opaque external product shorthand.
+# Comments and docs must be self-contained open-source English explaining real invariants.
+INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(
+            r"\b(?:poteto-mode|Level\s+3\s+cage|pstack|antigravity)\b",
+            re.IGNORECASE,
+        ),
+        "Internal agent-harness/workflow jargon is banned; describe the rule or invariant in plain open-source English.",
+    ),
+    (
+        re.compile(
+            r"\b(?:Orca-style|Orca\s+pattern|Orca\s+merging\s+rules|"
+            r"Orca\s+security\s+guard|Orca\s+stopped-tombstone|Orca\s+badge)\b",
+            re.IGNORECASE,
+        ),
+        "Opaque external/internal shorthand is banned; state the concrete design or safety invariant directly.",
+    ),
+]
+
+LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
+
+
+def extract_comment_only(line: str, style: str) -> str:
+    """Return only the comment portion of a source line so string literals and identifiers aren't falsely flagged."""
+    in_str = False
+    quote = ""
+    escaped = False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_str:
+            if ch == "\\":
+                escaped = True
+            elif ch == quote:
+                in_str = False
+            continue
+        if ch in ('"', "'"):
+            in_str = True
+            quote = ch
+            continue
+        if style == "c" and ch == "/" and i + 1 < len(line) and line[i + 1] in ("/", "*"):
+            return line[i:]
+        if style == "hash" and ch == "#":
+            return line[i:]
+        if style == "lua" and ch == "-" and i + 1 < len(line) and line[i + 1] == "-":
+            return line[i:]
+    return ""
+
+
+def _iter_comment_targets(text: str, comment_style: str | None, include_py_docstrings: bool = False) -> Iterable[tuple[int, str]]:
+    in_block_comment = False
+    docstring_delim: str | None = None
+    for idx, raw in enumerate(text.splitlines(), 1):
+        if comment_style is None:
+            target = raw
+        elif comment_style == "c":
+            if in_block_comment:
+                end = raw.find("*/")
+                if end != -1:
+                    target = raw[: end + 2]
+                    in_block_comment = False
+                else:
+                    target = raw
+            else:
+                target = extract_comment_only(raw, "c")
+                if "/*" in target and "*/" not in target[target.find("/*") + 2 :]:
+                    in_block_comment = True
+        elif comment_style == "hash" and include_py_docstrings:
+            if docstring_delim is not None:
+                target = raw
+                if docstring_delim in raw:
+                    docstring_delim = None
+            else:
+                stripped = raw.lstrip()
+                matched_delim = None
+                for delim in ('"""', "'''"):
+                    if stripped.startswith(delim) or stripped.startswith("r" + delim):
+                        matched_delim = delim
+                        break
+                if matched_delim is not None:
+                    target = raw
+                    first = raw.find(matched_delim)
+                    if matched_delim not in raw[first + 3 :]:
+                        docstring_delim = matched_delim
+                else:
+                    target = extract_comment_only(raw, "hash")
+        else:
+            target = extract_comment_only(raw, comment_style)
+
+        if target:
+            yield idx, target
+
+
+def check_tombstones(rel: str, text: str, comment_style: str | None) -> list[str]:
+    violations: list[str] = []
+    for idx, target in _iter_comment_targets(text, comment_style):
+        for pat, msg in TOMBSTONE_PATTERNS:
+            m = pat.search(target)
+            if m:
+                violations.append(f"{rel}:{idx} [no-tombstones] Matched '{m.group(0)}'. {msg}")
+    return violations
+
+
+def check_internal_jargon(rel: str, text: str, comment_style: str | None) -> list[str]:
+    violations: list[str] = []
+    for idx, target in _iter_comment_targets(text, comment_style, include_py_docstrings=True):
+        for pat, msg in INTERNAL_JARGON_PATTERNS:
+            m = pat.search(target)
+            if m:
+                violations.append(f"{rel}:{idx} [no-internal-jargon] Matched '{m.group(0)}'. {msg}")
+    return violations
+
+
+def check_markdown_doc(rel: str, text: str) -> list[str]:
+    violations = check_tombstones(rel, text, comment_style=None)
+    violations.extend(check_internal_jargon(rel, text, comment_style=None))
+    for idx, raw in enumerate(text.splitlines(), 1):
+        if DIR_TREE_HEADING_RE.search(raw) or DIR_TREE_GLYPH_RE.search(raw):
+            violations.append(
+                f"{rel}:{idx} [no-dir-tree] Hand-maintained directory tree is banned; "
+                f"remove it so docs stay concise and never drift out of sync with the repo."
+            )
+    return violations
 
 
 def strip_line_comment(line: str) -> str:
@@ -165,7 +349,7 @@ def lint_repo(root: Path) -> list[str]:
             )
             continue
 
-        # 2. Check xmake.lua for GPL-only Qt modules & banned patterns
+        # 2. Check xmake.lua for GPL-only Qt modules, banned patterns, and tombstone comments
         if rel == "xmake.lua":
             text = path.read_text(encoding="utf-8", errors="replace")
             for idx, raw in enumerate(text.splitlines(), 1):
@@ -180,16 +364,21 @@ def lint_repo(root: Path) -> list[str]:
                 for pat, msg in BANNED_STACK_PATTERNS:
                     if pat.search(code):
                         violations.append(f"{rel}:{idx} [banned-api] {msg}")
+            violations.extend(check_tombstones(rel, text, comment_style="lua"))
+            violations.extend(check_internal_jargon(rel, text, comment_style="lua"))
             continue
 
-        # 3. Check C++ sources under src/
-        if rel.startswith("src/") and path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
+        # 3. Check C++ / C# sources under src/ and tests/
+        if path.suffix in {".h", ".hpp", ".cpp", ".cc", ".cs"}:
             text = path.read_text(encoding="utf-8", errors="replace")
-            for idx, raw in enumerate(text.splitlines(), 1):
-                code = strip_line_comment(raw)
-                for pat, msg in BANNED_STACK_PATTERNS:
-                    if pat.search(code):
-                        violations.append(f"{rel}:{idx} [banned-api] {msg}")
+            if rel.startswith("src/"):
+                for idx, raw in enumerate(text.splitlines(), 1):
+                    code = strip_line_comment(raw)
+                    for pat, msg in BANNED_STACK_PATTERNS:
+                        if pat.search(code):
+                            violations.append(f"{rel}:{idx} [banned-api] {msg}")
+            violations.extend(check_tombstones(rel, text, comment_style="c"))
+            violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             continue
 
         # 4. Check QML sources under resources/qml/
@@ -219,6 +408,21 @@ def lint_repo(root: Path) -> list[str]:
                         )
 
             violations.extend(check_qml_accessibility(path, rel, lines))
+            violations.extend(check_tombstones(rel, text, comment_style="c"))
+            violations.extend(check_internal_jargon(rel, text, comment_style="c"))
+            continue
+
+        # 5. Check Python scripts (excluding linter & its own unit tests)
+        if path.suffix == ".py" and rel not in LINTER_SELF_FILES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            violations.extend(check_tombstones(rel, text, comment_style="hash"))
+            violations.extend(check_internal_jargon(rel, text, comment_style="hash"))
+            continue
+
+        # 6. Check every Markdown doc in the repository for tombstones, stage narration, and volatile directory trees
+        if path.suffix == ".md":
+            text = path.read_text(encoding="utf-8", errors="replace")
+            violations.extend(check_markdown_doc(rel, text))
 
     return violations
 

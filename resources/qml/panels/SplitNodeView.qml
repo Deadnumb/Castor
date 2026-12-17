@@ -1,8 +1,8 @@
 import QtQuick
 import Castor 1.0
 
-// Exact binary split tree: renders either a TabGroupView leaf or a deterministic 2-child split
-// with a crisp 1px draggable hairline (always obeys ratio cleanly across resizes & zoom).
+// Recursive binary split tree view: renders either a TabGroupView leaf or a 2-child split
+// with a 1px draggable hairline divider preserving liveRatio across resizes and zoom.
 Item {
     id: nodeRoot
     property var nodeData: ({})

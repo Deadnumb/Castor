@@ -97,7 +97,7 @@ void WorkspaceLayoutStore::loadOrInit()
             m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(false);
             m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
 
-            // Schema v2: tab-group split tree + flat allTabs pool
+            // Layout v2 persists the recursive tab-group split tree and flat allTabs metadata pool.
             if (obj.value(QStringLiteral("version")).toInt() >= 2 && obj.value(QStringLiteral("rootNode")).isObject()) {
                 m_rootNode = obj.value(QStringLiteral("rootNode")).toObject().toVariantMap();
                 m_allTabs = obj.value(QStringLiteral("allTabs")).toArray().toVariantList();
@@ -551,7 +551,7 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
         m_activeGroupId = targetGroupId;
         ++m_layoutRevision;
         saveNow();
-        // NEVER emit allTabsChanged() -> live terminals & chats stay intact!
+        // Omit allTabsChanged() so existing terminal and chat panes remain mounted.
         emit layoutChanged();
         return;
     }
@@ -587,7 +587,7 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
     m_activeGroupId = newGroupId;
     ++m_layoutRevision;
     saveNow();
-    // NEVER emit allTabsChanged() -> dragged terminal stays alive!
+    // Omit allTabsChanged() so the dragged terminal or chat pane stays alive.
     emit layoutChanged();
 }
 

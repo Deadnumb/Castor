@@ -95,6 +95,90 @@ class TestLintRepo(unittest.TestCase):
         })
         self.assertTrue(any("[qml-a11y]" in x and "accessibleName" in x for x in v), v)
 
+    def test_catches_bilingual_tombstones_and_dir_tree(self) -> None:
+        v = self._run_on_tree({
+            "README.md": (
+                "# Castor\n\n"
+                "## 当前已落地（v0.1 奠基版）\n"
+                "已移除旧版 mock 数据。\n\n"
+                "## 目录结构\n"
+                "```\n"
+                "├── src/\n"
+                "└── resources/\n"
+                "```\n"
+            ),
+            "src/app.cpp": (
+                "// Replaced the old SplitView; previously used to crash here (zero mock data)\n"
+                "void run() {}\n"
+            ),
+            "resources/qml/panels/Good.qml": (
+                "import QtQuick\n"
+                '// Migrated from legacy UI; zero "休眠"\n'
+                "Item {}\n"
+            ),
+        })
+        self.assertTrue(any("README.md:3 [no-tombstones]" in x for x in v), v)
+        self.assertTrue(any("README.md:4 [no-tombstones]" in x for x in v), v)
+        self.assertTrue(any("README.md:6 [no-dir-tree]" in x for x in v), v)
+        self.assertTrue(any("README.md:8 [no-dir-tree]" in x for x in v), v)
+        self.assertTrue(any("src/app.cpp:1 [no-tombstones]" in x for x in v), v)
+        self.assertTrue(any("resources/qml/panels/Good.qml:2 [no-tombstones]" in x for x in v), v)
+
+    def test_allows_timeless_docs_and_engineering_comments(self) -> None:
+        v = self._run_on_tree({
+            "README.md": (
+                "# Castor\n\n"
+                "Native Windows AI coding agent workbench and GPU terminal.\n\n"
+                "## Build & Run\n\n"
+                "```powershell\n"
+                "xmake build -j 4\n"
+                "```\n"
+            ),
+            "src/terminal/conpty.cpp": (
+                "// Launch suspended so Job Object binds before any child process spawns.\n"
+                "void start() {}\n"
+            ),
+            "resources/qml/panels/Clean.qml": (
+                "import QtQuick\n"
+                "// Colored monogram badge palette for local project rows.\n"
+                "Item {}\n"
+            ),
+        })
+        self.assertEqual(v, [])
+
+    def test_catches_internal_jargon_and_opaque_references(self) -> None:
+        v = self._run_on_tree({
+            "src/agents/driver.cpp": (
+                "// Reject shell metacharacters (Orca security guard)\n"
+                "// Launch structured JSON-RPC app-server (Orca pattern)\n"
+                "// Orca stopped-tombstone guard for trailing deltas\n"
+                "// Coalesce deltas up to 64KB per Orca merging rules\n"
+                "void dispatch() {}\n"
+            ),
+            "resources/qml/panels/Sidebar.qml": (
+                "import QtQuick\n"
+                "// Orca-style monogram badge\n"
+                "Item {}\n"
+            ),
+            "tests/helper.py": (
+                '"""Helper script (poteto-mode Level 3 cage)."""\n'
+                "# Run via pstack workflow under antigravity\n"
+                "x = 1\n"
+            ),
+            "docs/notes.md": (
+                "# Architecture\n"
+                "Built with poteto-mode and pstack checks.\n"
+            ),
+        })
+        self.assertTrue(any("src/agents/driver.cpp:1 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("src/agents/driver.cpp:2 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("src/agents/driver.cpp:3 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("src/agents/driver.cpp:4 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("resources/qml/panels/Sidebar.qml:2 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("tests/helper.py:1 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("tests/helper.py:2 [no-internal-jargon]" in x for x in v), v)
+        self.assertTrue(any("docs/notes.md:2 [no-internal-jargon]" in x for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

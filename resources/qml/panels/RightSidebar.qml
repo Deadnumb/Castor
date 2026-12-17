@@ -5,7 +5,7 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Independent collapsible Right Sidebar (real project file tree, distinct from workbench split panes)
+// Independent collapsible Right Sidebar displaying the active project's local file tree.
 Rectangle {
     id: rightBar
     objectName: "right_sidebar"

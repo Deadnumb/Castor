@@ -129,11 +129,11 @@ void WinAcrylicController::applyDwmAttributes()
     const DWORD cornerPref = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
 
-    // DWMSBT_TRANSIENTWINDOW (3) = True Windows 11 DWM Acrylic blur!
+    // DWMSBT_TRANSIENTWINDOW (3) selects the Windows 11 DWM Acrylic system backdrop.
     const DWORD backdropType = DWMSBT_TRANSIENTWINDOW;
     DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
 
-    // Subtle native Win11 DWM rounded border color (zero jarring bright outer halo)
+    // Native Win11 DWM rounded border color
     const COLORREF borderColor = m_darkMode ? RGB(0x28, 0x2E, 0x3A) : RGB(0xD4, 0xD9, 0xE2);
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 #endif
@@ -338,6 +338,7 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
 
     switch (msg->message) {
     case WM_NCCALCSIZE: {
+        // Remove the standard frame while preserving maximized monitor work-area insets.
         if (msg->wParam == TRUE) {
             auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
             if (IsZoomed(msg->hwnd)) {
@@ -357,6 +358,7 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
     }
 
     case WM_NCHITTEST: {
+        // Expose native resize borders on non-maximized windows; QML handles titlebar drag.
         RECT winRect{};
         GetWindowRect(msg->hwnd, &winRect);
         const int x = GET_X_LPARAM(msg->lParam);

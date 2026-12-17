@@ -210,7 +210,7 @@ bool CastorDebugServer::clickItem(QQuickItem *item, QString &err)
     }
     const QPointF center = item->mapToScene(QPointF(item->width() * 0.5, item->height() * 0.5));
     const QPoint pt(qRound(center.x()), qRound(center.y()));
-    // Official Qt6Test mouse sequence: move -> press -> release with real QPointingDevice & timestamps!
+    // Synthesize a full Qt6Test move -> press -> release sequence with real timestamps.
     QTest::mouseMove(m_window.data(), pt, 5);
     QTest::mouseClick(m_window.data(), Qt::LeftButton, Qt::NoModifier, pt, 15);
     QCoreApplication::processEvents();
@@ -274,6 +274,7 @@ bool CastorDebugServer::typeTextToItem(QQuickItem *item, const QString &text, QS
     return true;
 }
 
+// Dispatch one newline-delimited JSON command (doctor, tree, prop, click, drag, type, fill, key, term_read, screenshot, quit).
 QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
 {
     QJsonParseError pe{};

@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 
-// Standard accessible tree row (scaled with Theme.uiScale; zero noisy idle badges)
+// Accessible tree row scaled with Theme.uiScale
 Rectangle {
     id: root
     property string label: ""
