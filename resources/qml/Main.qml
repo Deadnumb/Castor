@@ -98,7 +98,7 @@ Window {
         const tabs = layoutStore.allTabs || []
         const validIds = ({})
 
-        // 1. Instantiate newly opened tabs on persistent paneStage.
+        // 1. Instantiate newly opened tabs on persistent paneStage (with initial slot dimensions when ready).
         for (let i = 0; i < tabs.length; ++i) {
             const meta = tabs[i]
             const tid = meta.id
@@ -113,6 +113,12 @@ Window {
                     comp = filePaneComp
                     props = { paneId: tid, filePath: meta.filePath || "" }
                 }
+                const initGid = layoutStore.groupIdForTab(tid)
+                const initEntry = initGid ? groupRegistry[initGid] : null
+                if (initEntry && initEntry.slot && initEntry.slot.width > 4 && initEntry.slot.height > 4) {
+                    props.width = Math.round(initEntry.slot.width)
+                    props.height = Math.round(initEntry.slot.height)
+                }
                 const obj = comp.createObject(paneStage, props)
                 if (obj) {
                     if (meta.kind === "terminal") {
@@ -121,6 +127,13 @@ Window {
                         })
                     }
                     livePanes[tid] = obj
+                }
+            }
+            if (meta.kind === "chat" && meta.sessionId && meta.sessionId.length > 0) {
+                const gid = layoutStore.groupIdForTab(tid)
+                if (gid === layoutStore.activeGroupId && layoutStore.isTabActiveInItsGroup(tid)
+                    && meta.sessionId !== agentBridge.activeSessionId) {
+                    agentBridge.selectSession(meta.sessionId)
                 }
             }
         }

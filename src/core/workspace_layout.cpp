@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
@@ -144,9 +145,10 @@ void WorkspaceLayoutStore::saveNow()
     obj.insert(QStringLiteral("rootNode"), QJsonObject::fromVariantMap(m_rootNode));
     obj.insert(QStringLiteral("allTabs"), QJsonArray::fromVariantList(m_allTabs));
 
-    QFile f(path);
+    QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+        f.commit();
     }
 }
 

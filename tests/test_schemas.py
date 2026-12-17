@@ -424,7 +424,13 @@ class TestCastorSchemas(unittest.TestCase):
                             "updatedAt": "14:32",
                             "provider": "codex",
                             "threadId": "thr_abc123",
-                        }
+                        },
+                        {
+                            "id": "sess_gemini_01",
+                            "title": "Review visual layout",
+                            "worktree": "main",
+                            "provider": "gemini",
+                        },
                     ],
                 },
                 {

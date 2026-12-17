@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMetaObject>
+#include <QPointer>
 #include <QQuickItem>
 #include <QTcpSocket>
 #include <QTest>
@@ -139,18 +140,22 @@ bool CastorDebugServer::listen(quint16 port)
 
 void CastorDebugServer::onNewConnection()
 {
-    while (QTcpSocket *sock = m_server.nextPendingConnection()) {
-        connect(sock, &QTcpSocket::readyRead, this, [this, sock]() {
-            while (sock->canReadLine()) {
+    while (QTcpSocket *rawSock = m_server.nextPendingConnection()) {
+        QPointer<QTcpSocket> sock(rawSock);
+        connect(rawSock, &QTcpSocket::readyRead, this, [this, sock]() {
+            while (sock && sock->canReadLine()) {
                 const QByteArray line = sock->readLine().trimmed();
                 if (line.isEmpty()) continue;
                 const QByteArray resp = handleRequest(line);
+                if (!sock || sock->state() != QAbstractSocket::ConnectedState) {
+                    return;
+                }
                 sock->write(resp);
                 sock->write("\n");
                 sock->flush();
             }
         });
-        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        connect(rawSock, &QTcpSocket::disconnected, rawSock, &QObject::deleteLater);
     }
 }
 
@@ -213,7 +218,7 @@ bool CastorDebugServer::clickItem(QQuickItem *item, QString &err)
     // Synthesize a full Qt6Test move -> press -> release sequence with real timestamps.
     QTest::mouseMove(m_window.data(), pt, 5);
     QTest::mouseClick(m_window.data(), Qt::LeftButton, Qt::NoModifier, pt, 15);
-    QCoreApplication::processEvents();
+    QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
     return true;
 }
 
@@ -251,7 +256,7 @@ bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName, 
         }
         QTest::keyClick(m_window.data(), qtKey, km, 10);
     }
-    QCoreApplication::processEvents();
+    QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
     return true;
 }
 
@@ -276,7 +281,7 @@ bool CastorDebugServer::typeTextToItem(QQuickItem *item, const QString &text, QS
         QCoreApplication::sendEvent(item, &press);
         QCoreApplication::sendEvent(item, &release);
     }
-    QCoreApplication::processEvents();
+    QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
     return true;
 }
 
@@ -380,13 +385,20 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
                 {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}
             }).toJson(QJsonDocument::Compact);
         }
-        const bool ok = item->setProperty(propName.toUtf8().constData(),
+        const QByteArray propBytes = propName.toUtf8();
+        if (item->metaObject()->indexOfProperty(propBytes.constData()) < 0) {
+            return QJsonDocument(QJsonObject{
+                {QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("unknown property: %1").arg(propName)}
+            }).toJson(QJsonDocument::Compact);
+        }
+        const bool ok = item->setProperty(propBytes.constData(),
                                           req.value(QStringLiteral("value")).toVariant());
         return QJsonDocument(QJsonObject{
             {QStringLiteral("ok"), ok},
             {QStringLiteral("target"), target},
             {QStringLiteral("name"), propName},
-            {QStringLiteral("value"), QJsonValue::fromVariant(item->property(propName.toUtf8().constData()))}
+            {QStringLiteral("value"), QJsonValue::fromVariant(item->property(propBytes.constData()))}
         }).toJson(QJsonDocument::Compact);
     }
 
@@ -470,12 +482,17 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
     if (cmd == QLatin1String("fill")) {
         const QString target = req.value(QStringLiteral("target")).toString();
         const QString text = req.value(QStringLiteral("text")).toString();
-        QQuickItem *item = findItem(target);
+        QPointer<QQuickItem> item(findItem(target));
         QString err;
-        bool ok = clickItem(item, err);
+        bool ok = clickItem(item.data(), err);
         if (ok) {
-            item->setProperty("text", QString());
-            ok = typeTextToItem(item, text, err);
+            if (!item) {
+                ok = false;
+                err = QStringLiteral("target item destroyed after click");
+            } else {
+                item->setProperty("text", QString());
+                ok = typeTextToItem(item.data(), text, err);
+            }
         }
         return QJsonDocument(QJsonObject{
             {QStringLiteral("ok"), ok},

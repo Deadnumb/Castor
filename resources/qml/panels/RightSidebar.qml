@@ -548,7 +548,12 @@ Rectangle {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (modelData.status !== "D" && agentBridge.workspacePath.length > 0) {
-                                        rightBar.fileActivated(modelData.name, agentBridge.workspacePath + "/" + modelData.path)
+                                        if (modelData.path && modelData.path.endsWith("/")) {
+                                            agentBridge.browseProjectSubdir(modelData.path.slice(0, -1))
+                                            rightBar.activeView = "files"
+                                        } else {
+                                            rightBar.fileActivated(modelData.name, agentBridge.workspacePath + "/" + modelData.path)
+                                        }
                                     }
                                 }
                             }

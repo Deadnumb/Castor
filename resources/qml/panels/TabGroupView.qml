@@ -293,6 +293,11 @@ Rectangle {
                                         pressY = mouse.y
                                         dragging = false
                                         layoutStore.activateTab(groupRoot.groupId, tabPill.modelData)
+                                        if (tabPill.tabKind === "chat" && tabPill.tabMeta
+                                            && tabPill.tabMeta.sessionId && tabPill.tabMeta.sessionId.length > 0
+                                            && tabPill.tabMeta.sessionId !== agentBridge.activeSessionId) {
+                                            agentBridge.selectSession(tabPill.tabMeta.sessionId)
+                                        }
                                     }
 
                                     onPositionChanged: function(mouse) {
@@ -355,7 +360,11 @@ Rectangle {
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: {
                             const sid = agentBridge.startNewTask()
-                            layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
+                            if (sid && sid.length > 0) {
+                                layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
+                            } else if (groupRoot.dragHost) {
+                                groupRoot.dragHost.openFolderAction()
+                            }
                         }
                     }
 
@@ -437,7 +446,11 @@ Rectangle {
                         variant: agentBridge.projects.length > 0 ? "accent" : "surface"
                         onClicked: {
                             const sid = agentBridge.startNewTask()
-                            layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
+                            if (sid && sid.length > 0) {
+                                layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
+                            } else if (groupRoot.dragHost) {
+                                groupRoot.dragHost.openFolderAction()
+                            }
                         }
                     }
 

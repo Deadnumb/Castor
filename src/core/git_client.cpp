@@ -12,11 +12,12 @@
 namespace {
 
 constexpr int kGitReadTimeoutMs = 1500;
-constexpr int kGitWriteTimeoutMs = 2500;
+constexpr int kGitWriteTimeoutMs = 15000;
 constexpr int kMaxGitChangedFiles = 200;
 
 struct GitCmdResult {
     bool ok = false;
+    QByteArray stdoutBytes;
     QString stdoutText;
     QString stderrText;
     QString error;
@@ -56,7 +57,8 @@ GitCmdResult runGitCommand(const QString &workingDir, const QStringList &args, i
         return res;
     }
 
-    res.stdoutText = QString::fromUtf8(proc.readAllStandardOutput());
+    res.stdoutBytes = proc.readAllStandardOutput();
+    res.stdoutText = QString::fromUtf8(res.stdoutBytes);
     res.stderrText = QString::fromUtf8(proc.readAllStandardError());
     if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         const QString detail = res.stderrText.trimmed().isEmpty()
@@ -171,28 +173,28 @@ GitStatusSnapshot GitClient::readStatusAndLog(const QString &repoPath, int maxCo
 
     const GitCmdResult statusRes = runGitCommand(
         repoPath,
-        {QStringLiteral("--no-optional-locks"), QStringLiteral("status"), QStringLiteral("--porcelain=v1")},
+        {QStringLiteral("--no-optional-locks"),
+         QStringLiteral("status"),
+         QStringLiteral("--porcelain=v1"),
+         QStringLiteral("-z"),
+         QStringLiteral("-uall")},
         kGitReadTimeoutMs);
     if (statusRes.ok) {
-        const QStringList lines = statusRes.stdoutText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        for (QString line : lines) {
-            if (line.endsWith(QLatin1Char('\r'))) line.chop(1);
-            if (line.size() < 4) continue;
+        const QList<QByteArray> records = statusRes.stdoutBytes.split('\0');
+        for (qsizetype i = 0; i < records.size(); ++i) {
+            const QByteArray &rec = records.at(i);
+            if (rec.size() < 4) continue;
 
-            const QChar x = line.at(0);
-            const QChar y = line.at(1);
-            QString rawPath = line.mid(3).trimmed();
-            if (rawPath.isEmpty()) continue;
-
-            const qsizetype arrowIdx = rawPath.indexOf(QLatin1String(" -> "));
-            if (arrowIdx >= 0) {
-                rawPath = rawPath.mid(arrowIdx + 4).trimmed();
+            const QChar x = QLatin1Char(rec.at(0));
+            const QChar y = QLatin1Char(rec.at(1));
+            QString normPath = QString::fromUtf8(rec.mid(3));
+            // In `-z` porcelain v1, rename/copy entries are followed by an extra NUL-terminated source path.
+            if (x == QLatin1Char('R') || x == QLatin1Char('C')
+                || y == QLatin1Char('R') || y == QLatin1Char('C')) {
+                ++i;
             }
-            if (rawPath.size() >= 2 && rawPath.startsWith(QLatin1Char('"')) && rawPath.endsWith(QLatin1Char('"'))) {
-                rawPath = rawPath.mid(1, rawPath.size() - 2);
-            }
+            if (normPath.isEmpty()) continue;
 
-            QString normPath = rawPath;
             normPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
             const QString trimmedPath = normPath.endsWith(QLatin1Char('/'))
                 ? normPath.left(normPath.size() - 1)
@@ -280,7 +282,7 @@ QString GitClient::commitAllChanges(const QString &repoPath, const QString &mess
     const GitCmdResult addRes = runGitCommand(
         repoPath,
         {QStringLiteral("add"), QStringLiteral("-A")},
-        kGitReadTimeoutMs);
+        kGitWriteTimeoutMs);
     if (!addRes.ok) {
         return addRes.error;
     }

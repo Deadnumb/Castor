@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
@@ -71,12 +72,14 @@ QString providerForSchema(const QVariantMap &sess)
     const QString p = sess.value(QStringLiteral("provider")).toString().trimmed().toLower();
     if (p == QLatin1String("codex")
         || p == QLatin1String("claude")
+        || p == QLatin1String("gemini")
         || p == QLatin1String("acp")
         || p == QLatin1String("terminal")) {
         return p;
     }
     const QString v = sess.value(QStringLiteral("vendor")).toString().trimmed().toLower();
     if (v == QLatin1String("claude")) return QStringLiteral("claude");
+    if (v == QLatin1String("gemini")) return QStringLiteral("gemini");
     if (v == QLatin1String("openai")) return QStringLiteral("codex");
     return QString();
 }
@@ -270,9 +273,10 @@ void ProjectStore::save() const
     root.insert(QStringLiteral("nextSessionNum"), m_nextSessionNum);
     root.insert(QStringLiteral("projects"), persistedProjects);
 
-    QFile f(path);
+    QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        f.commit();
     }
 }
 
@@ -307,7 +311,9 @@ void ProjectStore::setActiveSessionId(const QString &sessionId, bool persist)
 
 QString ProjectStore::openProjectFolder(const QString &folderPath)
 {
-    const QString clean = QDir::cleanPath(folderPath.trimmed());
+    const QString raw = folderPath.trimmed();
+    if (raw.isEmpty()) return QString();
+    const QString clean = QDir::cleanPath(QDir(raw).absolutePath());
     if (clean.isEmpty() || !QDir(clean).exists()) return QString();
 
     for (int i = 0; i < m_projects.size(); ++i) {
