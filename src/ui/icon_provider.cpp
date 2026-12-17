@@ -446,6 +446,112 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         arr.lineTo(12.8, 5.4);
         arr.lineTo(9.8, 5.8);
         p.drawPath(arr);
+    } else if (name == QLatin1String("openai")) {
+        // Geometric 6-petal interlocking rosette around a central hexagon.
+        p.save();
+        p.translate(8.0, 8.0);
+        QPen knotPen = pen;
+        knotPen.setWidthF(qMin(strokeW, 1.30));
+        p.setPen(knotPen);
+        constexpr qreal kSqrt3 = 1.7320508075688772;
+        constexpr qreal a = 1.25;
+        constexpr qreal R = 1.72;
+        constexpr qreal L = (a + 3.0 * R) / kSqrt3;
+        constexpr qreal startY = a / kSqrt3;
+        const QRectF arcRect(-a, -L - R, 2.0 * R, 2.0 * R);
+        for (int i = 0; i < 6; ++i) {
+            p.save();
+            p.rotate(i * 60.0);
+            QPainterPath petal;
+            petal.moveTo(-a, startY);
+            petal.lineTo(-a, -L);
+            petal.arcTo(arcRect, 180.0, -240.0);
+            p.drawPath(petal);
+            p.restore();
+        }
+        p.restore();
+    } else if (name == QLatin1String("claude")) {
+        // 8-point radial starburst with alternating primary and diagonal ray lengths.
+        p.save();
+        QPen rayPen = pen;
+        rayPen.setWidthF(qMin(strokeW, 1.50));
+        p.setPen(rayPen);
+        constexpr double kPi = 3.14159265358979323846;
+        for (int i = 0; i < 8; ++i) {
+            const double rad = i * (kPi / 4.0);
+            const qreal outerR = (i % 2 == 0) ? 5.8 : 4.9;
+            p.drawLine(QPointF(8.0, 8.0),
+                       QPointF(8.0 + std::cos(rad) * outerR, 8.0 + std::sin(rad) * outerR));
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawEllipse(QPointF(8.0, 8.0), 1.85, 1.85);
+        p.restore();
+    } else if (name == QLatin1String("gemini")) {
+        // Crisp 4-point filled concave star.
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        QPainterPath star;
+        star.moveTo(8.0, 1.8);
+        star.cubicTo(8.0, 5.6, 10.4, 8.0, 14.2, 8.0);
+        star.cubicTo(10.4, 8.0, 8.0, 10.4, 8.0, 14.2);
+        star.cubicTo(8.0, 10.4, 5.6, 8.0, 1.8, 8.0);
+        star.cubicTo(5.6, 8.0, 8.0, 5.6, 8.0, 1.8);
+        star.closeSubpath();
+        p.drawPath(star);
+        p.restore();
+    } else if (name == QLatin1String("search")) {
+        p.drawEllipse(QPointF(7.0, 7.0), 4.3, 4.3);
+        p.drawLine(QPointF(10.2, 10.2), QPointF(13.6, 13.6));
+    } else if (name == QLatin1String("folderPlus")) {
+        QPainterPath folder;
+        folder.moveTo(2.2, 4.0);
+        folder.lineTo(6.1, 4.0);
+        folder.lineTo(7.5, 5.5);
+        folder.lineTo(13.8, 5.5);
+        folder.lineTo(13.8, 12.8);
+        folder.lineTo(2.2, 12.8);
+        folder.closeSubpath();
+        p.drawPath(folder);
+        p.save();
+        QPen plusPen = pen;
+        plusPen.setWidthF(qMin(strokeW, 1.45));
+        p.setPen(plusPen);
+        p.drawLine(QPointF(8.0, 7.3), QPointF(8.0, 11.1));
+        p.drawLine(QPointF(6.1, 9.2), QPointF(9.9, 9.2));
+        p.restore();
+    } else if (name == QLatin1String("loader")) {
+        // Open 270-degree ring centered at (8, 8) for smooth rotational spinning.
+        p.drawArc(QRectF(2.8, 2.8, 10.4, 10.4), 90 * 16, -270 * 16);
+    } else if (name == QLatin1String("fileDiff")) {
+        QPainterPath page;
+        page.moveTo(3.2, 2.2);
+        page.lineTo(9.6, 2.2);
+        page.lineTo(12.8, 5.4);
+        page.lineTo(12.8, 13.8);
+        page.lineTo(3.2, 13.8);
+        page.closeSubpath();
+        p.drawPath(page);
+        QPainterPath fold;
+        fold.moveTo(9.6, 2.2);
+        fold.lineTo(9.6, 5.4);
+        fold.lineTo(12.8, 5.4);
+        p.drawPath(fold);
+        p.save();
+        QPen diffPen = pen;
+        diffPen.setWidthF(qMin(strokeW, 1.35));
+        p.setPen(diffPen);
+        p.drawLine(QPointF(8.0, 6.2), QPointF(8.0, 9.4));
+        p.drawLine(QPointF(6.4, 7.8), QPointF(9.6, 7.8));
+        p.drawLine(QPointF(6.4, 11.4), QPointF(9.6, 11.4));
+        p.restore();
+    } else if (name == QLatin1String("panelLeft")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(6.0, 2.6), QPointF(6.0, 13.4));
+    } else if (name == QLatin1String("panelRight")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(10.0, 2.6), QPointF(10.0, 13.4));
     }
 
     p.end();

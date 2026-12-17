@@ -37,11 +37,32 @@ Window {
     property rect dropPreviewRect: Qt.rect(0, 0, 0, 0)
     property alias overlayRoot: windowRoot
 
+    // ZenMode restore snapshot
+    property bool zenMode: false
+    property bool preZenSidebarCollapsed: false
+    property bool preZenRightSidebarOpen: true
+
     function syncSkinState() {
         Theme.skin = layoutStore.skin
+        Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
+                              ? layoutStore.terminalTheme : "dark"
         Theme.uiScale = layoutStore.uiScale
         acrylic.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
+    }
+
+    function toggleZenMode() {
+        if (!zenMode) {
+            preZenSidebarCollapsed = layoutStore.sidebarCollapsed
+            preZenRightSidebarOpen = layoutStore.rightSidebarOpen
+            zenMode = true
+            layoutStore.sidebarCollapsed = true
+            layoutStore.rightSidebarOpen = false
+        } else {
+            zenMode = false
+            layoutStore.sidebarCollapsed = preZenSidebarCollapsed
+            layoutStore.rightSidebarOpen = preZenRightSidebarOpen
+        }
     }
 
     function openFolderAction() {
@@ -240,10 +261,17 @@ Window {
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
     }
 
-    // Global keyboard shortcuts (skin, left/right sidebars, Ctrl +/-/0 zoom)
+    Connections {
+        target: layoutStore
+        ignoreUnknownSignals: true
+        function onTerminalThemeChanged() { mainWindow.syncSkinState() }
+    }
+
+    // Global keyboard shortcuts (skin, left/right sidebars, ZenMode, Ctrl +/-/0 zoom)
     Shortcut { sequences: ["Ctrl+T"]; onActivated: layoutStore.cycleSkin() }
     Shortcut { sequences: ["Ctrl+B"]; onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed }
     Shortcut { sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
+    Shortcut { sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
     Shortcut { sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
     Shortcut { sequences: ["Ctrl+0"]; onActivated: layoutStore.resetZoom() }

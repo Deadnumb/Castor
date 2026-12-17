@@ -20,6 +20,8 @@ Rectangle {
         fontSize: Math.max(9, Math.round(terminalPrefs.fontSizePx * Theme.uiScale))
         fontWeight: terminalPrefs.qtFontWeight
         cursorShape: terminalPrefs.cursorShape
+        defaultForeground: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
+        cursorColor: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
         autoStart: true
 
         onTitleChanged: {
