@@ -179,6 +179,31 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("tests/helper.py:2 [no-internal-jargon]" in x for x in v), v)
         self.assertTrue(any("docs/notes.md:2 [no-internal-jargon]" in x for x in v), v)
 
+    def test_catches_ambiguous_glossary_terms(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/panels/BadTerms.qml": (
+                'import QtQuick\n'
+                'Item {\n'
+                '    objectName: "RightSplit"\n'
+                '    property string roleName: "StatusBar"\n'
+                '}\n'
+            ),
+            "src/ui/bad_terms.cpp": (
+                "// InspectorDrawer hosts the ActivityRail.\n"
+                "void layout() {}\n"
+            ),
+            "README.md": (
+                "# Castor\n"
+                "支持递归分屏网格与生命周期钩子。\n"
+            ),
+        })
+        self.assertTrue(any("BadTerms.qml:3 [canonical-terms]" in x and "'SecondarySidebar'" in x for x in v), v)
+        self.assertTrue(any("BadTerms.qml:4 [canonical-terms]" in x and "'SidebarFooter'" in x for x in v), v)
+        self.assertTrue(any("bad_terms.cpp:1 [canonical-terms]" in x and "'SecondarySidebar'" in x for x in v), v)
+        self.assertTrue(any("bad_terms.cpp:1 [canonical-terms]" in x and "'ActivityBar'" in x for x in v), v)
+        self.assertTrue(any("README.md:2 [canonical-terms]" in x and "'SplitView'" in x for x in v), v)
+        self.assertTrue(any("README.md:2 [canonical-terms]" in x and "'Hook'" in x for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

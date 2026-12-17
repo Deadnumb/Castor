@@ -8,6 +8,7 @@ Run directly via `python tests/lint_repo.py` or `xmake lint`.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -141,6 +142,49 @@ INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
+
+
+def load_canonical_term_rules(root: Path) -> list[tuple[re.Pattern[str], str, str]]:
+    """Load banned ambiguous term aliases from schema/glossary.json."""
+    glossary_path = root / "schema" / "glossary.json"
+    if not glossary_path.is_file():
+        glossary_path = REPO_ROOT / "schema" / "glossary.json"
+    if not glossary_path.is_file():
+        return []
+
+    data = json.loads(glossary_path.read_text(encoding="utf-8"))
+    rules: list[tuple[re.Pattern[str], str, str]] = []
+    for entry in data.get("terms", []):
+        canonical = entry.get("term", "")
+        zh = entry.get("zh", "")
+        for alias in entry.get("banned", []):
+            if not alias:
+                continue
+            if alias.isascii():
+                pat = re.compile(rf"\b{re.escape(alias)}\b", re.IGNORECASE)
+            else:
+                pat = re.compile(re.escape(alias))
+            rules.append((pat, canonical, zh))
+    return rules
+
+
+def check_canonical_terms(
+    rel: str,
+    text: str,
+    rules: list[tuple[re.Pattern[str], str, str]],
+) -> list[str]:
+    if not rules:
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        for pat, canonical, zh in rules:
+            m = pat.search(raw)
+            if m:
+                violations.append(
+                    f"{rel}:{idx} [canonical-terms] Ambiguous term '{m.group(0)}'; "
+                    f"use '{canonical}' ({zh}) per schema/glossary.json."
+                )
+    return violations
 
 
 def extract_comment_only(line: str, style: str) -> str:
@@ -338,6 +382,7 @@ def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]
 
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
+    term_rules = load_canonical_term_rules(root)
 
     for path in iter_files(root):
         rel = path.relative_to(root).as_posix()
@@ -379,6 +424,7 @@ def lint_repo(root: Path) -> list[str]:
                             violations.append(f"{rel}:{idx} [banned-api] {msg}")
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
+            violations.extend(check_canonical_terms(rel, text, term_rules))
             continue
 
         # 4. Check QML sources under resources/qml/
@@ -410,6 +456,7 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_qml_accessibility(path, rel, lines))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
+            violations.extend(check_canonical_terms(rel, text, term_rules))
             continue
 
         # 5. Check Python scripts (excluding linter & its own unit tests)
@@ -417,12 +464,14 @@ def lint_repo(root: Path) -> list[str]:
             text = path.read_text(encoding="utf-8", errors="replace")
             violations.extend(check_tombstones(rel, text, comment_style="hash"))
             violations.extend(check_internal_jargon(rel, text, comment_style="hash"))
+            violations.extend(check_canonical_terms(rel, text, term_rules))
             continue
 
         # 6. Check every Markdown doc in the repository for tombstones, stage narration, and volatile directory trees
         if path.suffix == ".md":
             text = path.read_text(encoding="utf-8", errors="replace")
             violations.extend(check_markdown_doc(rel, text))
+            violations.extend(check_canonical_terms(rel, text, term_rules))
 
     return violations
 

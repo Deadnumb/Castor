@@ -14,6 +14,7 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | No tombstone comments or stage/changelog narration in comments or docs (ZH+EN) | `xmake lint` (`[no-tombstones]`) |
 | No internal workflow jargon or opaque shorthand in comments or docs | `xmake lint` (`[no-internal-jargon]`) |
 | No hand-maintained directory trees in docs | `xmake lint` (`[no-dir-tree]`) |
+| Canonical short domain terms only (`schema/glossary.json`, no ambiguous aliases) | `xmake lint` (`[canonical-terms]`) |
 | Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json` | `python -m unittest discover -s tests -p "test_schemas.py"` |
 
 ## Engineering Principles

@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "description": "Industry-standard UI and domain glossary for Castor (aligned with VS Code / desktop IDE conventions). Enforced by xmake lint ([canonical-terms]).",
+  "terms": [
+    {
+      "term": "TitleBar",
+      "zh": "标题栏",
+      "meaning": "Top window chrome merged single-row with tabs and window controls (no separate path bar).",
+      "banned": ["PathBar", "HeaderBar", "顶部路径栏"]
+    },
+    {
+      "term": "WindowControls",
+      "zh": "窗口控制按钮",
+      "meaning": "Top-right minimize, maximize/restore, and close buttons.",
+      "banned": []
+    },
+    {
+      "term": "LayoutControls",
+      "zh": "布局切换按钮",
+      "meaning": "Compact toggle icons beside window controls for sidebars and Zen Mode.",
+      "banned": []
+    },
+    {
+      "term": "PrimarySidebar",
+      "zh": "主侧边栏",
+      "meaning": "Left sidebar hosting project and session navigation.",
+      "banned": ["NavPanel", "LeftNavDrawer"]
+    },
+    {
+      "term": "SecondarySidebar",
+      "zh": "辅助侧边栏",
+      "meaning": "Right sidebar hosting project context views (Files, Git), distinct from center split panes.",
+      "banned": ["RightSplit", "InspectorDrawer", "右侧工具栏"]
+    },
+    {
+      "term": "ActivityBar",
+      "zh": "活动栏",
+      "meaning": "Horizontal view-container switcher bar at the top of a sidebar.",
+      "banned": ["ActivityRail", "竖向图标栏"]
+    },
+    {
+      "term": "SidebarFooter",
+      "zh": "侧栏底栏",
+      "meaning": "Compact bottom row of the Primary Sidebar (settings and optional quota); no full-width status bar.",
+      "banned": ["StatusBar", "BottomBar"]
+    },
+    {
+      "term": "Sash",
+      "zh": "分割拖动条",
+      "meaning": "Draggable 1px divider resizing adjacent sidebars, splits, or stacked sections.",
+      "banned": []
+    },
+    {
+      "term": "ViewContainer",
+      "zh": "视图容器",
+      "meaning": "Switchable sidebar panel set (e.g. Explorer, Source Control) decoupled from left/right sidebar slots.",
+      "banned": []
+    },
+    {
+      "term": "CollapsibleSection",
+      "zh": "折叠区",
+      "meaning": "Expandable/collapsible stacked section inside a View Container (e.g. Changes, Git Graph).",
+      "banned": ["分类卡"]
+    },
+    {
+      "term": "TreeView",
+      "zh": "树形视图",
+      "meaning": "Hierarchical indented list with expand/collapse chevrons.",
+      "banned": []
+    },
+    {
+      "term": "SplitView",
+      "zh": "分屏视图",
+      "meaning": "Recursively split center workbench area separated by sashes.",
+      "banned": ["SplitGrid", "递归分屏网格"]
+    },
+    {
+      "term": "TabGroup",
+      "zh": "页签组",
+      "meaning": "Leaf split pane with its own TabBar and a 2px FocusIndicator when split.",
+      "banned": ["PaneGroup"]
+    },
+    {
+      "term": "TabBar",
+      "zh": "页签栏",
+      "meaning": "Horizontal strip of tabs at the top of a TabGroup.",
+      "banned": []
+    },
+    {
+      "term": "Tab",
+      "zh": "页签",
+      "meaning": "Single tab hosting chat, terminal, markdown preview, or diff.",
+      "banned": ["WorkspaceTab"]
+    },
+    {
+      "term": "FocusIndicator",
+      "zh": "焦点指示线",
+      "meaning": "2px top hairline highlighting the active TabGroup when two or more splits exist.",
+      "banned": []
+    },
+    {
+      "term": "EmptyState",
+      "zh": "空状态",
+      "meaning": "Minimal action-only placeholder when no project or tab is open (no decorative center logo).",
+      "banned": ["WelcomeHero"]
+    },
+    {
+      "term": "ZenMode",
+      "zh": "禅模式",
+      "meaning": "Distraction-free mode toggled via Ctrl+Shift+Z without binding Esc.",
+      "banned": ["专注去壳模式"]
+    },
+    {
+      "term": "Project",
+      "zh": "项目",
+      "meaning": "Local repository or workspace folder managed in the Primary Sidebar.",
+      "banned": ["RepoCard"]
+    },
+    {
+      "term": "MainWorkspace",
+      "zh": "主工作区",
+      "meaning": "Default project root directory hosting sessions directly with zero extra nesting.",
+      "banned": []
+    },
+    {
+      "term": "Worktree",
+      "zh": "工作树",
+      "meaning": "On-demand git worktree sub-group shown under a Project only when created.",
+      "banned": ["BranchTree", "工作区树"]
+    },
+    {
+      "term": "Session",
+      "zh": "会话",
+      "meaning": "Single agent conversation row (vendor icon, title, relative time, status indicator).",
+      "banned": ["ChatItem", "ThreadRow"]
+    },
+    {
+      "term": "SessionStatus",
+      "zh": "会话状态",
+      "meaning": "Agent session status: running, completed, failed, or waiting.",
+      "banned": ["生命周期状态机"]
+    },
+    {
+      "term": "Hook",
+      "zh": "钩子",
+      "meaning": "Event callback reporting real agent lifecycle transitions.",
+      "banned": ["生命周期钩子"]
+    },
+    {
+      "term": "Notification",
+      "zh": "系统通知",
+      "meaning": "Desktop toast and optional sound triggered when a session finishes or waits for user input.",
+      "banned": ["桌面推送条"]
+    }
+  ]
+}
