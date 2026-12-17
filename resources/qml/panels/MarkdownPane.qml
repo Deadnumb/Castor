@@ -11,6 +11,9 @@ Rectangle {
     property var docData: ({})
     color: Theme.centerBg
 
+    readonly property int sidePad: Math.round(24 * Theme.uiScale)
+    readonly property int maxMeasure: Math.round(820 * Theme.uiScale)
+
     function reload() {
         if (filePath && filePath.length > 0) {
             docData = agentBridge.readFileDocument(filePath)
@@ -32,9 +35,10 @@ Rectangle {
         anchors.fill: parent
         clip: true
         contentWidth: width
-        contentHeight: docBlocks.implicitHeight + Math.round(48 * Theme.uiScale)
+        contentHeight: docBlocks.implicitHeight + Math.round(64 * Theme.uiScale)
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 3200
+        maximumFlickVelocity: 2400
 
         ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
@@ -44,9 +48,12 @@ Rectangle {
         MarkdownBlockList {
             id: docBlocks
             objectName: "markdown_body"
-            x: Math.round(24 * Theme.uiScale)
-            y: Math.round(20 * Theme.uiScale)
-            width: Math.max(160, docFlick.width - Math.round(48 * Theme.uiScale))
+            readonly property int availableW: Math.max(160, docFlick.width - docPane.sidePad * 2)
+            width: (docPane.docData && docPane.docData.isMarkdown === false)
+                   ? availableW
+                   : Math.min(availableW, docPane.maxMeasure)
+            x: Math.round((docFlick.width - width) / 2)
+            y: Math.round(24 * Theme.uiScale)
             blocks: docPane.docData.blocks || []
         }
     }

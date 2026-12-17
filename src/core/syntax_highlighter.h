@@ -8,6 +8,9 @@
  */
 class SyntaxHighlighter {
 public:
+    /** Normalizes a language tag or file extension alias into a canonical key. */
+    static QString normalizeLanguage(const QString &language);
+
     /** Detects a normalized language key from a file path or filename. */
     static QString detectLanguageFromPath(const QString &filePath);
 

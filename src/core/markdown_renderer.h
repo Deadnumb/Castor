@@ -17,7 +17,7 @@ public:
 
     /**
      * Parses Markdown into renderable QML block maps (heading, paragraph, code,
-     * quote, list, table, rule, image). Relative image paths resolve against baseDir.
+     * diff, quote, list, table, rule, image). Relative image paths resolve against baseDir.
      */
     static QVariantList parseMarkdownBlocks(const QString &markdown,
                                             bool dark,
