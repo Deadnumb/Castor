@@ -17,6 +17,7 @@
         <file>qml/panels/MarkdownPane.qml</file>
         <file>qml/panels/AgentChatPane.qml</file>
         <file>qml/panels/TerminalPane.qml</file>
+        <file>icons/castor.png</file>
         <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
         <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>
     </qresource>

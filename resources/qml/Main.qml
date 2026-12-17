@@ -22,7 +22,7 @@ Window {
            : (Qt.Window | Qt.FramelessWindowHint)
     title: "Castor"
 
-    // Persistent pane pool (never reparented into ephemeral split loaders -> ZERO respawn on split/drag!)
+    // Persistent pane pool mounted on paneStage so live terminals and chats survive split-tree rebuilds.
     property var groupRegistry: ({})
     property var livePanes: ({})
     property bool syncScheduled: false
@@ -79,7 +79,7 @@ Window {
         const tabs = layoutStore.allTabs || []
         const validIds = ({})
 
-        // 1. Create missing panes cleanly on persistent paneStage (never recreated on split/drag/switch!)
+        // 1. Instantiate newly opened tabs on persistent paneStage.
         for (let i = 0; i < tabs.length; ++i) {
             const meta = tabs[i]
             const tid = meta.id
@@ -201,7 +201,7 @@ Window {
         hoveredGroupId = ""
         hoveredZone = ""
         if (tid.length > 0 && gid.length > 0 && zone.length > 0) {
-            // Defer tree mutation until MouseArea::onReleased finishes unwinding (prevents destroying active MouseArea!)
+            // Defer tree mutation until MouseArea::onReleased unwinds so the active MouseArea is not destroyed mid-handler.
             Qt.callLater(function() {
                 layoutStore.moveOrSplitTab(tid, gid, zone)
             })
@@ -251,7 +251,7 @@ Window {
         id: windowRoot
         anchors.fill: parent
 
-        // Main 3-zone desktop shell: Left Sidebar | VS Code Tab-Group Workbench | Collapsible Right Sidebar
+        // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Collapsible Right Sidebar
         RowLayout {
             anchors.fill: parent
             spacing: 0
@@ -297,6 +297,21 @@ Window {
                             accessibleName: "Expand Sidebar"
                             iconName: "panelLeftOpen"
                             onClicked: layoutStore.sidebarCollapsed = false
+                        }
+
+                        Image {
+                            visible: layoutStore.sidebarCollapsed
+                            objectName: "collapsed_brand_logo_icon"
+                            Layout.preferredWidth: Math.round(18 * Theme.uiScale)
+                            Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                            source: "qrc:/icons/castor.png"
+                            sourceSize.width: 64
+                            sourceSize.height: 64
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: "Castor Logo"
                         }
 
                         Text {
@@ -399,7 +414,7 @@ Window {
                     }
                 }
 
-                // Center VS Code Tab-Group Split Area (with persistent paneStage overlay) + Independent Right Sidebar
+                // Center recursive tab-group split area (with persistent paneStage overlay) and independent Right Sidebar
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -440,7 +455,7 @@ Window {
             }
         }
 
-        // Top-level VS Code drop-zone preview (renders cleanly ABOVE live terminals while dragging a tab)
+        // Top-level drag-to-split drop-zone preview rendered above live panes during tab drag
         Rectangle {
             visible: mainWindow.dragActive && mainWindow.hoveredGroupId.length > 0 && mainWindow.dropPreviewRect.width > 10
             z: 150

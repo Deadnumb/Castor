@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFont>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -168,6 +169,7 @@ int main(int argc, char *argv[])
     QFile::remove(QDir(logDir).filePath(QStringLiteral("castor_qml.log")));
     app.setApplicationName(QStringLiteral("Castor"));
     app.setOrganizationName(QStringLiteral("Castor"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/castor.png")));
 
     QFont uiFont(QStringLiteral("Microsoft YaHei UI"));
     uiFont.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Segoe UI")});

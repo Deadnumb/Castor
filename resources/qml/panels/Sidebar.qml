@@ -5,7 +5,7 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Left translucent Acrylic sidebar: Orca-style monogram/icon projects + real sessions (zero mock data, zero "休眠")
+// Left translucent Acrylic sidebar listing local projects, sessions, and compact preferences.
 Rectangle {
     id: sidebar
     objectName: "sidebar"
@@ -41,12 +41,18 @@ Rectangle {
                 anchors.rightMargin: Math.round(8 * Theme.uiScale)
                 spacing: Math.round(7 * Theme.uiScale)
 
-                VectorIcon {
-                    width: Math.round(15 * Theme.uiScale)
-                    height: Math.round(15 * Theme.uiScale)
-                    name: "layoutGrid"
-                    color: Theme.textPrimary
-                    strokeWidth: 1.75
+                Image {
+                    objectName: "brand_logo_icon"
+                    Layout.preferredWidth: Math.round(20 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(20 * Theme.uiScale)
+                    source: "qrc:/icons/castor.png"
+                    sourceSize.width: 64
+                    sourceSize.height: 64
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: "Castor Logo"
                 }
 
                 Text {
@@ -140,7 +146,7 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: 2
 
-                            // Project row with Orca-style colored monogram / customizable icon badge
+                            // Project row with colored monogram or custom vector icon badge
                             Rectangle {
                                 objectName: "proj_" + projGroup.modelData.id
                                 Layout.fillWidth: true
@@ -157,7 +163,7 @@ Rectangle {
                                     anchors.rightMargin: Math.round(6 * Theme.uiScale)
                                     spacing: Math.round(8 * Theme.uiScale)
 
-                                    // Clickable Orca-style monogram / icon badge
+                                    // Clickable project monogram / icon badge
                                     Rectangle {
                                         id: badgeBox
                                         objectName: "badge_" + projGroup.modelData.id
@@ -248,7 +254,7 @@ Rectangle {
                                 }
                             }
 
-                            // Inline Orca badge icon & color customizer (only visible when clicking project badge)
+                            // Inline badge icon and color customizer (shown when clicking the project badge)
                             Rectangle {
                                 visible: projGroup.isEditingBadge
                                 Layout.fillWidth: true
@@ -343,7 +349,7 @@ Rectangle {
                                 }
                             }
 
-                            // Sessions under this project (optional Worktree 3rd tier ONLY when enabled)
+                            // Sessions under this project (grouped by Git worktree when worktreesEnabled is true)
                             Repeater {
                                 model: projGroup.modelData.sessions || []
                                 delegate: ColumnLayout {
