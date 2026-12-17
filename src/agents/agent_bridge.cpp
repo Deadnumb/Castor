@@ -1,83 +1,120 @@
 #include "agent_bridge.h"
 
-#include <QCoreApplication>
+#include "core/markdown_renderer.h"
+
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QUuid>
 #include <algorithm>
 
 namespace {
 
-QString escapeHtml(const QString &s)
+QString readGitBranchFast(const QString &repoPath)
 {
-    QString out = s;
-    out.replace(QLatin1Char('&'), QStringLiteral("&amp;"));
-    out.replace(QLatin1Char('<'), QStringLiteral("&lt;"));
-    out.replace(QLatin1Char('>'), QStringLiteral("&gt;"));
-    return out;
-}
+    if (repoPath.isEmpty()) return QString();
+    QDir dir(repoPath);
+    QString gitDirPath = dir.filePath(QStringLiteral(".git"));
+    QFileInfo gi(gitDirPath);
+    if (!gi.exists()) return QString();
 
-QString formatInlineMarkdown(const QString &line, bool dark)
-{
-    QString s = escapeHtml(line);
-    const QString strongColor = dark ? QStringLiteral("#F3F6FB") : QStringLiteral("#14171F");
-    const QString codeBg = dark ? QStringLiteral("#1E2430") : QStringLiteral("#EFF2F6");
-    const QString codeFg = dark ? QStringLiteral("#E2E8F0") : QStringLiteral("#1F2937");
-    const QString linkColor = dark ? QStringLiteral("#60A5FA") : QStringLiteral("#2563EB");
-
-    s.replace(QRegularExpression(QStringLiteral("\\*\\*(.+?)\\*\\*")),
-              QStringLiteral("<strong style=\"font-weight:600;color:%1;\">\\1</strong>").arg(strongColor));
-    s.replace(QRegularExpression(QStringLiteral("`([^`]+)`")),
-              QStringLiteral("<span style=\"font-family:'Monaspace Xenon NF','CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;background:%1;padding:1px 5px;color:%2;\">\\1</span>")
-                  .arg(codeBg, codeFg));
-    s.replace(QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]\\(([^\\)]+)\\)")),
-              QStringLiteral("<span style=\"color:%1;text-decoration:underline;\">\\1</span>").arg(linkColor));
-    return s;
-}
-
-QString findRepoDocFile(const QString &relPath, const QString &workspacePath)
-{
-    QStringList searchRoots;
-    if (!workspacePath.isEmpty()) searchRoots << workspacePath;
-    searchRoots << QDir::currentPath();
-    if (QCoreApplication::instance()) {
-        searchRoots << QCoreApplication::applicationDirPath();
-    }
-
-    for (const QString &start : searchRoots) {
-        QDir dir(start);
-        for (int depth = 0; depth < 6; ++depth) {
-            const QString candidate = dir.filePath(relPath);
-            if (QFileInfo::exists(candidate)) {
-                return candidate;
+    if (gi.isFile()) {
+        QFile gf(gitDirPath);
+        if (gf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString line = QString::fromUtf8(gf.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("gitdir:"))) {
+                const QString target = line.mid(7).trimmed();
+                gitDirPath = QFileInfo(target).isAbsolute() ? target : dir.filePath(target);
             }
-            if (!dir.cdUp()) break;
         }
     }
-    return QString();
+
+    QFile headFile(QDir(gitDirPath).filePath(QStringLiteral("HEAD")));
+    if (!headFile.open(QIODevice::ReadOnly | QIODevice::Text)) return QString();
+    const QString head = QString::fromUtf8(headFile.readLine()).trimmed();
+    const QString prefix = QStringLiteral("ref: refs/heads/");
+    if (head.startsWith(prefix)) {
+        return head.mid(prefix.size());
+    }
+    return head.left(7);
 }
 
-QString defaultReadmeMarkdown()
+QVariantList readGitWorktreesFast(const QString &repoPath, const QString &mainBranch)
 {
-    return QStringLiteral(
-        "# Castor\n\n"
-        "Native Qt 6 Quick + Win11 DWM Acrylic + 2-Draw-Call GPU terminal workbench.\n\n"
-        "## Architecture\n\n"
-        "- **Zero-overhead sidebar**: 2-tier `Project -> Sessions` by default; Git Worktrees stay hidden until enabled.\n"
-        "- **Universal tabs & arbitrary splits**: place Chat, Markdown, or GPU Terminal in any split pane; layout restores exactly on reopen.\n"
-        "- **Zero-jitter cold start**: persisted local transcripts open instantly without spawning background agent processes.\n\n"
-        "## Quick Commands\n\n"
-        "```powershell\n"
-        "xmake lint\n"
-        "xmake build -j 4\n"
-        "python tests/castor_ctl.py launch --run-id verify-1\n"
-        "```\n");
+    QVariantList result;
+    if (!mainBranch.isEmpty()) {
+        result.append(mainBranch);
+    }
+    QDir wtDir(QDir(repoPath).filePath(QStringLiteral(".git/worktrees")));
+    if (!wtDir.exists()) return result;
+
+    const QStringList entries = wtDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &name : entries) {
+        QFile hf(wtDir.filePath(name + QStringLiteral("/HEAD")));
+        QString branch = name;
+        if (hf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString head = QString::fromUtf8(hf.readLine()).trimmed();
+            const QString prefix = QStringLiteral("ref: refs/heads/");
+            if (head.startsWith(prefix)) branch = head.mid(prefix.size());
+        }
+        if (!result.contains(branch)) {
+            result.append(branch);
+        }
+    }
+    return result;
+}
+
+QString monogramLetter(const QString &name)
+{
+    const QString clean = name.trimmed();
+    for (const QChar ch : clean) {
+        if (ch.isLetterOrNumber()) {
+            return QString(ch.toUpper());
+        }
+    }
+    return clean.isEmpty() ? QStringLiteral("?") : clean.left(1).toUpper();
+}
+
+int stableColorIndex(const QString &seed)
+{
+    uint32_t h = 2166136261u;
+    for (const QChar ch : seed) {
+        h ^= static_cast<uint32_t>(ch.unicode());
+        h *= 16777619u;
+    }
+    return static_cast<int>(h % 8u);
+}
+
+bool isIgnoredEntry(const QString &name)
+{
+    static const QSet<QString> kIgnored = {
+        QStringLiteral(".git"),
+        QStringLiteral(".xmake"),
+        QStringLiteral(".audit"),
+        QStringLiteral("build"),
+        QStringLiteral("node_modules"),
+        QStringLiteral("__pycache__"),
+        QStringLiteral(".vs"),
+        QStringLiteral(".vscode"),
+        QStringLiteral("dist"),
+        QStringLiteral("target"),
+    };
+    return kIgnored.contains(name);
+}
+
+bool isMarkdownPath(const QString &filePath)
+{
+    const QString ext = QFileInfo(filePath).suffix().toLower();
+    return ext == QLatin1String("md") || ext == QLatin1String("markdown") || ext == QLatin1String("mdx");
 }
 
 } // namespace
@@ -87,9 +124,8 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     , m_dataDir(dataDir)
     , m_codex(std::make_unique<CodexDriver>(this))
 {
-    m_workspacePath = QDir::currentPath();
     wireCodexDriver();
-    seedOrLoadSessions();
+    loadProjects();
 }
 
 AgentBridge::~AgentBridge()
@@ -97,6 +133,28 @@ AgentBridge::~AgentBridge()
     if (m_codex) {
         m_codex->stop();
     }
+}
+
+QString AgentBridge::baseDataDir() const
+{
+    return m_dataDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : m_dataDir;
+}
+
+QString AgentBridge::projectsStorePath() const
+{
+    return QDir(baseDataDir()).filePath(QStringLiteral("projects.json"));
+}
+
+QString AgentBridge::sessionsDirPath() const
+{
+    return QDir(baseDataDir()).filePath(QStringLiteral("sessions"));
+}
+
+QString AgentBridge::sessionFilePath(const QString &sessionId) const
+{
+    return QDir(sessionsDirPath()).filePath(sessionId + QStringLiteral(".jsonl"));
 }
 
 void AgentBridge::wireCodexDriver()
@@ -117,11 +175,13 @@ void AgentBridge::wireCodexDriver()
         if (!modelName.isEmpty()) {
             setActiveModel(QStringLiteral("codex · %1").arg(modelName));
         }
-        appendSessionEvent(m_activeSessionId, QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("session.created")},
-            {QStringLiteral("provider"), QStringLiteral("codex")},
-            {QStringLiteral("threadId"), threadId},
-        });
+        if (!m_activeSessionId.isEmpty()) {
+            appendSessionEvent(m_activeSessionId, QVariantMap{
+                {QStringLiteral("kind"), QStringLiteral("session.created")},
+                {QStringLiteral("provider"), QStringLiteral("codex")},
+                {QStringLiteral("threadId"), threadId},
+            });
+        }
     });
 
     connect(m_codex.get(), &CodexDriver::deltaReceived, this, [this](const QString &delta) {
@@ -144,7 +204,9 @@ void AgentBridge::wireCodexDriver()
                     emit messagesChanged();
                 }
             }
-            appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
+            if (!m_activeSessionId.isEmpty()) {
+                appendSessionEvent(m_activeSessionId, m_messages.last().toMap());
+            }
         }
         if (m_streaming) {
             m_streaming = false;
@@ -162,7 +224,9 @@ void AgentBridge::wireCodexDriver()
                 last.insert(QStringLiteral("traceText"), QStringLiteral("codex app-server error"));
                 m_messages[m_messages.size() - 1] = last;
                 emit messagesChanged();
-                appendSessionEvent(m_activeSessionId, last);
+                if (!m_activeSessionId.isEmpty()) {
+                    appendSessionEvent(m_activeSessionId, last);
+                }
             }
         }
         if (m_streaming) {
@@ -179,122 +243,348 @@ void AgentBridge::wireCodexDriver()
     });
 }
 
-QString AgentBridge::sessionsDirPath() const
+void AgentBridge::refreshGitMetadata(QVariantMap &proj) const
 {
-    const QString base = m_dataDir.isEmpty()
-        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-        : m_dataDir;
-    return QDir(base).filePath(QStringLiteral("sessions"));
+    const QString path = proj.value(QStringLiteral("path")).toString();
+    const QString branch = readGitBranchFast(path);
+    proj.insert(QStringLiteral("branch"), branch);
+    proj.insert(QStringLiteral("worktrees"), readGitWorktreesFast(path, branch));
 }
 
-QString AgentBridge::sessionFilePath(const QString &sessionId) const
+void AgentBridge::loadProjects()
 {
-    return QDir(sessionsDirPath()).filePath(sessionId + QStringLiteral(".jsonl"));
-}
-
-void AgentBridge::seedOrLoadSessions()
-{
-    const QString readmePath = findRepoDocFile(QStringLiteral("README.md"), m_workspacePath);
-    if (!readmePath.isEmpty()) {
-        loadMarkdownFile(readmePath);
-    } else {
-        renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
+    m_projects.clear();
+    QFile f(projectsStorePath());
+    if (f.exists() && f.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (doc.isObject()) {
+            const QJsonObject root = doc.object();
+            const QVariantList arr = root.value(QStringLiteral("projects")).toArray().toVariantList();
+            for (const QVariant &v : arr) {
+                QVariantMap proj = v.toMap();
+                const QString path = proj.value(QStringLiteral("path")).toString();
+                if (path.isEmpty() || !QDir(path).exists()) continue;
+                refreshGitMetadata(proj);
+                // Reset runtime-only live flags to false on fresh launch (zero background agents!)
+                QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+                for (int i = 0; i < sessions.size(); ++i) {
+                    QVariantMap s = sessions[i].toMap();
+                    s.insert(QStringLiteral("live"), false);
+                    sessions[i] = s;
+                }
+                proj.insert(QStringLiteral("sessions"), sessions);
+                m_projects.append(proj);
+            }
+            m_nextSessionNum = qMax(1, root.value(QStringLiteral("nextSessionNum")).toInt(1));
+            const QString savedProjId = root.value(QStringLiteral("activeProjectId")).toString();
+            const QString savedSessId = root.value(QStringLiteral("activeSessionId")).toString();
+            if (!savedProjId.isEmpty()) {
+                selectProject(savedProjId);
+            } else if (!m_projects.isEmpty()) {
+                selectProject(m_projects.first().toMap().value(QStringLiteral("id")).toString());
+            }
+            if (!savedSessId.isEmpty()) {
+                selectSession(savedSessId);
+            }
+        }
     }
-
-    // Default 2-tier sidebar model (all sessions start idle/hibernated -> zero cold-start process jitter!)
-    m_projects = QVariantList{
-        QVariantMap{
-            {QStringLiteral("id"), QStringLiteral("Castor")},
-            {QStringLiteral("name"), QStringLiteral("Castor")},
-            {QStringLiteral("branch"), QStringLiteral("main")},
-            {QStringLiteral("sessions"), QVariantList{
-                QVariantMap{
-                    {QStringLiteral("id"), QStringLiteral("s-conpty")},
-                    {QStringLiteral("title"), QStringLiteral("ConPTY 退出死锁修复")},
-                    {QStringLiteral("worktree"), QStringLiteral("main")},
-                    {QStringLiteral("live"), false},
-                    {QStringLiteral("time"), QStringLiteral("休眠")},
-                },
-                QVariantMap{
-                    {QStringLiteral("id"), QStringLiteral("s-theme")},
-                    {QStringLiteral("title"), QStringLiteral("QML 主题令牌与纯亚克力")},
-                    {QStringLiteral("worktree"), QStringLiteral("wt/theme-tokens")},
-                    {QStringLiteral("live"), false},
-                    {QStringLiteral("time"), QStringLiteral("休眠")},
-                },
-            }},
-        },
-        QVariantMap{
-            {QStringLiteral("id"), QStringLiteral("castor-spec")},
-            {QStringLiteral("name"), QStringLiteral("castor-spec")},
-            {QStringLiteral("branch"), QStringLiteral("docs")},
-            {QStringLiteral("sessions"), QVariantList{
-                QVariantMap{
-                    {QStringLiteral("id"), QStringLiteral("s-codex")},
-                    {QStringLiteral("title"), QStringLiteral("Codex app-server 接入")},
-                    {QStringLiteral("worktree"), QStringLiteral("main")},
-                    {QStringLiteral("live"), false},
-                    {QStringLiteral("time"), QStringLiteral("休眠")},
-                },
-            }},
-        },
-    };
-
-    // Seed canonical JSONL transcripts if absent so local persistence works immediately
-    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-conpty")))) {
-        appendSessionEvent(QStringLiteral("s-conpty"), QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("turn.user")},
-            {QStringLiteral("role"), QStringLiteral("user")},
-            {QStringLiteral("text"), QStringLiteral("对照 Orca 的 terminal-host 修掉 conpty_process.cpp 里的 stop() 死锁，并把子进程放进 Job Object 防逃逸。")},
-        });
-        appendSessionEvent(QStringLiteral("s-conpty"), QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
-            {QStringLiteral("role"), QStringLiteral("assistant")},
-            {QStringLiteral("traceIcon"), QStringLiteral("database")},
-            {QStringLiteral("traceText"), QStringLiteral("本地记录秒读（进程休眠，发消息时按需唤醒）")},
-            {QStringLiteral("traceMs"), QStringLiteral("1 ms")},
-            {QStringLiteral("text"), QStringLiteral("已调整退出时序：先终止 Job Object 内进程树，在锁外调用 ClosePseudoConsole 解除阻塞写句柄，最后等读线程自然排空到 EOF。")},
-            {QStringLiteral("codeTitle"), QStringLiteral("src/terminal/conpty_process.cpp")},
-            {QStringLiteral("codeBody"), QStringLiteral(
-                "void ConPtyProcess::stop() {\n"
-                "    if (m_job) TerminateJobObject(static_cast<HANDLE>(m_job), 0);\n"
-                "    if (hpcToClose) closeFn(hpcToClose);\n"
-                "    if (m_readerThread.joinable()) m_readerThread.join();\n"
-                "}")},
-        });
-    }
-
-    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-theme")))) {
-        appendSessionEvent(QStringLiteral("s-theme"), QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("turn.user")},
-            {QStringLiteral("role"), QStringLiteral("user")},
-            {QStringLiteral("text"), QStringLiteral("把 Light / Dark / Pure Acrylic 全部收口到 Theme.qml，只改纯数值令牌不改结构。")},
-        });
-        appendSessionEvent(QStringLiteral("s-theme"), QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
-            {QStringLiteral("role"), QStringLiteral("assistant")},
-            {QStringLiteral("traceIcon"), QStringLiteral("database")},
-            {QStringLiteral("traceText"), QStringLiteral("本地记录秒读（进程休眠）")},
-            {QStringLiteral("traceMs"), QStringLiteral("1 ms")},
-            {QStringLiteral("text"), QStringLiteral("三套皮肤全部通过 Theme.qml 纯数值令牌切换，由 xmake lint 强制禁止面板硬编码色值。")},
-        });
-    }
-
-    if (!QFileInfo::exists(sessionFilePath(QStringLiteral("s-codex")))) {
-        appendSessionEvent(QStringLiteral("s-codex"), QVariantMap{
-            {QStringLiteral("kind"), QStringLiteral("turn.user")},
-            {QStringLiteral("role"), QStringLiteral("user")},
-            {QStringLiteral("text"), QStringLiteral("通过 codex app-server stdio JSON-RPC 接入真实流式对话，剥离冲突沙箱参数。")},
-        });
-    }
-
-    loadSessionTranscript(m_activeSessionId);
     emit projectsChanged();
+}
+
+void AgentBridge::saveProjects() const
+{
+    const QString path = projectsStorePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("activeProjectId"), m_activeProjectId);
+    root.insert(QStringLiteral("activeSessionId"), m_activeSessionId);
+    root.insert(QStringLiteral("nextSessionNum"), m_nextSessionNum);
+    root.insert(QStringLiteral("projects"), QJsonArray::fromVariantList(m_projects));
+
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    }
+}
+
+QString AgentBridge::openProjectFolder(const QString &folderPath)
+{
+    const QString clean = QDir::cleanPath(folderPath.trimmed());
+    if (clean.isEmpty() || !QDir(clean).exists()) return QString();
+
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        if (QDir::cleanPath(proj.value(QStringLiteral("path")).toString()).compare(clean, Qt::CaseInsensitive) == 0) {
+            refreshGitMetadata(proj);
+            m_projects[i] = proj;
+            const QString id = proj.value(QStringLiteral("id")).toString();
+            selectProject(id);
+            saveProjects();
+            emit projectsChanged();
+            return id;
+        }
+    }
+
+    const QFileInfo fi(clean);
+    const QString name = fi.fileName().isEmpty() ? clean : fi.fileName();
+    const QString id = QStringLiteral("proj_") + QUuid::createUuid().toString(QUuid::Id128).left(8);
+
+    QVariantMap proj{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("path"), clean},
+        {QStringLiteral("badgeLetter"), monogramLetter(name)},
+        {QStringLiteral("iconName"), QString()},
+        {QStringLiteral("colorIndex"), stableColorIndex(name)},
+        {QStringLiteral("sessions"), QVariantList{}},
+    };
+    refreshGitMetadata(proj);
+    m_projects.prepend(proj);
+
+    emit projectsChanged();
+    selectProject(id);
+    saveProjects();
+    return id;
+}
+
+void AgentBridge::removeProject(const QString &projectId)
+{
+    for (int i = 0; i < m_projects.size(); ++i) {
+        if (m_projects[i].toMap().value(QStringLiteral("id")).toString() == projectId) {
+            m_projects.removeAt(i);
+            if (m_activeProjectId == projectId) {
+                m_activeProjectId.clear();
+                m_workspaceName.clear();
+                m_workspacePath.clear();
+                m_projectFiles.clear();
+                m_fileBrowserRelPath.clear();
+                if (!m_projects.isEmpty()) {
+                    selectProject(m_projects.first().toMap().value(QStringLiteral("id")).toString());
+                } else {
+                    emit workspaceChanged();
+                    emit projectFilesChanged();
+                }
+            }
+            saveProjects();
+            emit projectsChanged();
+            return;
+        }
+    }
+}
+
+void AgentBridge::setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex)
+{
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        if (proj.value(QStringLiteral("id")).toString() == projectId) {
+            proj.insert(QStringLiteral("iconName"), iconName);
+            if (colorIndex >= 0) {
+                proj.insert(QStringLiteral("colorIndex"), colorIndex % 8);
+            }
+            m_projects[i] = proj;
+            saveProjects();
+            emit projectsChanged();
+            return;
+        }
+    }
+}
+
+void AgentBridge::selectProject(const QString &projectId)
+{
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        if (proj.value(QStringLiteral("id")).toString() == projectId) {
+            refreshGitMetadata(proj);
+            m_projects[i] = proj;
+            m_activeProjectId = projectId;
+            m_workspaceName = proj.value(QStringLiteral("name")).toString();
+            m_workspacePath = proj.value(QStringLiteral("path")).toString();
+            m_fileBrowserRelPath.clear();
+            refreshProjectFiles();
+            emit workspaceChanged();
+            emit projectsChanged();
+            saveProjects();
+            return;
+        }
+    }
+}
+
+void AgentBridge::selectSession(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) return;
+    for (const QVariant &pv : m_projects) {
+        const QVariantMap proj = pv.toMap();
+        const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        for (const QVariant &sv : sessions) {
+            const QVariantMap sess = sv.toMap();
+            if (sess.value(QStringLiteral("id")).toString() == sessionId) {
+                stopStreaming();
+                m_activeSessionId = sessionId;
+                m_activeSessionTitle = sess.value(QStringLiteral("title")).toString();
+                m_sessionLive = sess.value(QStringLiteral("live")).toBool();
+                const QString pid = proj.value(QStringLiteral("id")).toString();
+                if (m_activeProjectId != pid) {
+                    selectProject(pid);
+                }
+                loadSessionTranscript(sessionId);
+                emit sessionChanged();
+                saveProjects();
+                return;
+            }
+        }
+    }
+}
+
+QString AgentBridge::startNewTask(const QString &projectId)
+{
+    stopStreaming();
+    m_activeThreadId.clear();
+
+    QString targetProjId = projectId.isEmpty() ? m_activeProjectId : projectId;
+    if (targetProjId.isEmpty() && !m_projects.isEmpty()) {
+        targetProjId = m_projects.first().toMap().value(QStringLiteral("id")).toString();
+    }
+    if (targetProjId.isEmpty()) {
+        return QString();
+    }
+
+    const QString id = QStringLiteral("sess_") + QUuid::createUuid().toString(QUuid::Id128).left(10);
+    const QString title = QStringLiteral("新对话 %1").arg(m_nextSessionNum++);
+
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        if (proj.value(QStringLiteral("id")).toString() != targetProjId) continue;
+
+        const QString branch = proj.value(QStringLiteral("branch")).toString();
+        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        sessions.prepend(QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("worktree"), branch.isEmpty() ? QStringLiteral("main") : branch},
+            {QStringLiteral("live"), false},
+            {QStringLiteral("updatedAt"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))},
+        });
+        proj.insert(QStringLiteral("sessions"), sessions);
+        m_projects[i] = proj;
+        m_activeProjectId = targetProjId;
+        m_workspaceName = proj.value(QStringLiteral("name")).toString();
+        m_workspacePath = proj.value(QStringLiteral("path")).toString();
+        break;
+    }
+
+    m_activeSessionId = id;
+    m_activeSessionTitle = title;
+    m_sessionLive = false;
+    m_messages.clear();
+
+    saveProjects();
+    emit projectsChanged();
+    emit workspaceChanged();
     emit sessionChanged();
+    emit messagesChanged();
+    return id;
+}
+
+void AgentBridge::browseProjectSubdir(const QString &relPath)
+{
+    m_fileBrowserRelPath = QDir::cleanPath(relPath);
+    if (m_fileBrowserRelPath == QLatin1String(".")) m_fileBrowserRelPath.clear();
+    refreshProjectFiles();
+}
+
+void AgentBridge::browseProjectUp()
+{
+    if (m_fileBrowserRelPath.isEmpty()) return;
+    const QFileInfo fi(m_fileBrowserRelPath);
+    const QString parent = fi.path();
+    m_fileBrowserRelPath = (parent == QLatin1String(".") || parent.isEmpty()) ? QString() : parent;
+    refreshProjectFiles();
+}
+
+void AgentBridge::refreshProjectFiles()
+{
+    m_projectFiles.clear();
+    if (m_workspacePath.isEmpty() || !QDir(m_workspacePath).exists()) {
+        emit projectFilesChanged();
+        return;
+    }
+
+    const QString targetDir = m_fileBrowserRelPath.isEmpty()
+        ? m_workspacePath
+        : QDir(m_workspacePath).filePath(m_fileBrowserRelPath);
+    QDir dir(targetDir);
+    if (!dir.exists()) {
+        m_fileBrowserRelPath.clear();
+        dir.setPath(m_workspacePath);
+    }
+
+    const QFileInfoList entries = dir.entryInfoList(
+        QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+        QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+
+    const QDir rootDir(m_workspacePath);
+    for (const QFileInfo &fi : entries) {
+        if (isIgnoredEntry(fi.fileName())) continue;
+        const bool isDir = fi.isDir();
+        const QString rel = QDir::cleanPath(rootDir.relativeFilePath(fi.absoluteFilePath()));
+        m_projectFiles.append(QVariantMap{
+            {QStringLiteral("name"), fi.fileName()},
+            {QStringLiteral("path"), QDir::cleanPath(fi.absoluteFilePath())},
+            {QStringLiteral("relPath"), rel},
+            {QStringLiteral("isDir"), isDir},
+            {QStringLiteral("isMarkdown"), !isDir && isMarkdownPath(fi.fileName())},
+        });
+    }
+    emit projectFilesChanged();
+}
+
+QVariantMap AgentBridge::readFileDocument(const QString &absFilePath) const
+{
+    QVariantMap result;
+    const QFileInfo fi(absFilePath);
+    result.insert(QStringLiteral("path"), QDir::cleanPath(absFilePath));
+    result.insert(QStringLiteral("title"), fi.fileName());
+    result.insert(QStringLiteral("exists"), fi.exists() && fi.isFile());
+
+    if (!fi.exists() || !fi.isFile()) {
+        result.insert(QStringLiteral("blocks"), QVariantList{});
+        return result;
+    }
+
+    QFile f(absFilePath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        result.insert(QStringLiteral("blocks"), QVariantList{});
+        return result;
+    }
+
+    QTextStream ts(&f);
+    const QString content = ts.read(256 * 1024);
+    const bool isMd = isMarkdownPath(absFilePath);
+    result.insert(QStringLiteral("isMarkdown"), isMd);
+    result.insert(QStringLiteral("language"), isMd ? QStringLiteral("markdown") : MarkdownRenderer::detectLanguageFromPath(absFilePath));
+    result.insert(QStringLiteral("blocks"),
+                  isMd ? MarkdownRenderer::parseMarkdownBlocks(content, m_darkMode)
+                       : MarkdownRenderer::renderSourceCodeBlocks(absFilePath, content, m_darkMode));
+    return result;
+}
+
+QVariantList AgentBridge::renderMarkdownBlocks(const QString &markdown) const
+{
+    return MarkdownRenderer::parseMarkdownBlocks(markdown, m_darkMode);
+}
+
+void AgentBridge::copyToClipboard(const QString &text) const
+{
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
 }
 
 void AgentBridge::appendSessionEvent(const QString &sessionId, const QVariantMap &event)
 {
+    if (sessionId.isEmpty()) return;
     const QString path = sessionFilePath(sessionId);
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
@@ -336,8 +626,9 @@ void AgentBridge::loadSessionTranscript(const QString &sessionId)
     emit messagesChanged();
 }
 
-void AgentBridge::updateSessionLiveFlag(const QString &sessionId, bool live, const QString &timeLabel)
+void AgentBridge::updateSessionMeta(const QString &sessionId, bool live, const QString &titleIfEmpty)
 {
+    const QString nowStr = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"));
     for (int i = 0; i < m_projects.size(); ++i) {
         QVariantMap proj = m_projects[i].toMap();
         QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
@@ -345,12 +636,17 @@ void AgentBridge::updateSessionLiveFlag(const QString &sessionId, bool live, con
             QVariantMap sess = sessions[j].toMap();
             if (sess.value(QStringLiteral("id")).toString() == sessionId) {
                 sess.insert(QStringLiteral("live"), live);
-                if (!timeLabel.isEmpty()) {
-                    sess.insert(QStringLiteral("time"), timeLabel);
+                sess.insert(QStringLiteral("updatedAt"), nowStr);
+                const QString curTitle = sess.value(QStringLiteral("title")).toString();
+                if (!titleIfEmpty.isEmpty() && curTitle.startsWith(QStringLiteral("新对话 "))) {
+                    const QString renamed = titleIfEmpty.left(28).trimmed();
+                    sess.insert(QStringLiteral("title"), renamed);
+                    m_activeSessionTitle = renamed;
                 }
                 sessions[j] = sess;
                 proj.insert(QStringLiteral("sessions"), sessions);
                 m_projects[i] = proj;
+                saveProjects();
                 emit projectsChanged();
                 return;
             }
@@ -369,6 +665,7 @@ void AgentBridge::setWorkspacePath(const QString &path)
 {
     if (m_workspacePath == path) return;
     m_workspacePath = path;
+    refreshProjectFiles();
     emit workspaceChanged();
 }
 
@@ -384,159 +681,6 @@ void AgentBridge::setDarkMode(bool dark)
     if (m_darkMode == dark) return;
     m_darkMode = dark;
     emit darkModeChanged();
-    if (!m_activeDocMarkdown.isEmpty()) {
-        renderMarkdownToHtml(m_activeDocTitle, m_activeDocMarkdown);
-    }
-}
-
-void AgentBridge::selectProject(const QString &projectId)
-{
-    setWorkspaceName(projectId);
-    if (projectId == QStringLiteral("castor-spec")) {
-        const QString specPath = findRepoDocFile(QStringLiteral("docs/SPEC.md"), m_workspacePath);
-        if (!specPath.isEmpty()) {
-            loadMarkdownFile(specPath);
-            return;
-        }
-    }
-    const QString readmePath = findRepoDocFile(QStringLiteral("README.md"), m_workspacePath);
-    if (!readmePath.isEmpty()) {
-        loadMarkdownFile(readmePath);
-    } else {
-        renderMarkdownToHtml(QStringLiteral("README.md"), defaultReadmeMarkdown());
-    }
-}
-
-void AgentBridge::selectSession(const QString &sessionId)
-{
-    if (sessionId.isEmpty()) return;
-    for (const QVariant &pv : m_projects) {
-        const QVariantMap proj = pv.toMap();
-        const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
-        for (const QVariant &sv : sessions) {
-            const QVariantMap sess = sv.toMap();
-            if (sess.value(QStringLiteral("id")).toString() == sessionId) {
-                stopStreaming();
-                m_activeSessionId = sessionId;
-                m_activeSessionTitle = sess.value(QStringLiteral("title")).toString();
-                m_sessionLive = sess.value(QStringLiteral("live")).toBool();
-                selectProject(proj.value(QStringLiteral("id")).toString());
-                loadSessionTranscript(sessionId);
-                emit sessionChanged();
-                return;
-            }
-        }
-    }
-}
-
-void AgentBridge::loadMarkdownFile(const QString &filePath)
-{
-    QFile f(filePath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return;
-    }
-    QTextStream ts(&f);
-    const QString content = ts.read(65536);
-    renderMarkdownToHtml(QFileInfo(filePath).fileName(), content);
-}
-
-void AgentBridge::renderMarkdownToHtml(const QString &title, const QString &markdown)
-{
-    m_activeDocTitle = title;
-    m_activeDocMarkdown = markdown;
-
-    const QString h1Color = m_darkMode ? QStringLiteral("#F8FAFC") : QStringLiteral("#14171F");
-    const QString h2Color = m_darkMode ? QStringLiteral("#EDF2F7") : QStringLiteral("#14171F");
-    const QString h3Color = m_darkMode ? QStringLiteral("#DCE4F0") : QStringLiteral("#1F2937");
-    const QString bodyColor = m_darkMode ? QStringLiteral("#D4DFEE") : QStringLiteral("#4B5563");
-    const QString quoteColor = m_darkMode ? QStringLiteral("#A9BAD2") : QStringLiteral("#5B6370");
-    const QString codeBg = m_darkMode ? QStringLiteral("#141822") : QStringLiteral("#F4F6F9");
-    const QString codeBorder = m_darkMode ? QStringLiteral("#263042") : QStringLiteral("#E5E7EB");
-    const QString codeFg = m_darkMode ? QStringLiteral("#E2E8F0") : QStringLiteral("#1F2937");
-
-    QString html;
-    html.reserve(markdown.size() * 2);
-    const QStringList lines = markdown.split(QLatin1Char('\n'));
-
-    bool inCode = false;
-    bool inList = false;
-    QString codeBuf;
-
-    auto closeList = [&]() {
-        if (inList) {
-            html += QStringLiteral("</ul>");
-            inList = false;
-        }
-    };
-
-    for (const QString &rawLine : lines) {
-        const QString line = rawLine.endsWith(QLatin1Char('\r')) ? rawLine.left(rawLine.size() - 1) : rawLine;
-        const QString trimmed = line.trimmed();
-
-        if (trimmed.startsWith(QStringLiteral("```"))) {
-            closeList();
-            if (!inCode) {
-                inCode = true;
-                codeBuf.clear();
-            } else {
-                inCode = false;
-                html += QStringLiteral(
-                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"9\" "
-                    "style=\"background:%1;border:1px solid %2;margin:8px 0;\">"
-                    "<tr><td><pre style=\"margin:0;white-space:pre-wrap;word-wrap:break-word;"
-                    "font-family:'Monaspace Xenon NF','CaskaydiaCove NFM','Cascadia Mono','Consolas',monospace;"
-                    "font-size:11px;line-height:1.5;color:%3;\">%4</pre></td></tr></table>")
-                            .arg(codeBg, codeBorder, codeFg, escapeHtml(codeBuf.trimmed()));
-            }
-            continue;
-        }
-
-        if (inCode) {
-            codeBuf += line + QLatin1Char('\n');
-            continue;
-        }
-
-        if (trimmed.isEmpty()) {
-            closeList();
-            continue;
-        }
-
-        if (trimmed.startsWith(QStringLiteral("# "))) {
-            closeList();
-            html += QStringLiteral(
-                "<h1 style=\"font-size:20px;font-weight:600;color:%1;margin:2px 0 8px 0;\">%2</h1>")
-                        .arg(h1Color, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
-        } else if (trimmed.startsWith(QStringLiteral("## "))) {
-            closeList();
-            html += QStringLiteral(
-                "<h2 style=\"font-size:14px;font-weight:600;color:%1;margin:16px 0 6px 0;\">%2</h2>")
-                        .arg(h2Color, formatInlineMarkdown(trimmed.mid(3), m_darkMode));
-        } else if (trimmed.startsWith(QStringLiteral("### "))) {
-            closeList();
-            html += QStringLiteral(
-                "<h3 style=\"font-size:13px;font-weight:600;color:%1;margin:12px 0 5px 0;\">%2</h3>")
-                        .arg(h3Color, formatInlineMarkdown(trimmed.mid(4), m_darkMode));
-        } else if (trimmed.startsWith(QStringLiteral("> "))) {
-            closeList();
-            html += QStringLiteral(
-                "<p style=\"margin:5px 0 8px 8px;line-height:1.55;color:%1;\">%2</p>")
-                        .arg(quoteColor, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
-        } else if (trimmed.startsWith(QStringLiteral("- ")) || trimmed.startsWith(QStringLiteral("* "))) {
-            if (!inList) {
-                html += QStringLiteral("<ul style=\"margin:5px 0 10px -16px;line-height:1.6;\">");
-                inList = true;
-            }
-            html += QStringLiteral("<li style=\"margin:3px 0;color:%1;\">%2</li>")
-                        .arg(bodyColor, formatInlineMarkdown(trimmed.mid(2), m_darkMode));
-        } else {
-            closeList();
-            html += QStringLiteral("<p style=\"margin:5px 0 8px 0;line-height:1.58;color:%1;\">%2</p>")
-                        .arg(bodyColor, formatInlineMarkdown(trimmed, m_darkMode));
-        }
-    }
-    closeList();
-
-    m_activeDocHtml = html;
     emit docChanged();
 }
 
@@ -545,10 +689,14 @@ void AgentBridge::sendUserMessage(const QString &prompt)
     const QString clean = prompt.trimmed();
     if (clean.isEmpty()) return;
 
+    if (m_activeSessionId.isEmpty() && !m_projects.isEmpty()) {
+        startNewTask(m_activeProjectId);
+    }
+
     stopStreaming();
 
     m_sessionLive = true;
-    updateSessionLiveFlag(m_activeSessionId, true, QStringLiteral("刚刚"));
+    updateSessionMeta(m_activeSessionId, true, clean);
     emit sessionChanged();
 
     const QVariantMap userMsg{
@@ -563,7 +711,7 @@ void AgentBridge::sendUserMessage(const QString &prompt)
         {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
         {QStringLiteral("role"), QStringLiteral("assistant")},
         {QStringLiteral("traceIcon"), QStringLiteral("zap")},
-        {QStringLiteral("traceText"), QStringLiteral("codex app-server · on-demand wake")},
+        {QStringLiteral("traceText"), QStringLiteral("codex app-server")},
         {QStringLiteral("traceMs"), QStringLiteral("0 ms")},
         {QStringLiteral("text"), QString()},
     };
@@ -572,37 +720,8 @@ void AgentBridge::sendUserMessage(const QString &prompt)
 
     m_streaming = true;
     emit streamingChanged();
-    m_codex->sendPrompt(m_workspacePath, m_activeThreadId, clean);
-}
-
-void AgentBridge::startNewTask()
-{
-    stopStreaming();
-    m_activeThreadId.clear();
-    const QString id = QStringLiteral("s-new-%1").arg(m_nextSessionNum++);
-    const QString title = QStringLiteral("新会话 %1").arg(m_nextSessionNum - 1);
-
-    if (!m_projects.isEmpty()) {
-        QVariantMap proj = m_projects[0].toMap();
-        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
-        sessions.prepend(QVariantMap{
-            {QStringLiteral("id"), id},
-            {QStringLiteral("title"), title},
-            {QStringLiteral("worktree"), QStringLiteral("main")},
-            {QStringLiteral("live"), false},
-            {QStringLiteral("time"), QStringLiteral("新建")},
-        });
-        proj.insert(QStringLiteral("sessions"), sessions);
-        m_projects[0] = proj;
-        emit projectsChanged();
-    }
-
-    m_activeSessionId = id;
-    m_activeSessionTitle = title;
-    m_sessionLive = false;
-    m_messages.clear();
-    emit sessionChanged();
-    emit messagesChanged();
+    const QString cwd = m_workspacePath.isEmpty() ? QDir::currentPath() : m_workspacePath;
+    m_codex->sendPrompt(cwd, m_activeThreadId, clean);
 }
 
 void AgentBridge::stopStreaming()

@@ -115,6 +115,7 @@ int main(int argc, char *argv[])
     quint16 debugPort = 0;
     QString dataDir;
     QString workDir;
+    QString openDir;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--test-terminal") == 0) {
@@ -138,6 +139,9 @@ int main(int argc, char *argv[])
         }
         if (std::strcmp(argv[i], "--work-dir") == 0 && i + 1 < argc) {
             workDir = QString::fromLocal8Bit(argv[++i]);
+        }
+        if (std::strcmp(argv[i], "--open-dir") == 0 && i + 1 < argc) {
+            openDir = QString::fromLocal8Bit(argv[++i]);
         }
     }
 
@@ -165,8 +169,9 @@ int main(int argc, char *argv[])
     app.setApplicationName(QStringLiteral("Castor"));
     app.setOrganizationName(QStringLiteral("Castor"));
 
-    QFont uiFont(QStringLiteral("Segoe UI Variable Text"));
-    uiFont.setPixelSize(13);
+    QFont uiFont(QStringLiteral("Microsoft YaHei UI"));
+    uiFont.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Segoe UI")});
+    uiFont.setPixelSize(14);
     uiFont.setHintingPreference(QFont::PreferFullHinting);
     app.setFont(uiFont);
 
@@ -177,7 +182,11 @@ int main(int argc, char *argv[])
     AgentBridge agentBridge(dataDir);
     TerminalProfile terminalPrefs(dataDir);
     WorkspaceLayoutStore layoutStore(dataDir);
-    if (!workDir.isEmpty() && QDir(workDir).exists()) {
+    QObject::connect(&acrylic, &WinAcrylicController::zoomRequested, &layoutStore, &WorkspaceLayoutStore::adjustZoom);
+
+    if (!openDir.isEmpty() && QDir(openDir).exists()) {
+        agentBridge.openProjectFolder(openDir);
+    } else if (!workDir.isEmpty() && QDir(workDir).exists() && agentBridge.workspacePath().isEmpty()) {
         agentBridge.setWorkspacePath(workDir);
     }
 

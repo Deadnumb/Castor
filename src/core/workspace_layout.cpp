@@ -7,37 +7,57 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
 QString normalizeSkin(const QString &raw)
 {
     const QString s = raw.trimmed().toLower();
-    if (s == QLatin1String("dark") || s == QLatin1String("pure")) {
+    if (s == QLatin1String("light") || s == QLatin1String("dark") || s == QLatin1String("pure")) {
         return s;
     }
-    return QStringLiteral("light");
+    return QStringLiteral("dark");
 }
 
-QVariantMap makePane(const QString &id, const QString &kind, const QString &title)
+double clampScale(double v)
+{
+    const double clamped = std::clamp(v, 0.8, 1.75);
+    return std::round(clamped * 20.0) / 20.0; // clean 5% steps
+}
+
+QVariantMap makeGroup(const QString &id, const QVariantList &tabIds, const QString &activeTabId)
 {
     return QVariantMap{
-        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("type"), QStringLiteral("group")},
         {QStringLiteral("id"), id},
-        {QStringLiteral("kind"), kind},
-        {QStringLiteral("title"), title},
+        {QStringLiteral("tabIds"), tabIds},
+        {QStringLiteral("activeTabId"), activeTabId},
     };
 }
 
-QVariantMap makeSplit(const QString &orientation, double ratio, const QVariantMap &first, const QVariantMap &second)
+QVariantMap makeSplit(const QString &id, const QString &orientation, double ratio, const QVariantMap &first, const QVariantMap &second)
 {
     return QVariantMap{
         {QStringLiteral("type"), QStringLiteral("split")},
+        {QStringLiteral("id"), id},
         {QStringLiteral("orientation"), orientation},
         {QStringLiteral("ratio"), ratio},
         {QStringLiteral("first"), first},
         {QStringLiteral("second"), second},
     };
+}
+
+QString iconForTab(const QString &kind, const QString &filePath)
+{
+    if (kind == QLatin1String("terminal")) return QStringLiteral("terminal");
+    if (kind == QLatin1String("chat")) return QStringLiteral("messageSquare");
+    const QString ext = QFileInfo(filePath).suffix().toLower();
+    if (ext == QLatin1String("md") || ext == QLatin1String("markdown") || ext == QLatin1String("txt")) {
+        return QStringLiteral("doc");
+    }
+    return QStringLiteral("code");
 }
 
 } // namespace
@@ -46,7 +66,7 @@ WorkspaceLayoutStore::WorkspaceLayoutStore(const QString &dataDir, QObject *pare
     : QObject(parent)
     , m_dataDir(dataDir)
 {
-    loadOrSeed();
+    loadOrInit();
 }
 
 QString WorkspaceLayoutStore::storagePath() const
@@ -57,74 +77,43 @@ QString WorkspaceLayoutStore::storagePath() const
     return QDir(base).filePath(QStringLiteral("workspace-layout.json"));
 }
 
-void WorkspaceLayoutStore::seedDefaultLayout()
+void WorkspaceLayoutStore::initEmptyLayout()
 {
-    m_tabs.clear();
-
-    // Matches verified Radix-v3 prototype: Chat on left (46%), Markdown (48%) + GPU Terminal (52%) stacked on right.
-    const QVariantMap mainRoot = makeSplit(
-        QStringLiteral("horizontal"),
-        0.46,
-        makePane(QStringLiteral("chat_pane"), QStringLiteral("chat"), QStringLiteral("Codex · app-server")),
-        makeSplit(
-            QStringLiteral("vertical"),
-            0.48,
-            makePane(QStringLiteral("markdown_pane"), QStringLiteral("markdown"), QStringLiteral("README.md")),
-            makePane(QStringLiteral("term_primary_0"), QStringLiteral("terminal"), QStringLiteral("pwsh 7"))));
-
-    m_tabs.append(QVariantMap{
-        {QStringLiteral("id"), QStringLiteral("tab-main")},
-        {QStringLiteral("title"), QStringLiteral("Workspace")},
-        {QStringLiteral("icon"), QStringLiteral("layoutGrid")},
-        {QStringLiteral("root"), mainRoot},
-    });
-    m_tabs.append(QVariantMap{
-        {QStringLiteral("id"), QStringLiteral("tab-term")},
-        {QStringLiteral("title"), QStringLiteral("pwsh 7")},
-        {QStringLiteral("icon"), QStringLiteral("terminal")},
-        {QStringLiteral("root"), makePane(QStringLiteral("term_full_1"), QStringLiteral("terminal"), QStringLiteral("pwsh 7"))},
-    });
-    m_tabs.append(QVariantMap{
-        {QStringLiteral("id"), QStringLiteral("tab-md")},
-        {QStringLiteral("title"), QStringLiteral("README.md")},
-        {QStringLiteral("icon"), QStringLiteral("doc")},
-        {QStringLiteral("root"), makePane(QStringLiteral("md_full_1"), QStringLiteral("markdown"), QStringLiteral("README.md"))},
-    });
-
-    m_activeTabId = QStringLiteral("tab-main");
-    m_focusedPaneId = QStringLiteral("term_primary_0");
+    m_allTabs.clear();
+    m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString());
+    m_activeGroupId = QStringLiteral("grp-1");
 }
 
-void WorkspaceLayoutStore::loadOrSeed()
+void WorkspaceLayoutStore::loadOrInit()
 {
     QFile f(storagePath());
     if (f.exists() && f.open(QIODevice::ReadOnly)) {
         const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
         if (doc.isObject()) {
             const QJsonObject obj = doc.object();
-            const QVariantList loadedTabs = obj.value(QStringLiteral("tabs")).toArray().toVariantList();
-            if (!loadedTabs.isEmpty()) {
-                m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString());
-                m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
-                m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
-                m_tabs = loadedTabs;
-                m_activeTabId = obj.value(QStringLiteral("activeTabId")).toString();
-                bool foundActive = false;
-                for (const QVariant &t : m_tabs) {
-                    if (t.toMap().value(QStringLiteral("id")).toString() == m_activeTabId) {
-                        foundActive = true;
-                        break;
-                    }
+            m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString(QStringLiteral("dark")));
+            m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
+            m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
+            m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(false);
+            m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
+
+            // Schema v2: tab-group split tree + flat allTabs pool
+            if (obj.value(QStringLiteral("version")).toInt() >= 2 && obj.value(QStringLiteral("rootNode")).isObject()) {
+                m_rootNode = obj.value(QStringLiteral("rootNode")).toObject().toVariantMap();
+                m_allTabs = obj.value(QStringLiteral("allTabs")).toArray().toVariantList();
+                m_nextId = qMax(20, obj.value(QStringLiteral("nextId")).toInt(20));
+                m_activeGroupId = obj.value(QStringLiteral("activeGroupId")).toString();
+                if (m_activeGroupId.isEmpty() || !hasGroup(m_rootNode, m_activeGroupId)) {
+                    m_activeGroupId = firstGroupId(m_rootNode);
                 }
-                if (!foundActive) {
-                    m_activeTabId = m_tabs.first().toMap().value(QStringLiteral("id")).toString();
+                if (m_activeGroupId.isEmpty()) {
+                    initEmptyLayout();
                 }
-                m_focusedPaneId = firstPaneId(activeTabRoot());
                 return;
             }
         }
     }
-    seedDefaultLayout();
+    initEmptyLayout();
 }
 
 void WorkspaceLayoutStore::saveNow()
@@ -133,12 +122,16 @@ void WorkspaceLayoutStore::saveNow()
     QDir().mkpath(QFileInfo(path).absolutePath());
 
     QJsonObject obj;
-    obj.insert(QStringLiteral("version"), 1);
+    obj.insert(QStringLiteral("version"), 2);
     obj.insert(QStringLiteral("skin"), m_skin);
+    obj.insert(QStringLiteral("uiScale"), m_uiScale);
     obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
+    obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
     obj.insert(QStringLiteral("worktreesEnabled"), m_worktreesEnabled);
-    obj.insert(QStringLiteral("activeTabId"), m_activeTabId);
-    obj.insert(QStringLiteral("tabs"), QJsonArray::fromVariantList(m_tabs));
+    obj.insert(QStringLiteral("activeGroupId"), m_activeGroupId);
+    obj.insert(QStringLiteral("nextId"), m_nextId);
+    obj.insert(QStringLiteral("rootNode"), QJsonObject::fromVariantMap(m_rootNode));
+    obj.insert(QStringLiteral("allTabs"), QJsonArray::fromVariantList(m_allTabs));
 
     QFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -162,10 +155,32 @@ void WorkspaceLayoutStore::cycleSkin()
     else setSkin(QStringLiteral("light"));
 }
 
+void WorkspaceLayoutStore::setUiScale(double scale)
+{
+    const double next = clampScale(scale);
+    if (std::abs(m_uiScale - next) < 0.001) return;
+    m_uiScale = next;
+    saveNow();
+    emit uiScaleChanged();
+}
+
+void WorkspaceLayoutStore::zoomIn() { setUiScale(m_uiScale + 0.1); }
+void WorkspaceLayoutStore::zoomOut() { setUiScale(m_uiScale - 0.1); }
+void WorkspaceLayoutStore::resetZoom() { setUiScale(1.0); }
+void WorkspaceLayoutStore::adjustZoom(int steps) { setUiScale(m_uiScale + steps * 0.1); }
+
 void WorkspaceLayoutStore::setSidebarCollapsed(bool collapsed)
 {
     if (m_sidebarCollapsed == collapsed) return;
     m_sidebarCollapsed = collapsed;
+    saveNow();
+    emit sidebarChanged();
+}
+
+void WorkspaceLayoutStore::setRightSidebarOpen(bool open)
+{
+    if (m_rightSidebarOpen == open) return;
+    m_rightSidebarOpen = open;
     saveNow();
     emit sidebarChanged();
 }
@@ -178,167 +193,154 @@ void WorkspaceLayoutStore::setWorktreesEnabled(bool enabled)
     emit sidebarChanged();
 }
 
-void WorkspaceLayoutStore::setActiveTabId(const QString &tabId)
+void WorkspaceLayoutStore::setActiveGroupId(const QString &groupId)
 {
-    if (m_activeTabId == tabId) return;
-    for (const QVariant &t : m_tabs) {
-        if (t.toMap().value(QStringLiteral("id")).toString() == tabId) {
-            m_activeTabId = tabId;
-            m_focusedPaneId = firstPaneId(t.toMap().value(QStringLiteral("root")).toMap());
-            ++m_revision;
-            saveNow();
-            emit tabsChanged();
-            emit focusedPaneChanged();
-            return;
-        }
+    if (groupId.isEmpty() || m_activeGroupId == groupId || !hasGroup(m_rootNode, groupId)) return;
+    m_activeGroupId = groupId;
+    ++m_layoutRevision;
+    saveNow();
+    emit layoutChanged();
+}
+
+QString WorkspaceLayoutStore::activeTabId() const
+{
+    const QVariantMap grp = findGroup(m_rootNode, m_activeGroupId);
+    return grp.value(QStringLiteral("activeTabId")).toString();
+}
+
+bool WorkspaceLayoutStore::hasGroup(const QVariantMap &node, const QString &groupId) const
+{
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        return node.value(QStringLiteral("id")).toString() == groupId;
     }
+    return hasGroup(node.value(QStringLiteral("first")).toMap(), groupId) ||
+           hasGroup(node.value(QStringLiteral("second")).toMap(), groupId);
 }
 
-void WorkspaceLayoutStore::setFocusedPaneId(const QString &paneId)
+QString WorkspaceLayoutStore::firstGroupId(const QVariantMap &node) const
 {
-    if (m_focusedPaneId == paneId || paneId.isEmpty()) return;
-    m_focusedPaneId = paneId;
-    emit focusedPaneChanged();
-}
-
-QVariantMap WorkspaceLayoutStore::activeTabRoot() const
-{
-    for (const QVariant &t : m_tabs) {
-        const QVariantMap map = t.toMap();
-        if (map.value(QStringLiteral("id")).toString() == m_activeTabId) {
-            return map.value(QStringLiteral("root")).toMap();
-        }
-    }
-    return m_tabs.isEmpty() ? QVariantMap{} : m_tabs.first().toMap().value(QStringLiteral("root")).toMap();
-}
-
-QString WorkspaceLayoutStore::firstPaneId(const QVariantMap &node) const
-{
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("pane")) {
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
         return node.value(QStringLiteral("id")).toString();
     }
-    const QString a = firstPaneId(node.value(QStringLiteral("first")).toMap());
-    return a.isEmpty() ? firstPaneId(node.value(QStringLiteral("second")).toMap()) : a;
+    const QString a = firstGroupId(node.value(QStringLiteral("first")).toMap());
+    return a.isEmpty() ? firstGroupId(node.value(QStringLiteral("second")).toMap()) : a;
 }
 
-QString WorkspaceLayoutStore::addTab(const QString &kind, const QString &title)
+QVariantMap WorkspaceLayoutStore::findGroup(const QVariantMap &node, const QString &groupId) const
 {
-    const int n = ++m_nextId;
-    const QString tabId = QStringLiteral("tab-%1").arg(n);
-    const QString paneId = QStringLiteral("pane_%1_%2").arg(kind).arg(n);
-    const QString icon = (kind == QLatin1String("terminal"))
-        ? QStringLiteral("terminal")
-        : (kind == QLatin1String("markdown") ? QStringLiteral("doc") : QStringLiteral("messageSquare"));
-    const QString label = !title.trimmed().isEmpty()
-        ? title.trimmed()
-        : (kind == QLatin1String("terminal")
-               ? QStringLiteral("pwsh 7")
-               : (kind == QLatin1String("markdown") ? QStringLiteral("README.md") : QStringLiteral("Codex")));
-
-    m_tabs.append(QVariantMap{
-        {QStringLiteral("id"), tabId},
-        {QStringLiteral("title"), label},
-        {QStringLiteral("icon"), icon},
-        {QStringLiteral("root"), makePane(paneId, kind, label)},
-    });
-    m_activeTabId = tabId;
-    m_focusedPaneId = paneId;
-    ++m_revision;
-    saveNow();
-    emit tabsChanged();
-    emit focusedPaneChanged();
-    return tabId;
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        return (node.value(QStringLiteral("id")).toString() == groupId) ? node : QVariantMap{};
+    }
+    const QVariantMap a = findGroup(node.value(QStringLiteral("first")).toMap(), groupId);
+    return a.isEmpty() ? findGroup(node.value(QStringLiteral("second")).toMap(), groupId) : a;
 }
 
-void WorkspaceLayoutStore::closeTab(const QString &tabId)
+QString WorkspaceLayoutStore::findGroupContainingTab(const QVariantMap &node, const QString &tabId) const
 {
-    if (m_tabs.size() <= 1) return;
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        if (m_tabs[i].toMap().value(QStringLiteral("id")).toString() == tabId) {
-            m_tabs.removeAt(i);
-            if (m_activeTabId == tabId) {
-                const int nextIdx = qMax(0, i - 1);
-                m_activeTabId = m_tabs[nextIdx].toMap().value(QStringLiteral("id")).toString();
-                m_focusedPaneId = firstPaneId(activeTabRoot());
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        const QVariantList ids = node.value(QStringLiteral("tabIds")).toList();
+        for (const QVariant &v : ids) {
+            if (v.toString() == tabId) {
+                return node.value(QStringLiteral("id")).toString();
             }
-            ++m_revision;
-            saveNow();
-            emit tabsChanged();
-            emit focusedPaneChanged();
-            return;
         }
+        return QString();
     }
+    const QString a = findGroupContainingTab(node.value(QStringLiteral("first")).toMap(), tabId);
+    return a.isEmpty() ? findGroupContainingTab(node.value(QStringLiteral("second")).toMap(), tabId) : a;
 }
 
-QVariantMap WorkspaceLayoutStore::splitNodeRec(const QVariantMap &node,
-                                               const QString &targetId,
-                                               const QString &orientation,
-                                               const QString &newKind,
-                                               bool &didSplit)
+QVariantMap WorkspaceLayoutStore::tabInfo(const QString &tabId) const
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("pane")) {
-        if (node.value(QStringLiteral("id")).toString() != targetId) {
-            return node;
+    for (const QVariant &v : m_allTabs) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == tabId) {
+            return m;
         }
-        didSplit = true;
-        const int n = ++m_nextId;
-        const QString newId = (newKind == QLatin1String("terminal"))
-            ? QStringLiteral("term_split_%1").arg(n)
-            : QStringLiteral("pane_%1_%2").arg(newKind).arg(n);
-        const QString title = (newKind == QLatin1String("terminal"))
-            ? QStringLiteral("pwsh 7")
-            : (newKind == QLatin1String("markdown") ? QStringLiteral("README.md") : QStringLiteral("Codex"));
-        m_focusedPaneId = newId;
-        return makeSplit(orientation, 0.5, node, makePane(newId, newKind, title));
     }
+    return QVariantMap{};
+}
 
+QString WorkspaceLayoutStore::groupIdForTab(const QString &tabId) const
+{
+    return findGroupContainingTab(m_rootNode, tabId);
+}
+
+bool WorkspaceLayoutStore::isTabActiveInItsGroup(const QString &tabId) const
+{
+    const QString gid = findGroupContainingTab(m_rootNode, tabId);
+    if (gid.isEmpty()) return false;
+    const QVariantMap grp = findGroup(m_rootNode, gid);
+    return grp.value(QStringLiteral("activeTabId")).toString() == tabId;
+}
+
+QVariantMap WorkspaceLayoutStore::addTabToGroupRec(const QVariantMap &node, const QString &groupId, const QString &tabId, bool &added)
+{
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
+        QVariantMap copy = node;
+        QVariantList ids = copy.value(QStringLiteral("tabIds")).toList();
+        if (!ids.contains(tabId)) {
+            ids.append(tabId);
+        }
+        copy.insert(QStringLiteral("tabIds"), ids);
+        copy.insert(QStringLiteral("activeTabId"), tabId);
+        added = true;
+        return copy;
+    }
     QVariantMap copy = node;
-    copy.insert(QStringLiteral("first"), splitNodeRec(node.value(QStringLiteral("first")).toMap(), targetId, orientation, newKind, didSplit));
-    if (!didSplit) {
-        copy.insert(QStringLiteral("second"), splitNodeRec(node.value(QStringLiteral("second")).toMap(), targetId, orientation, newKind, didSplit));
+    copy.insert(QStringLiteral("first"), addTabToGroupRec(node.value(QStringLiteral("first")).toMap(), groupId, tabId, added));
+    if (!added) {
+        copy.insert(QStringLiteral("second"), addTabToGroupRec(node.value(QStringLiteral("second")).toMap(), groupId, tabId, added));
     }
     return copy;
 }
 
-void WorkspaceLayoutStore::splitPane(const QString &paneId, const QString &orientation, const QString &newKind)
+QVariantMap WorkspaceLayoutStore::setGroupActiveTabRec(const QVariantMap &node, const QString &groupId, const QString &tabId)
 {
-    const QString target = paneId.isEmpty() ? m_focusedPaneId : paneId;
-    const QString orient = (orientation == QLatin1String("vertical")) ? QStringLiteral("vertical") : QStringLiteral("horizontal");
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        QVariantMap tab = m_tabs[i].toMap();
-        if (tab.value(QStringLiteral("id")).toString() != m_activeTabId) continue;
-        bool didSplit = false;
-        const QVariantMap nextRoot = splitNodeRec(tab.value(QStringLiteral("root")).toMap(), target, orient, newKind, didSplit);
-        if (!didSplit) {
-            const QString fallback = firstPaneId(tab.value(QStringLiteral("root")).toMap());
-            const QVariantMap retryRoot = splitNodeRec(tab.value(QStringLiteral("root")).toMap(), fallback, orient, newKind, didSplit);
-            if (!didSplit) return;
-            tab.insert(QStringLiteral("root"), retryRoot);
-        } else {
-            tab.insert(QStringLiteral("root"), nextRoot);
-        }
-        m_tabs[i] = tab;
-        ++m_revision;
-        saveNow();
-        emit tabsChanged();
-        emit focusedPaneChanged();
-        return;
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
+        QVariantMap copy = node;
+        copy.insert(QStringLiteral("activeTabId"), tabId);
+        return copy;
     }
+    QVariantMap copy = node;
+    copy.insert(QStringLiteral("first"), setGroupActiveTabRec(node.value(QStringLiteral("first")).toMap(), groupId, tabId));
+    copy.insert(QStringLiteral("second"), setGroupActiveTabRec(node.value(QStringLiteral("second")).toMap(), groupId, tabId));
+    return copy;
 }
 
-QVariantMap WorkspaceLayoutStore::removeNodeRec(const QVariantMap &node, const QString &targetId, bool &removed)
+QVariantMap WorkspaceLayoutStore::removeTabFromTreeRec(const QVariantMap &node, const QString &tabId, bool collapseEmpty, bool &removed)
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("pane")) {
-        if (node.value(QStringLiteral("id")).toString() == targetId) {
-            removed = true;
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        QVariantList ids = node.value(QStringLiteral("tabIds")).toList();
+        int idx = -1;
+        for (int i = 0; i < ids.size(); ++i) {
+            if (ids[i].toString() == tabId) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return node;
+
+        removed = true;
+        ids.removeAt(idx);
+        if (ids.isEmpty() && collapseEmpty) {
             return QVariantMap{};
         }
-        return node;
+
+        QVariantMap copy = node;
+        copy.insert(QStringLiteral("tabIds"), ids);
+        if (copy.value(QStringLiteral("activeTabId")).toString() == tabId) {
+            const QString nextActive = ids.isEmpty() ? QString() : ids[qMax(0, idx - 1)].toString();
+            copy.insert(QStringLiteral("activeTabId"), nextActive);
+        }
+        return copy;
     }
 
-    bool remFirst = false;
-    const QVariantMap a = removeNodeRec(node.value(QStringLiteral("first")).toMap(), targetId, remFirst);
-    if (remFirst) {
+    bool remA = false;
+    const QVariantMap a = removeTabFromTreeRec(node.value(QStringLiteral("first")).toMap(), tabId, collapseEmpty, remA);
+    if (remA) {
         removed = true;
         if (a.isEmpty()) return node.value(QStringLiteral("second")).toMap();
         QVariantMap copy = node;
@@ -346,9 +348,9 @@ QVariantMap WorkspaceLayoutStore::removeNodeRec(const QVariantMap &node, const Q
         return copy;
     }
 
-    bool remSecond = false;
-    const QVariantMap b = removeNodeRec(node.value(QStringLiteral("second")).toMap(), targetId, remSecond);
-    if (remSecond) {
+    bool remB = false;
+    const QVariantMap b = removeTabFromTreeRec(node.value(QStringLiteral("second")).toMap(), tabId, collapseEmpty, remB);
+    if (remB) {
         removed = true;
         if (b.isEmpty()) return node.value(QStringLiteral("first")).toMap();
         QVariantMap copy = node;
@@ -358,30 +360,302 @@ QVariantMap WorkspaceLayoutStore::removeNodeRec(const QVariantMap &node, const Q
     return node;
 }
 
-void WorkspaceLayoutStore::closePane(const QString &paneId)
+QVariantMap WorkspaceLayoutStore::wrapGroupInSplitRec(const QVariantMap &node,
+                                                      const QString &targetGroupId,
+                                                      const QString &orientation,
+                                                      bool placeFirst,
+                                                      const QVariantMap &newGroup,
+                                                      bool &wrapped)
 {
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        QVariantMap tab = m_tabs[i].toMap();
-        if (tab.value(QStringLiteral("id")).toString() != m_activeTabId) continue;
-        bool removed = false;
-        const QVariantMap nextRoot = removeNodeRec(tab.value(QStringLiteral("root")).toMap(), paneId, removed);
-        if (!removed || nextRoot.isEmpty()) return; // Keep at least 1 pane per tab
-        tab.insert(QStringLiteral("root"), nextRoot);
-        m_tabs[i] = tab;
-        m_focusedPaneId = firstPaneId(nextRoot);
-        ++m_revision;
-        saveNow();
-        emit tabsChanged();
-        emit focusedPaneChanged();
-        return;
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        if (node.value(QStringLiteral("id")).toString() != targetGroupId) return node;
+        wrapped = true;
+        const QString splitId = QStringLiteral("spl-%1").arg(++m_nextId);
+        return placeFirst
+            ? makeSplit(splitId, orientation, 0.5, newGroup, node)
+            : makeSplit(splitId, orientation, 0.5, node, newGroup);
     }
+
+    QVariantMap copy = node;
+    copy.insert(QStringLiteral("first"),
+                wrapGroupInSplitRec(node.value(QStringLiteral("first")).toMap(), targetGroupId, orientation, placeFirst, newGroup, wrapped));
+    if (!wrapped) {
+        copy.insert(QStringLiteral("second"),
+                    wrapGroupInSplitRec(node.value(QStringLiteral("second")).toMap(), targetGroupId, orientation, placeFirst, newGroup, wrapped));
+    }
+    return copy;
 }
 
-void WorkspaceLayoutStore::resetDefaultLayout()
+QVariantMap WorkspaceLayoutStore::updateSplitRatioRec(const QVariantMap &node, const QString &splitId, double ratio)
 {
-    seedDefaultLayout();
-    ++m_revision;
+    if (node.value(QStringLiteral("type")).toString() != QLatin1String("split")) return node;
+    QVariantMap copy = node;
+    if (copy.value(QStringLiteral("id")).toString() == splitId) {
+        copy.insert(QStringLiteral("ratio"), std::clamp(ratio, 0.15, 0.85));
+        return copy;
+    }
+    copy.insert(QStringLiteral("first"), updateSplitRatioRec(node.value(QStringLiteral("first")).toMap(), splitId, ratio));
+    copy.insert(QStringLiteral("second"), updateSplitRatioRec(node.value(QStringLiteral("second")).toMap(), splitId, ratio));
+    return copy;
+}
+
+QString WorkspaceLayoutStore::openTab(const QString &kind,
+                                      const QString &title,
+                                      const QString &filePath,
+                                      const QString &sessionId,
+                                      const QString &projectPath,
+                                      const QString &targetGroupId)
+{
+    const QString normPath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
+
+    // Reuse already-open file tab cleanly instead of opening duplicates
+    if (!normPath.isEmpty()) {
+        for (const QVariant &v : m_allTabs) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("filePath")).toString() == normPath) {
+                const QString existingId = m.value(QStringLiteral("id")).toString();
+                const QString existingGrp = findGroupContainingTab(m_rootNode, existingId);
+                if (!existingGrp.isEmpty()) {
+                    activateTab(existingGrp, existingId);
+                    return existingId;
+                }
+            }
+        }
+    }
+
+    // Reuse already-open chat tab for the same sessionId
+    if (kind == QLatin1String("chat") && !sessionId.isEmpty()) {
+        for (const QVariant &v : m_allTabs) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("kind")).toString() == QLatin1String("chat") &&
+                m.value(QStringLiteral("sessionId")).toString() == sessionId) {
+                const QString existingId = m.value(QStringLiteral("id")).toString();
+                const QString existingGrp = findGroupContainingTab(m_rootNode, existingId);
+                if (!existingGrp.isEmpty()) {
+                    activateTab(existingGrp, existingId);
+                    return existingId;
+                }
+            }
+        }
+    }
+
+    const int n = ++m_nextId;
+    const QString tabId = (kind == QLatin1String("terminal"))
+        ? QStringLiteral("term_%1").arg(n)
+        : QStringLiteral("tab_%1_%2").arg(kind).arg(n);
+
+    QString label = title.trimmed();
+    if (label.isEmpty()) {
+        if (!normPath.isEmpty()) label = QFileInfo(normPath).fileName();
+        else if (kind == QLatin1String("terminal")) label = QStringLiteral("pwsh 7");
+        else if (kind == QLatin1String("chat")) label = QStringLiteral("Codex");
+        else label = QStringLiteral("Untitled");
+    }
+
+    QVariantMap tabMeta{
+        {QStringLiteral("id"), tabId},
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("title"), label},
+        {QStringLiteral("icon"), iconForTab(kind, normPath)},
+        {QStringLiteral("filePath"), normPath},
+        {QStringLiteral("sessionId"), sessionId},
+        {QStringLiteral("projectPath"), projectPath},
+    };
+    m_allTabs.append(tabMeta);
+
+    QString destGrp = targetGroupId.isEmpty() ? m_activeGroupId : targetGroupId;
+    if (destGrp.isEmpty() || !hasGroup(m_rootNode, destGrp)) {
+        destGrp = firstGroupId(m_rootNode);
+    }
+    if (destGrp.isEmpty()) {
+        m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{tabId}, tabId);
+        destGrp = QStringLiteral("grp-1");
+    } else {
+        bool added = false;
+        m_rootNode = addTabToGroupRec(m_rootNode, destGrp, tabId, added);
+    }
+
+    m_activeGroupId = destGrp;
+    ++m_layoutRevision;
     saveNow();
-    emit tabsChanged();
-    emit focusedPaneChanged();
+    emit allTabsChanged();
+    emit layoutChanged();
+    return tabId;
+}
+
+void WorkspaceLayoutStore::activateTab(const QString &groupId, const QString &tabId)
+{
+    if (groupId.isEmpty() || tabId.isEmpty() || !hasGroup(m_rootNode, groupId)) return;
+    m_rootNode = setGroupActiveTabRec(m_rootNode, groupId, tabId);
+    m_activeGroupId = groupId;
+    ++m_layoutRevision;
+    saveNow();
+    emit layoutChanged();
+}
+
+void WorkspaceLayoutStore::closeTab(const QString &tabId)
+{
+    if (tabId.isEmpty()) return;
+    const bool isSplit = (m_rootNode.value(QStringLiteral("type")).toString() == QLatin1String("split"));
+    bool removed = false;
+    QVariantMap nextRoot = removeTabFromTreeRec(m_rootNode, tabId, isSplit, removed);
+    if (!removed) return;
+
+    if (nextRoot.isEmpty()) {
+        nextRoot = makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString());
+    }
+    m_rootNode = nextRoot;
+
+    for (int i = 0; i < m_allTabs.size(); ++i) {
+        if (m_allTabs[i].toMap().value(QStringLiteral("id")).toString() == tabId) {
+            m_allTabs.removeAt(i);
+            break;
+        }
+    }
+
+    if (!hasGroup(m_rootNode, m_activeGroupId)) {
+        m_activeGroupId = firstGroupId(m_rootNode);
+    }
+
+    ++m_layoutRevision;
+    saveNow();
+    emit allTabsChanged();
+    emit layoutChanged();
+}
+
+void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone)
+{
+    if (tabId.isEmpty() || targetGroupId.isEmpty() || !hasGroup(m_rootNode, targetGroupId)) return;
+    const QString sourceGroupId = findGroupContainingTab(m_rootNode, tabId);
+    if (sourceGroupId.isEmpty()) return;
+
+    const QVariantMap sourceGrp = findGroup(m_rootNode, sourceGroupId);
+    const int sourceTabCount = sourceGrp.value(QStringLiteral("tabIds")).toList().size();
+
+    if (zone == QLatin1String("center")) {
+        if (sourceGroupId == targetGroupId) {
+            activateTab(targetGroupId, tabId);
+            return;
+        }
+        bool removed = false;
+        QVariantMap nextRoot = removeTabFromTreeRec(m_rootNode, tabId, true, removed);
+        if (!removed) return;
+        if (nextRoot.isEmpty()) {
+            nextRoot = makeGroup(targetGroupId, QVariantList{tabId}, tabId);
+        } else {
+            bool added = false;
+            nextRoot = addTabToGroupRec(nextRoot, targetGroupId, tabId, added);
+            if (!added) return;
+        }
+        m_rootNode = nextRoot;
+        m_activeGroupId = targetGroupId;
+        ++m_layoutRevision;
+        saveNow();
+        // NEVER emit allTabsChanged() -> live terminals & chats stay intact!
+        emit layoutChanged();
+        return;
+    }
+
+    // Directional split: left / right / top / bottom
+    if (sourceGroupId == targetGroupId && sourceTabCount <= 1) {
+        return; // Cannot split a single-tab group with itself
+    }
+
+    const QString orientation = (zone == QLatin1String("top") || zone == QLatin1String("bottom"))
+        ? QStringLiteral("vertical")
+        : QStringLiteral("horizontal");
+    const bool placeFirst = (zone == QLatin1String("left") || zone == QLatin1String("top"));
+
+    bool removed = false;
+    QVariantMap withoutTab = removeTabFromTreeRec(m_rootNode, tabId, true, removed);
+    if (!removed || withoutTab.isEmpty()) return;
+
+    const QString newGroupId = QStringLiteral("grp-%1").arg(++m_nextId);
+    const QVariantMap newGroup = makeGroup(newGroupId, QVariantList{tabId}, tabId);
+
+    bool wrapped = false;
+    QVariantMap nextRoot = wrapGroupInSplitRec(withoutTab, targetGroupId, orientation, placeFirst, newGroup, wrapped);
+    if (!wrapped) {
+        // Fallback if targetGroupId collapsed: split the root directly
+        const QString splitId = QStringLiteral("spl-%1").arg(++m_nextId);
+        nextRoot = placeFirst
+            ? makeSplit(splitId, orientation, 0.5, newGroup, withoutTab)
+            : makeSplit(splitId, orientation, 0.5, withoutTab, newGroup);
+    }
+
+    m_rootNode = nextRoot;
+    m_activeGroupId = newGroupId;
+    ++m_layoutRevision;
+    saveNow();
+    // NEVER emit allTabsChanged() -> dragged terminal stays alive!
+    emit layoutChanged();
+}
+
+QString WorkspaceLayoutStore::splitGroupNewTab(const QString &groupId,
+                                               const QString &orientation,
+                                               const QString &kind,
+                                               const QString &projectPath)
+{
+    QString targetGrp = groupId.isEmpty() ? m_activeGroupId : groupId;
+    if (targetGrp.isEmpty() || !hasGroup(m_rootNode, targetGrp)) {
+        targetGrp = firstGroupId(m_rootNode);
+    }
+
+    const QVariantMap existingGrp = findGroup(m_rootNode, targetGrp);
+    if (existingGrp.value(QStringLiteral("tabIds")).toList().isEmpty()) {
+        return openTab(kind, QString(), QString(), QString(), projectPath, targetGrp);
+    }
+
+    const int n = ++m_nextId;
+    const QString tabId = (kind == QLatin1String("terminal"))
+        ? QStringLiteral("term_%1").arg(n)
+        : QStringLiteral("tab_%1_%2").arg(kind).arg(n);
+    const QString label = (kind == QLatin1String("terminal")) ? QStringLiteral("pwsh 7") : QStringLiteral("Codex");
+
+    m_allTabs.append(QVariantMap{
+        {QStringLiteral("id"), tabId},
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("title"), label},
+        {QStringLiteral("icon"), iconForTab(kind, QString())},
+        {QStringLiteral("filePath"), QString()},
+        {QStringLiteral("sessionId"), QString()},
+        {QStringLiteral("projectPath"), projectPath},
+    });
+
+    const QString newGroupId = QStringLiteral("grp-%1").arg(++m_nextId);
+    const QVariantMap newGroup = makeGroup(newGroupId, QVariantList{tabId}, tabId);
+    const QString orient = (orientation == QLatin1String("vertical")) ? QStringLiteral("vertical") : QStringLiteral("horizontal");
+
+    bool wrapped = false;
+    m_rootNode = wrapGroupInSplitRec(m_rootNode, targetGrp, orient, false, newGroup, wrapped);
+    m_activeGroupId = newGroupId;
+    ++m_layoutRevision;
+    saveNow();
+    emit allTabsChanged();
+    emit layoutChanged();
+    return tabId;
+}
+
+void WorkspaceLayoutStore::setSplitRatio(const QString &splitId, double ratio)
+{
+    if (splitId.isEmpty()) return;
+    m_rootNode = updateSplitRatioRec(m_rootNode, splitId, ratio);
+    saveNow();
+}
+
+void WorkspaceLayoutStore::updateTabTitle(const QString &tabId, const QString &title)
+{
+    if (tabId.isEmpty() || title.trimmed().isEmpty()) return;
+    for (int i = 0; i < m_allTabs.size(); ++i) {
+        QVariantMap m = m_allTabs[i].toMap();
+        if (m.value(QStringLiteral("id")).toString() == tabId) {
+            if (m.value(QStringLiteral("title")).toString() == title.trimmed()) return;
+            m.insert(QStringLiteral("title"), title.trimmed());
+            m_allTabs[i] = m;
+            saveNow();
+            emit allTabsChanged();
+            emit layoutChanged();
+            return;
+        }
+    }
 }

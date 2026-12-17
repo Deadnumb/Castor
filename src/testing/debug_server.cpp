@@ -364,6 +364,47 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         }).toJson(QJsonDocument::Compact);
     }
 
+    if (cmd == QLatin1String("drag")) {
+        const QString fromSel = req.value(QStringLiteral("from")).toString();
+        const QString toSel = req.value(QStringLiteral("to")).toString();
+        const QString zone = req.value(QStringLiteral("zone")).toString(QStringLiteral("right"));
+        QQuickItem *src = findItem(fromSel);
+        QQuickItem *dst = findItem(toSel);
+        if (!m_window || !src || !dst) {
+            return QJsonDocument(QJsonObject{
+                {QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("drag source or target not found")}
+            }).toJson(QJsonDocument::Compact);
+        }
+        const QPointF p0 = src->mapToScene(QPointF(src->width() * 0.5, src->height() * 0.5));
+        double rx = 0.5, ry = 0.5;
+        if (zone == QLatin1String("left")) { rx = 0.12; ry = 0.55; }
+        else if (zone == QLatin1String("right")) { rx = 0.88; ry = 0.55; }
+        else if (zone == QLatin1String("top")) { rx = 0.50; ry = 0.16; }
+        else if (zone == QLatin1String("bottom")) { rx = 0.50; ry = 0.86; }
+        const QPointF p1 = dst->mapToScene(QPointF(dst->width() * rx, dst->height() * ry));
+
+        const QPoint startPt(qRound(p0.x()), qRound(p0.y()));
+        const QPoint endPt(qRound(p1.x()), qRound(p1.y()));
+        QTest::mouseMove(m_window.data(), startPt, 5);
+        QTest::mousePress(m_window.data(), Qt::LeftButton, Qt::NoModifier, startPt, 10);
+        constexpr int kSteps = 8;
+        for (int s = 1; s <= kSteps; ++s) {
+            const double t = static_cast<double>(s) / kSteps;
+            const QPoint mid(qRound(p0.x() + (p1.x() - p0.x()) * t),
+                             qRound(p0.y() + (p1.y() - p0.y()) * t));
+            QTest::mouseMove(m_window.data(), mid, 10);
+        }
+        QTest::mouseRelease(m_window.data(), Qt::LeftButton, Qt::NoModifier, endPt, 10);
+        QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
+        return QJsonDocument(QJsonObject{
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("from"), fromSel},
+            {QStringLiteral("to"), toSel},
+            {QStringLiteral("zone"), zone}
+        }).toJson(QJsonDocument::Compact);
+    }
+
     if (cmd == QLatin1String("type")) {
         const QString target = req.value(QStringLiteral("target")).toString();
         const QString text = req.value(QStringLiteral("text")).toString();

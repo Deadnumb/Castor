@@ -186,6 +186,8 @@ def cmd_launch(args) -> int:
         "--data-dir", str(sandbox_data),
         "--work-dir", str(sandbox_work),
     ]
+    if getattr(args, "open_dir", ""):
+        cli.extend(["--open-dir", str(Path(args.open_dir).resolve())])
     if not foreground:
         cli.append("--verify-offscreen")
 
@@ -208,7 +210,7 @@ def cmd_launch(args) -> int:
             return 1
         try:
             res = rpc(port, {"cmd": "doctor"}, timeout=1.5)
-            if res.get("ok") and res.get("windowVisible") and res.get("terminalCount", 0) >= 1:
+            if res.get("ok") and res.get("windowVisible"):
                 doctor_res = res
                 break
         except Exception as exc:
@@ -679,6 +681,7 @@ def main() -> int:
     p_launch.add_argument("--port", type=int, default=0)
     p_launch.add_argument("--foreground", action="store_true", help="Launch visibly on desktop for complex OS-level verification")
     p_launch.add_argument("--offscreen", action="store_true", help="Explicitly launch off-monitor (default)")
+    p_launch.add_argument("--open-dir", default="", help="Open a real project directory on launch")
     p_launch.add_argument("--timeout", type=float, default=12.0)
 
     def add_run_args(sp):
@@ -736,6 +739,12 @@ def main() -> int:
     p_click = sub.add_parser("click")
     add_run_args(p_click)
     p_click.add_argument("target")
+
+    p_drag = sub.add_parser("drag")
+    add_run_args(p_drag)
+    p_drag.add_argument("src")
+    p_drag.add_argument("dst")
+    p_drag.add_argument("zone", nargs="?", default="right")
 
     p_fill = sub.add_parser("fill")
     add_run_args(p_fill)
@@ -839,6 +848,9 @@ def main() -> int:
     elif args.command == "click":
         mutating = True
         res = rpc(port, {"cmd": "click", "target": args.target})
+    elif args.command == "drag":
+        mutating = True
+        res = rpc(port, {"cmd": "drag", "from": args.src, "to": args.dst, "zone": args.zone})
     elif args.command == "fill":
         mutating = True
         res = rpc(port, {"cmd": "fill", "target": args.target, "text": args.text})

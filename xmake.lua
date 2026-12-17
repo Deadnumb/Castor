@@ -3,21 +3,24 @@ set_version("0.1.0")
 set_languages("c++20")
 
 add_rules("mode.release", "mode.debug")
+add_requires("md4c")
 
 target("castor")
     add_rules("qt.quickapp")
     set_kind("binary")
 
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtTest")
+    add_packages("md4c")
     add_includedirs("src")
 
     add_files("src/main.cpp")
+    add_files("src/core/markdown_renderer.h", "src/core/markdown_renderer.cpp")
     add_files("src/core/workspace_layout.h", "src/core/workspace_layout.cpp")
     add_files("src/platform/win_acrylic.h", "src/platform/win_acrylic.cpp")
     add_files("src/terminal/pty_process.h")
     if is_plat("windows") then
         add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
-        add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32")
+        add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32", "ole32")
     end
     add_files("src/terminal/terminal_buffer.h", "src/terminal/terminal_buffer.cpp")
     add_files("src/terminal/terminal_profile.h", "src/terminal/terminal_profile.cpp")

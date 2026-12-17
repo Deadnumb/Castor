@@ -5,28 +5,22 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
+// Real Codex Agent Chat pane: md4c + syntax highlighted replies, proportional multi-line composer, zero "休眠"
 Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
+    property string sessionId: ""
     color: Theme.centerBg
-    signal splitHorizontalRequested()
-    signal splitVerticalRequested()
-    signal closeRequested()
+
+    // Proportional composer sizing: adapts smoothly to both pane height AND Theme.uiScale
+    readonly property real minComposerH: Math.round(Math.max(108 * Theme.uiScale, Math.min(220 * Theme.uiScale, height * 0.20)))
+    readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(360 * Theme.uiScale, height * 0.38)))
+    readonly property real contentComposerH: Math.round(promptInput.contentHeight + 56 * Theme.uiScale)
+    readonly property real composerBoxH: Math.max(minComposerH, Math.min(maxComposerH, contentComposerH))
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-
-        CastorPaneHeader {
-            Layout.fillWidth: true
-            paneId: chatPane.paneId
-            iconName: "messageSquare"
-            title: agentBridge.activeSessionTitle
-            tag: agentBridge.sessionLive ? agentBridge.activeProvider : "休眠"
-            onSplitHorizontalRequested: chatPane.splitHorizontalRequested()
-            onSplitVerticalRequested: chatPane.splitVerticalRequested()
-            onCloseRequested: chatPane.closeRequested()
-        }
 
         ListView {
             id: msgList
@@ -34,11 +28,11 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            topMargin: 14
-            bottomMargin: 14
-            leftMargin: 16
-            rightMargin: 16
-            spacing: 12
+            topMargin: Math.round(16 * Theme.uiScale)
+            bottomMargin: Math.round(16 * Theme.uiScale)
+            leftMargin: Math.round(20 * Theme.uiScale)
+            rightMargin: Math.round(20 * Theme.uiScale)
+            spacing: Math.round(14 * Theme.uiScale)
             boundsBehavior: Flickable.StopAtBounds
             model: agentBridge.messages
 
@@ -53,22 +47,21 @@ Rectangle {
                 id: msgDelegate
                 required property var modelData
                 readonly property bool isUser: modelData.role === "user"
-                readonly property bool hasCode: Boolean(modelData.codeBody && modelData.codeBody.length > 0)
                 readonly property bool hasTrace: Boolean(modelData.traceText && modelData.traceText.length > 0)
 
-                width: msgList.width - 32
+                width: msgList.width - Math.round(40 * Theme.uiScale)
                 implicitHeight: msgCol.implicitHeight
 
                 ColumnLayout {
                     id: msgCol
                     width: parent.width
-                    spacing: 7
+                    spacing: Math.round(8 * Theme.uiScale)
 
-                    // Optional compact tool/lifecycle trace row
+                    // Compact tool/lifecycle trace strip
                     Rectangle {
                         visible: msgDelegate.hasTrace
                         Layout.fillWidth: true
-                        implicitHeight: traceRow.implicitHeight + 8
+                        implicitHeight: traceRow.implicitHeight + Math.round(10 * Theme.uiScale)
                         radius: Theme.radiusControl
                         color: Theme.codeCardBg
 
@@ -83,13 +76,13 @@ Rectangle {
                         RowLayout {
                             id: traceRow
                             anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            spacing: 6
+                            anchors.leftMargin: Math.round(10 * Theme.uiScale)
+                            anchors.rightMargin: Math.round(10 * Theme.uiScale)
+                            spacing: Math.round(7 * Theme.uiScale)
 
                             VectorIcon {
-                                width: 12
-                                height: 12
+                                width: Math.round(13 * Theme.uiScale)
+                                height: Math.round(13 * Theme.uiScale)
                                 name: msgDelegate.modelData.traceIcon || "zap"
                                 color: Theme.textMuted
                             }
@@ -98,7 +91,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: msgDelegate.modelData.traceText || ""
                                 font.family: terminalPrefs.fontFamily
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.fontXs
                                 color: Theme.textSecondary
                                 elide: Text.ElideRight
                                 renderType: Text.NativeRendering
@@ -108,101 +101,51 @@ Rectangle {
                                 visible: (msgDelegate.modelData.traceMs || "").length > 0
                                 text: msgDelegate.modelData.traceMs || ""
                                 font.family: terminalPrefs.fontFamily
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.fontXs
                                 color: Theme.textMuted
                                 renderType: Text.NativeRendering
                             }
                         }
                     }
 
-                    // Flat user turn box or clean typographic assistant response
+                    // User prompt bubble
                     Rectangle {
+                        visible: msgDelegate.isUser
                         Layout.fillWidth: true
-                        implicitHeight: bodyCol.implicitHeight + (msgDelegate.isUser ? 16 : 2)
-                        radius: msgDelegate.isUser ? Theme.radiusCard : 0
-                        color: msgDelegate.isUser ? Theme.userBubbleBg : "transparent"
-                        border.width: msgDelegate.isUser ? 1 : 0
+                        implicitHeight: userBody.implicitHeight + Math.round(20 * Theme.uiScale)
+                        radius: Theme.radiusCard
+                        color: Theme.userBubbleBg
+                        border.width: 1
                         border.color: Theme.border
 
-                        ColumnLayout {
-                            id: bodyCol
-                            anchors.fill: parent
-                            anchors.leftMargin: msgDelegate.isUser ? 12 : 0
-                            anchors.rightMargin: msgDelegate.isUser ? 12 : 0
-                            anchors.topMargin: msgDelegate.isUser ? 8 : 0
-                            anchors.bottomMargin: msgDelegate.isUser ? 8 : 0
-                            spacing: 6
+                        TextEdit {
+                            id: userBody
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Math.round(14 * Theme.uiScale)
+                            anchors.rightMargin: Math.round(14 * Theme.uiScale)
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            text: msgDelegate.modelData.text || ""
+                            font.family: Theme.uiFont
+                            font.pixelSize: Theme.fontMd
+                            color: Theme.textPrimary
+                            renderType: Text.NativeRendering
+                            selectionColor: Theme.accentSelection
+                        }
+                    }
 
-                            TextEdit {
-                                Layout.fillWidth: true
-                                readOnly: true
-                                selectByMouse: true
-                                wrapMode: TextEdit.Wrap
-                                text: msgDelegate.modelData.text || ""
-                                font.pixelSize: 13
-                                color: Theme.textPrimary
-                                renderType: Text.NativeRendering
-                                selectionColor: Theme.accentSelection
-                            }
-
-                            Rectangle {
-                                visible: msgDelegate.hasCode
-                                Layout.fillWidth: true
-                                Layout.topMargin: 2
-                                implicitHeight: codeCol.implicitHeight
-                                radius: Theme.radiusControl
-                                color: Theme.codeCardBg
-                                border.width: 1
-                                border.color: Theme.border
-
-                                ColumnLayout {
-                                    id: codeCol
-                                    width: parent.width
-                                    spacing: 0
-
-                                    Rectangle {
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 26
-                                        color: "transparent"
-
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 10
-                                            anchors.rightMargin: 10
-                                            spacing: 6
-
-                                            Text {
-                                                text: msgDelegate.modelData.codeTitle || ""
-                                                font.family: terminalPrefs.fontFamily
-                                                font.pixelSize: 11
-                                                color: Theme.textSecondary
-                                                renderType: Text.NativeRendering
-                                            }
-
-                                            Item { Layout.fillWidth: true }
-                                        }
-
-                                        CastorDivider {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                        }
-                                    }
-
-                                    TextEdit {
-                                        Layout.fillWidth: true
-                                        Layout.margins: 10
-                                        readOnly: true
-                                        selectByMouse: true
-                                        wrapMode: TextEdit.WrapAnywhere
-                                        text: msgDelegate.modelData.codeBody || ""
-                                        font.family: terminalPrefs.fontFamily
-                                        font.pixelSize: 11
-                                        color: Theme.codeText
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-                            }
+                    // Assistant response rendered via md4c + syntax highlighter
+                    MarkdownBlockList {
+                        visible: !msgDelegate.isUser && Boolean(msgDelegate.modelData.text && msgDelegate.modelData.text.length > 0)
+                        Layout.fillWidth: true
+                        compact: true
+                        blocks: {
+                            // Re-evaluate automatically when darkMode flips so code highlight palette updates
+                            const _themeTrigger = agentBridge.darkMode
+                            return agentBridge.renderMarkdownBlocks(msgDelegate.modelData.text || "")
                         }
                     }
                 }
@@ -211,85 +154,105 @@ Rectangle {
 
         CastorDivider { Layout.fillWidth: true }
 
-        // Flat restrained composer (zero helper prose)
+        // Proportional multi-line composer (scales with pane height & uiScale; Enter sends, Shift+Enter newline)
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 82
+            Layout.preferredHeight: chatPane.composerBoxH + Math.round(20 * Theme.uiScale)
 
             Rectangle {
+                id: composerCard
+                objectName: "chat_composer_box"
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                anchors.topMargin: 10
-                anchors.bottomMargin: 10
+                anchors.leftMargin: Math.round(16 * Theme.uiScale)
+                anchors.rightMargin: Math.round(16 * Theme.uiScale)
+                anchors.topMargin: Math.round(10 * Theme.uiScale)
+                anchors.bottomMargin: Math.round(10 * Theme.uiScale)
                 radius: Theme.radiusCard
                 color: Theme.inputBg
                 border.width: 1
                 border.color: promptInput.activeFocus ? Theme.accent : Theme.borderStrong
 
-                Behavior on border.color { ColorAnimation { duration: 100 } }
-
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    anchors.topMargin: 6
-                    anchors.bottomMargin: 6
-                    spacing: 4
+                    anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(10 * Theme.uiScale)
+                    anchors.topMargin: Math.round(8 * Theme.uiScale)
+                    anchors.bottomMargin: Math.round(8 * Theme.uiScale)
+                    spacing: Math.round(6 * Theme.uiScale)
 
-                    TextField {
-                        id: promptInput
-                        objectName: "chat_input"
-                        Accessible.role: Accessible.EditableText
-                        Accessible.name: "Message Codex"
+                    Flickable {
+                        id: inputFlick
                         Layout.fillWidth: true
-                        placeholderText: "Message Codex..."
-                        placeholderTextColor: Theme.textMuted
-                        color: Theme.textPrimary
-                        font.pixelSize: 13
-                        renderType: Text.NativeRendering
-                        background: Item {}
-                        onActiveFocusChanged: {
-                            if (activeFocus) layoutStore.focusedPaneId = chatPane.paneId
-                        }
-                        onAccepted: {
-                            if (text.trim().length > 0 && !agentBridge.streaming) {
-                                agentBridge.sendUserMessage(text)
-                                text = ""
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: width
+                        contentHeight: promptInput.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        TextArea {
+                            id: promptInput
+                            objectName: "chat_input"
+                            width: inputFlick.width
+                            height: Math.max(inputFlick.height, implicitHeight)
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: "Message Codex"
+                            placeholderText: "Message Codex..."
+                            placeholderTextColor: Theme.textMuted
+                            color: Theme.textPrimary
+                            font.family: Theme.uiFont
+                            font.pixelSize: Theme.fontMd
+                            wrapMode: TextArea.Wrap
+                            renderType: Text.NativeRendering
+                            selectionColor: Theme.accentSelection
+                            selectedTextColor: Theme.textPrimary
+                            background: Item {}
+                            padding: 2
+
+                            Keys.onReturnPressed: function(event) {
+                                if (event.modifiers & Qt.ShiftModifier) {
+                                    event.accepted = false
+                                    return
+                                }
+                                event.accepted = true
+                                if (text.trim().length > 0 && !agentBridge.streaming) {
+                                    agentBridge.sendUserMessage(text)
+                                    text = ""
+                                }
                             }
                         }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: Math.round(7 * Theme.uiScale)
 
                         Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: agentBridge.sessionLive ? Theme.statusGreen : Theme.statusIdle
-                            opacity: agentBridge.sessionLive ? 1.0 : 0.6
+                            visible: agentBridge.sessionLive
+                            width: Math.round(6 * Theme.uiScale)
+                            height: Math.round(6 * Theme.uiScale)
+                            radius: width / 2
+                            color: Theme.statusGreen
                         }
 
                         Text {
                             objectName: "chat_provider_label"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 40
                             text: agentBridge.activeModel
                             font.family: terminalPrefs.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: Theme.fontXs
                             color: Theme.textSecondary
+                            elide: Text.ElideRight
                             renderType: Text.NativeRendering
                         }
-
-                        Item { Layout.fillWidth: true }
 
                         CastorButton {
                             objectName: "btn_chat_send"
                             accessibleName: agentBridge.streaming ? "Stop Response" : "Send Message"
                             iconName: agentBridge.streaming ? "stop" : "arrowUp"
                             variant: (agentBridge.streaming || promptInput.text.trim().length > 0) ? "accent" : "ghost"
-                            implicitHeight: 24
-                            implicitWidth: 28
+                            implicitHeight: Math.round(28 * Theme.uiScale)
+                            implicitWidth: Math.round(32 * Theme.uiScale)
                             onClicked: {
                                 if (agentBridge.streaming) {
                                     agentBridge.stopStreaming()

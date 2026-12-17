@@ -343,6 +343,108 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         p.drawLine(QPointF(12.8, 4.2), QPointF(12.8, 11.8));
         p.drawArc(QRectF(3.2, 6.4, 9.6, 3.2), 180 * 16, 180 * 16);
         p.drawArc(QRectF(3.2, 10.2, 9.6, 3.2), 180 * 16, 180 * 16);
+    } else if (name == QLatin1String("panelRightClose")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(9.8, 2.6), QPointF(9.8, 13.4));
+        QPainterPath arr;
+        arr.moveTo(5.4, 6.0);
+        arr.lineTo(7.4, 8.0);
+        arr.lineTo(5.4, 10.0);
+        p.drawPath(arr);
+    } else if (name == QLatin1String("panelRightOpen")) {
+        p.drawRoundedRect(QRectF(2.2, 2.6, 11.6, 10.8), 1.6, 1.6);
+        p.drawLine(QPointF(9.8, 2.6), QPointF(9.8, 13.4));
+        QPainterPath arr;
+        arr.moveTo(7.4, 6.0);
+        arr.lineTo(5.4, 8.0);
+        arr.lineTo(7.4, 10.0);
+        p.drawPath(arr);
+    } else if (name == QLatin1String("folderOpen")) {
+        QPainterPath back;
+        back.moveTo(2.2, 4.2);
+        back.lineTo(6.0, 4.2);
+        back.lineTo(7.3, 5.6);
+        back.lineTo(13.0, 5.6);
+        back.lineTo(13.0, 7.6);
+        p.drawPath(back);
+        QPainterPath front;
+        front.moveTo(2.2, 12.6);
+        front.lineTo(3.4, 7.6);
+        front.lineTo(14.0, 7.6);
+        front.lineTo(12.6, 12.6);
+        front.closeSubpath();
+        p.drawPath(front);
+    } else if (name == QLatin1String("copy")) {
+        p.drawRoundedRect(QRectF(5.5, 5.5, 7.5, 7.5), 1.3, 1.3);
+        QPainterPath back;
+        back.moveTo(4.0, 10.5);
+        back.lineTo(3.5, 10.5);
+        back.cubicTo(2.8, 10.5, 2.5, 10.1, 2.5, 9.5);
+        back.lineTo(2.5, 3.5);
+        back.cubicTo(2.5, 2.9, 2.9, 2.5, 3.5, 2.5);
+        back.lineTo(9.5, 2.5);
+        back.cubicTo(10.1, 2.5, 10.5, 2.9, 10.5, 3.5);
+        back.lineTo(10.5, 4.0);
+        p.drawPath(back);
+    } else if (name == QLatin1String("check")) {
+        QPainterPath ck;
+        ck.moveTo(3.2, 8.4);
+        ck.lineTo(6.4, 11.6);
+        ck.lineTo(12.8, 4.6);
+        p.drawPath(ck);
+    } else if (name == QLatin1String("layers")) {
+        QPainterPath top;
+        top.moveTo(8.0, 2.6);
+        top.lineTo(13.6, 5.6);
+        top.lineTo(8.0, 8.6);
+        top.lineTo(2.4, 5.6);
+        top.closeSubpath();
+        p.drawPath(top);
+        QPainterPath mid;
+        mid.moveTo(2.4, 8.6);
+        mid.lineTo(8.0, 11.6);
+        mid.lineTo(13.6, 8.6);
+        p.drawPath(mid);
+        QPainterPath bot;
+        bot.moveTo(2.4, 11.4);
+        bot.lineTo(8.0, 14.0);
+        bot.lineTo(13.6, 11.4);
+        p.drawPath(bot);
+    } else if (name == QLatin1String("cpu")) {
+        p.drawRoundedRect(QRectF(4.6, 4.6, 6.8, 6.8), 1.2, 1.2);
+        p.drawRect(QRectF(6.6, 6.6, 2.8, 2.8));
+        p.drawLine(QPointF(6.2, 2.4), QPointF(6.2, 4.6));
+        p.drawLine(QPointF(9.8, 2.4), QPointF(9.8, 4.6));
+        p.drawLine(QPointF(6.2, 11.4), QPointF(6.2, 13.6));
+        p.drawLine(QPointF(9.8, 11.4), QPointF(9.8, 13.6));
+        p.drawLine(QPointF(2.4, 6.2), QPointF(4.6, 6.2));
+        p.drawLine(QPointF(2.4, 9.8), QPointF(4.6, 9.8));
+        p.drawLine(QPointF(11.4, 6.2), QPointF(13.6, 6.2));
+        p.drawLine(QPointF(11.4, 9.8), QPointF(13.6, 9.8));
+    } else if (name == QLatin1String("globe")) {
+        p.drawEllipse(QRectF(2.6, 2.6, 10.8, 10.8));
+        p.drawEllipse(QRectF(5.6, 2.6, 4.8, 10.8));
+        p.drawLine(QPointF(2.6, 8.0), QPointF(13.4, 8.0));
+    } else if (name == QLatin1String("box")) {
+        QPainterPath hex;
+        hex.moveTo(8.0, 2.2);
+        hex.lineTo(13.4, 5.2);
+        hex.lineTo(13.4, 10.8);
+        hex.lineTo(8.0, 13.8);
+        hex.lineTo(2.6, 10.8);
+        hex.lineTo(2.6, 5.2);
+        hex.closeSubpath();
+        p.drawPath(hex);
+        p.drawLine(QPointF(2.6, 5.2), QPointF(8.0, 8.2));
+        p.drawLine(QPointF(13.4, 5.2), QPointF(8.0, 8.2));
+        p.drawLine(QPointF(8.0, 8.2), QPointF(8.0, 13.8));
+    } else if (name == QLatin1String("refresh")) {
+        p.drawArc(QRectF(3.0, 3.0, 10.0, 10.0), 30 * 16, 280 * 16);
+        QPainterPath arr;
+        arr.moveTo(11.0, 2.8);
+        arr.lineTo(12.8, 5.4);
+        arr.lineTo(9.8, 5.8);
+        p.drawPath(arr);
     }
 
     p.end();

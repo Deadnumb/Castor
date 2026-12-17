@@ -952,6 +952,11 @@ void TerminalItem::keyPressEvent(QKeyEvent *ev)
     case Qt::Key_F12: encodeTilde(24); break;
     default:
         if (ctrl && !alt) {
+            // Let global UI zoom shortcuts (Ctrl+=, Ctrl++, Ctrl+-, Ctrl+0) bubble up to the Window
+            if (!shift && (key == Qt::Key_Plus || key == Qt::Key_Equal || key == Qt::Key_Minus || key == Qt::Key_0)) {
+                ev->ignore();
+                return;
+            }
             if (key >= Qt::Key_A && key <= Qt::Key_Z) {
                 char ctrlByte = static_cast<char>(key - Qt::Key_A + 1);
                 seq.append(ctrlByte);
@@ -963,7 +968,7 @@ void TerminalItem::keyPressEvent(QKeyEvent *ev)
                 seq.append('\x1d');
             } else if (key == Qt::Key_AsciiCircum || key == Qt::Key_6) {
                 seq.append('\x1e');
-            } else if (key == Qt::Key_Underscore || key == Qt::Key_Minus) {
+            } else if (key == Qt::Key_Underscore) {
                 seq.append('\x1f');
             } else if (key == Qt::Key_Space || key == Qt::Key_2) {
                 seq.append('\x00');

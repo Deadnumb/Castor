@@ -2,65 +2,53 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
-import "../ui"
+import "../components"
 
+// Real local Markdown & syntax-highlighted source file viewer powered by md4c
 Rectangle {
     id: docPane
-    property string paneId: "markdown_pane"
+    property string paneId: ""
+    property string filePath: ""
+    property var docData: ({})
     color: Theme.centerBg
-    signal splitHorizontalRequested()
-    signal splitVerticalRequested()
-    signal closeRequested()
 
-    ColumnLayout {
+    function reload() {
+        if (filePath && filePath.length > 0) {
+            docData = agentBridge.readFileDocument(filePath)
+        } else {
+            docData = ({})
+        }
+    }
+
+    onFilePathChanged: reload()
+    Component.onCompleted: reload()
+
+    Connections {
+        target: agentBridge
+        function onDarkModeChanged() { docPane.reload() }
+    }
+
+    Flickable {
+        id: docFlick
         anchors.fill: parent
-        spacing: 0
+        clip: true
+        contentWidth: width
+        contentHeight: docBlocks.implicitHeight + Math.round(48 * Theme.uiScale)
+        boundsBehavior: Flickable.StopAtBounds
+        flickDeceleration: 3200
 
-        CastorPaneHeader {
-            Layout.fillWidth: true
-            paneId: docPane.paneId
-            iconName: "doc"
-            title: agentBridge.activeDocTitle
-            titleObjectName: "markdown_title"
-            tag: "Markdown"
-            onSplitHorizontalRequested: docPane.splitHorizontalRequested()
-            onSplitVerticalRequested: docPane.splitVerticalRequested()
-            onCloseRequested: docPane.closeRequested()
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+            width: 6
         }
 
-        Flickable {
-            id: docFlick
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: docText.implicitHeight + 40
-            boundsBehavior: Flickable.StopAtBounds
-            flickDeceleration: 3200
-
-            ScrollBar.vertical: ScrollBar {
-                policy: ScrollBar.AsNeeded
-                width: 6
-            }
-
-            TextEdit {
-                id: docText
-                objectName: "markdown_body"
-                x: 20
-                y: 16
-                width: Math.max(120, docFlick.width - 40)
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.RichText
-                text: agentBridge.activeDocHtml
-                color: Theme.textPrimary
-                selectionColor: Theme.accentSelection
-                selectedTextColor: Theme.textPrimary
-                font.family: "Segoe UI Variable Text"
-                font.pixelSize: 13
-                renderType: Text.NativeRendering
-            }
+        MarkdownBlockList {
+            id: docBlocks
+            objectName: "markdown_body"
+            x: Math.round(24 * Theme.uiScale)
+            y: Math.round(20 * Theme.uiScale)
+            width: Math.max(160, docFlick.width - Math.round(48 * Theme.uiScale))
+            blocks: docPane.docData.blocks || []
         }
     }
 }

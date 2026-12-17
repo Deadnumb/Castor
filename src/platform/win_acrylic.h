@@ -39,7 +39,9 @@ public:
     Q_INVOKABLE void closeWindow();
     Q_INVOKABLE void startSystemMove();
     Q_INVOKABLE void setInteractiveDragRects(const QVariantList &rects);
+    Q_INVOKABLE QString pickFolderDialog(const QString &initialDir = QString());
 
+    bool eventFilter(QObject *watched, QEvent *event) override;
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
 signals:
@@ -48,6 +50,7 @@ signals:
     void windowActiveChanged();
     void memoryTextChanged();
     void titleBarHeightChanged();
+    void zoomRequested(int steps);
 
 private:
     void applyDwmAttributes();

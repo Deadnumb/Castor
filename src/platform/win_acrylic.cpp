@@ -1,9 +1,12 @@
 #include "win_acrylic.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QVariantMap>
+#include <QWheelEvent>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -13,6 +16,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <psapi.h>
+#include <shobjidl.h>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -78,6 +82,7 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
     if (auto *app = QCoreApplication::instance()) {
         app->installNativeEventFilter(this);
     }
+    window->installEventFilter(this);
 
     connect(window, &QWindow::windowStateChanged, this, &WinAcrylicController::syncMaximizedState);
     connect(window, &QWindow::activeChanged, this, [this]() {
@@ -127,6 +132,10 @@ void WinAcrylicController::applyDwmAttributes()
     // DWMSBT_TRANSIENTWINDOW (3) = True Windows 11 DWM Acrylic blur!
     const DWORD backdropType = DWMSBT_TRANSIENTWINDOW;
     DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
+
+    // Subtle native Win11 DWM rounded border color (zero jarring bright outer halo)
+    const COLORREF borderColor = m_darkMode ? RGB(0x28, 0x2E, 0x3A) : RGB(0xD4, 0xD9, 0xE2);
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 #endif
 }
 
@@ -196,6 +205,68 @@ void WinAcrylicController::setInteractiveDragRects(const QVariantList &rects)
             m.value(QStringLiteral("w")).toDouble(),
             m.value(QStringLiteral("h")).toDouble()));
     }
+}
+
+QString WinAcrylicController::pickFolderDialog(const QString &initialDir)
+{
+#ifdef Q_OS_WIN
+    const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool didInit = SUCCEEDED(initHr);
+
+    QString chosen;
+    IFileDialog *dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opts))) {
+            dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        }
+        dlg->SetTitle(L"打开本地项目文件夹");
+        if (!initialDir.isEmpty()) {
+            const std::wstring wInit = QDir::toNativeSeparators(initialDir).toStdWString();
+            IShellItem *initItem = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(wInit.c_str(), nullptr, IID_PPV_ARGS(&initItem))) && initItem) {
+                dlg->SetFolder(initItem);
+                initItem->Release();
+            }
+        }
+        HWND owner = reinterpret_cast<HWND>(m_hwnd);
+        if (SUCCEEDED(dlg->Show(owner))) {
+            IShellItem *item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR pathStr = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pathStr)) && pathStr) {
+                    chosen = QDir::cleanPath(QString::fromWCharArray(pathStr));
+                    CoTaskMemFree(pathStr);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+    }
+    if (didInit) {
+        CoUninitialize();
+    }
+    return chosen;
+#else
+    Q_UNUSED(initialDir);
+    return QString();
+#endif
+}
+
+bool WinAcrylicController::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_window && event && event->type() == QEvent::Wheel) {
+        auto *we = static_cast<QWheelEvent *>(event);
+        if (we->modifiers() & Qt::ControlModifier) {
+            const int dy = we->angleDelta().y();
+            if (dy != 0) {
+                emit zoomRequested(dy > 0 ? 1 : -1);
+                we->accept();
+                return true;
+            }
+        }
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 bool WinAcrylicController::isPointInInteractiveControl(int logicalX, int logicalY) const

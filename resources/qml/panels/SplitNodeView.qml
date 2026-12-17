@@ -1,111 +1,122 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Castor 1.0
-import "../ui"
 
-// Recursive binary split node: uses dynamic Loader URL to support arbitrary N-pane split trees in QML
+// Exact binary split tree: renders either a TabGroupView leaf or a deterministic 2-child split
+// with a crisp 1px draggable hairline (always obeys ratio cleanly across resizes & zoom).
 Item {
     id: nodeRoot
     property var nodeData: ({})
+    property var dragHost: null
 
-    readonly property bool isSplit: nodeData && nodeData.type === "split"
-    readonly property string paneKind: (!isSplit && nodeData && nodeData.kind) ? nodeData.kind : "terminal"
-    readonly property string paneId: (!isSplit && nodeData && nodeData.id) ? nodeData.id : "pane"
-    readonly property string paneTitle: (!isSplit && nodeData && nodeData.title) ? nodeData.title : ""
+    readonly property bool isSplit: Boolean(nodeData && nodeData.type === "split")
+    readonly property bool isHorizontal: Boolean(nodeData && nodeData.orientation === "horizontal")
+    readonly property string splitId: (nodeData && nodeData.id) ? nodeData.id : ""
+    property real liveRatio: (nodeData && nodeData.ratio > 0.12 && nodeData.ratio < 0.88) ? nodeData.ratio : 0.5
+
+    onNodeDataChanged: {
+        if (nodeData && nodeData.ratio > 0.12 && nodeData.ratio < 0.88) {
+            liveRatio = nodeData.ratio
+        }
+    }
 
     Loader {
-        id: branchLoader
         anchors.fill: parent
-        sourceComponent: nodeRoot.isSplit ? splitComp : paneComp
+        sourceComponent: nodeRoot.isSplit ? splitComp : groupComp
     }
 
     Component {
-        id: splitComp
-        SplitView {
-            id: sv
-            anchors.fill: parent
-            orientation: (nodeRoot.nodeData && nodeRoot.nodeData.orientation === "vertical")
-                         ? Qt.Vertical
-                         : Qt.Horizontal
-
-            handle: Rectangle {
-                implicitWidth: sv.orientation === Qt.Horizontal ? 1 : 0
-                implicitHeight: sv.orientation === Qt.Vertical ? 1 : 0
-                color: SplitHandle.pressed ? Theme.accent
-                                           : (SplitHandle.hovered ? Theme.accent : Theme.splitterHairline)
-            }
-
-            Loader {
-                id: firstChild
-                source: "qrc:/qml/panels/SplitNodeView.qml"
-                SplitView.preferredWidth: sv.orientation === Qt.Horizontal
-                                          ? Math.max(180, sv.width * (nodeRoot.nodeData.ratio || 0.5))
-                                          : sv.width
-                SplitView.preferredHeight: sv.orientation === Qt.Vertical
-                                           ? Math.max(140, sv.height * (nodeRoot.nodeData.ratio || 0.5))
-                                           : sv.height
-                SplitView.minimumWidth: 180
-                SplitView.minimumHeight: 130
-                onLoaded: if (item) item.nodeData = Qt.binding(function() { return nodeRoot.nodeData ? nodeRoot.nodeData.first : ({}) })
-            }
-
-            Loader {
-                id: secondChild
-                source: "qrc:/qml/panels/SplitNodeView.qml"
-                SplitView.fillWidth: true
-                SplitView.fillHeight: true
-                SplitView.minimumWidth: 180
-                SplitView.minimumHeight: 130
-                onLoaded: if (item) item.nodeData = Qt.binding(function() { return nodeRoot.nodeData ? nodeRoot.nodeData.second : ({}) })
-            }
+        id: groupComp
+        TabGroupView {
+            groupData: nodeRoot.nodeData
+            dragHost: nodeRoot.dragHost
         }
     }
 
     Component {
-        id: paneComp
+        id: splitComp
         Item {
-            anchors.fill: parent
+            id: splitBox
+            readonly property int firstSize: {
+                const avail = Math.max(200, (nodeRoot.isHorizontal ? width : height) - 1)
+                const minSz = Math.min(180, Math.round(avail * 0.35))
+                return Math.max(minSz, Math.min(avail - minSz, Math.round(avail * nodeRoot.liveRatio)))
+            }
 
-            Loader {
-                anchors.fill: parent
-                sourceComponent: {
-                    if (nodeRoot.paneKind === "chat") return chatLeafComp
-                    if (nodeRoot.paneKind === "markdown") return mdLeafComp
-                    return termLeafComp
+            // First branch
+            Item {
+                id: firstWrap
+                x: 0
+                y: 0
+                width: nodeRoot.isHorizontal ? splitBox.firstSize : splitBox.width
+                height: nodeRoot.isHorizontal ? splitBox.height : splitBox.firstSize
+                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+
+                Loader {
+                    anchors.fill: parent
+                    source: "qrc:/qml/panels/SplitNodeView.qml"
+                    onLoaded: {
+                        item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.first })
+                        item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
+                    }
                 }
             }
 
-            Component {
-                id: chatLeafComp
-                AgentChatPane {
-                    objectName: nodeRoot.paneId
-                    paneId: nodeRoot.paneId
-                    onSplitHorizontalRequested: layoutStore.splitPane(nodeRoot.paneId, "horizontal", "terminal")
-                    onSplitVerticalRequested: layoutStore.splitPane(nodeRoot.paneId, "vertical", "terminal")
-                    onCloseRequested: layoutStore.closePane(nodeRoot.paneId)
+            // Second branch
+            Item {
+                id: secondWrap
+                x: nodeRoot.isHorizontal ? (splitBox.firstSize + 1) : 0
+                y: nodeRoot.isHorizontal ? 0 : (splitBox.firstSize + 1)
+                width: nodeRoot.isHorizontal ? Math.max(1, splitBox.width - splitBox.firstSize - 1) : splitBox.width
+                height: nodeRoot.isHorizontal ? splitBox.height : Math.max(1, splitBox.height - splitBox.firstSize - 1)
+                onXChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onYChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+
+                Loader {
+                    anchors.fill: parent
+                    source: "qrc:/qml/panels/SplitNodeView.qml"
+                    onLoaded: {
+                        item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.second })
+                        item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
+                    }
                 }
             }
 
-            Component {
-                id: mdLeafComp
-                MarkdownPane {
-                    objectName: nodeRoot.paneId
-                    paneId: nodeRoot.paneId
-                    onSplitHorizontalRequested: layoutStore.splitPane(nodeRoot.paneId, "horizontal", "terminal")
-                    onSplitVerticalRequested: layoutStore.splitPane(nodeRoot.paneId, "vertical", "terminal")
-                    onCloseRequested: layoutStore.closePane(nodeRoot.paneId)
-                }
-            }
+            // Crisp 1px visible hairline + comfortable 7px invisible drag grab zone
+            Rectangle {
+                z: 20
+                x: nodeRoot.isHorizontal ? splitBox.firstSize : 0
+                y: nodeRoot.isHorizontal ? 0 : splitBox.firstSize
+                width: nodeRoot.isHorizontal ? 1 : splitBox.width
+                height: nodeRoot.isHorizontal ? splitBox.height : 1
+                color: handleMa.pressed ? Theme.accent
+                                        : (handleMa.containsMouse ? Theme.borderStrong : Theme.splitterHairline)
 
-            Component {
-                id: termLeafComp
-                TerminalPane {
-                    paneId: nodeRoot.paneId
-                    paneTitle: nodeRoot.paneTitle
-                    onSplitHorizontalRequested: layoutStore.splitPane(nodeRoot.paneId, "horizontal", "terminal")
-                    onSplitVerticalRequested: layoutStore.splitPane(nodeRoot.paneId, "vertical", "terminal")
-                    onCloseRequested: layoutStore.closePane(nodeRoot.paneId)
+                MouseArea {
+                    id: handleMa
+                    x: nodeRoot.isHorizontal ? -3 : 0
+                    y: nodeRoot.isHorizontal ? 0 : -3
+                    width: nodeRoot.isHorizontal ? 7 : parent.width
+                    height: nodeRoot.isHorizontal ? parent.height : 7
+                    hoverEnabled: true
+                    cursorShape: nodeRoot.isHorizontal ? Qt.SplitHCursor : Qt.SplitVCursor
+
+                    onPositionChanged: function(mouse) {
+                        if (!(mouse.buttons & Qt.LeftButton)) return
+                        const pt = handleMa.mapToItem(splitBox, mouse.x, mouse.y)
+                        const total = Math.max(1, (nodeRoot.isHorizontal ? splitBox.width : splitBox.height) - 1)
+                        const next = (nodeRoot.isHorizontal ? pt.x : pt.y) / total
+                        nodeRoot.liveRatio = Math.max(0.15, Math.min(0.85, next))
+                        if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                    }
+
+                    onReleased: {
+                        if (nodeRoot.splitId.length > 0) {
+                            layoutStore.setSplitRatio(nodeRoot.splitId, nodeRoot.liveRatio)
+                        }
+                    }
                 }
             }
         }

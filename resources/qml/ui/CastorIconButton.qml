@@ -2,25 +2,20 @@ import QtQuick
 import Castor 1.0
 import "../components"
 
-// Route C standard monochrome icon button with built-in accessibility & crisp 90ms transition
+// Standard accessible icon button (scaled cleanly with Theme.uiScale)
 Rectangle {
     id: root
     property string iconName: ""
     property string accessibleName: ""
-    property int iconSize: 13
-    property real strokeWidth: 1.65
+    property int iconSize: Math.round(14 * Theme.uiScale)
+    property real strokeWidth: 1.6
     property bool active: false
     property bool darkSurface: false
     property bool danger: false
     signal clicked()
 
-    Accessible.role: Accessible.Button
-    Accessible.name: accessibleName
-
-    implicitWidth: 24
-    implicitHeight: 24
-    width: implicitWidth
-    height: implicitHeight
+    implicitWidth: Math.round(26 * Theme.uiScale)
+    implicitHeight: Math.round(26 * Theme.uiScale)
     radius: Theme.radiusControl
     color: {
         if (danger && ma.containsMouse) return Theme.dangerHoverBg
@@ -29,7 +24,8 @@ Rectangle {
         return "transparent"
     }
 
-    Behavior on color { ColorAnimation { duration: 90 } }
+    Accessible.role: Accessible.Button
+    Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
 
     VectorIcon {
         anchors.centerIn: parent
@@ -40,7 +36,7 @@ Rectangle {
         color: {
             if (root.danger && ma.containsMouse) return Theme.dangerHoverFg
             if (root.active) return root.darkSurface ? Theme.termIconActive : Theme.textPrimary
-            if (ma.containsMouse) return root.darkSurface ? Theme.termTextActive : Theme.textPrimary
+            if (ma.containsMouse) return root.darkSurface ? Theme.termIconActive : Theme.textPrimary
             return root.darkSurface ? Theme.termTextMuted : Theme.textSecondary
         }
     }

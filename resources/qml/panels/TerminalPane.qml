@@ -1,63 +1,31 @@
 import QtQuick
-import QtQuick.Layouts
 import Castor 1.0
-import "../ui"
 
-// Single universal GPU terminal leaf for arbitrary split panes
+// Persistent GPU terminal leaf (zooms seamlessly with Theme.uiScale, survives drag-to-split & tab switches)
 Rectangle {
     id: root
     property string paneId: "term_primary_0"
-    property string paneTitle: "pwsh 7"
-    signal splitHorizontalRequested()
-    signal splitVerticalRequested()
-    signal closeRequested()
+    property string projectPath: ""
+    signal titleUpdated(string newTitle)
 
     color: Theme.terminalSurfaceBg
 
-    ColumnLayout {
+    CastorTerminal {
+        id: term
+        objectName: root.paneId
         anchors.fill: parent
-        spacing: 0
+        workingDirectory: root.projectPath.length > 0 ? root.projectPath : agentBridge.workspacePath
+        shellCommand: terminalPrefs.shellCommand
+        fontFamily: terminalPrefs.fontFamily
+        fontSize: Math.max(9, Math.round(terminalPrefs.fontSizePx * Theme.uiScale))
+        fontWeight: terminalPrefs.qtFontWeight
+        cursorShape: terminalPrefs.cursorShape
+        autoStart: true
 
-        CastorPaneHeader {
-            Layout.fillWidth: true
-            paneId: root.paneId
-            iconName: "terminal"
-            title: root.paneTitle + " · " + terminalPrefs.fontFamily
-            tag: "ConPTY · 120Hz"
-            darkSurface: true
-            onSplitHorizontalRequested: root.splitHorizontalRequested()
-            onSplitVerticalRequested: root.splitVerticalRequested()
-            onCloseRequested: root.closeRequested()
-        }
-
-        CastorTerminal {
-            id: term
-            objectName: root.paneId
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            workingDirectory: agentBridge.workspacePath
-            shellCommand: terminalPrefs.shellCommand
-            fontFamily: terminalPrefs.fontFamily
-            fontSize: terminalPrefs.fontSizePx
-            fontWeight: terminalPrefs.qtFontWeight
-            cursorShape: terminalPrefs.cursorShape
-            autoStart: true
-
-            onActiveFocusChanged: {
-                if (activeFocus) layoutStore.focusedPaneId = root.paneId
-            }
-
-            onTitleChanged: {
-                if (title.length > 0) {
-                    const lower = title.toLowerCase()
-                    root.paneTitle = lower.indexOf("pwsh") >= 0 ? "pwsh 7" : title.slice(0, 20)
-                }
-            }
-
-            Component.onCompleted: {
-                if (root.paneId === "term_primary_0") {
-                    Qt.callLater(focusTerminal)
-                }
+        onTitleChanged: {
+            if (title.length > 0) {
+                const lower = title.toLowerCase()
+                root.titleUpdated(lower.indexOf("pwsh") >= 0 ? "pwsh 7" : title.slice(0, 22))
             }
         }
     }

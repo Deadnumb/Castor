@@ -5,16 +5,21 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+// VS Code-style recursive Tab-Group split tree + persistent live tab pool.
+// Splitting, dragging tabs across groups, or switching active tabs emits ONLY layoutChanged()
+// (never allTabsChanged()), so live terminals and chats stay alive without respawning.
 class WorkspaceLayoutStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString skin READ skin WRITE setSkin NOTIFY skinChanged)
+    Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarChanged)
+    Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
     Q_PROPERTY(bool worktreesEnabled READ worktreesEnabled WRITE setWorktreesEnabled NOTIFY sidebarChanged)
-    Q_PROPERTY(QString activeTabId READ activeTabId WRITE setActiveTabId NOTIFY tabsChanged)
-    Q_PROPERTY(QString focusedPaneId READ focusedPaneId WRITE setFocusedPaneId NOTIFY focusedPaneChanged)
-    Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
-    Q_PROPERTY(QVariantMap activeTabRoot READ activeTabRoot NOTIFY tabsChanged)
-    Q_PROPERTY(int revision READ revision NOTIFY tabsChanged)
+    Q_PROPERTY(QVariantMap rootNode READ rootNode NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList allTabs READ allTabs NOTIFY allTabsChanged)
+    Q_PROPERTY(QString activeGroupId READ activeGroupId WRITE setActiveGroupId NOTIFY layoutChanged)
+    Q_PROPERTY(QString activeTabId READ activeTabId NOTIFY layoutChanged)
+    Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
 
 public:
     explicit WorkspaceLayoutStore(const QString &dataDir = QString(), QObject *parent = nullptr);
@@ -22,51 +27,86 @@ public:
     QString skin() const { return m_skin; }
     void setSkin(const QString &skin);
 
+    double uiScale() const { return m_uiScale; }
+    void setUiScale(double scale);
+
     bool sidebarCollapsed() const { return m_sidebarCollapsed; }
     void setSidebarCollapsed(bool collapsed);
+
+    bool rightSidebarOpen() const { return m_rightSidebarOpen; }
+    void setRightSidebarOpen(bool open);
 
     bool worktreesEnabled() const { return m_worktreesEnabled; }
     void setWorktreesEnabled(bool enabled);
 
-    QString activeTabId() const { return m_activeTabId; }
-    void setActiveTabId(const QString &tabId);
-
-    QString focusedPaneId() const { return m_focusedPaneId; }
-    void setFocusedPaneId(const QString &paneId);
-
-    QVariantList tabs() const { return m_tabs; }
-    QVariantMap activeTabRoot() const;
-    int revision() const { return m_revision; }
+    QVariantMap rootNode() const { return m_rootNode; }
+    QVariantList allTabs() const { return m_allTabs; }
+    QString activeGroupId() const { return m_activeGroupId; }
+    void setActiveGroupId(const QString &groupId);
+    QString activeTabId() const;
+    int layoutRevision() const { return m_layoutRevision; }
 
     Q_INVOKABLE void cycleSkin();
-    Q_INVOKABLE QString addTab(const QString &kind, const QString &title = QString());
+    Q_INVOKABLE void zoomIn();
+    Q_INVOKABLE void zoomOut();
+    Q_INVOKABLE void resetZoom();
+    Q_INVOKABLE void adjustZoom(int steps);
+
+    Q_INVOKABLE QString openTab(const QString &kind,
+                                const QString &title = QString(),
+                                const QString &filePath = QString(),
+                                const QString &sessionId = QString(),
+                                const QString &projectPath = QString(),
+                                const QString &targetGroupId = QString());
+    Q_INVOKABLE void activateTab(const QString &groupId, const QString &tabId);
     Q_INVOKABLE void closeTab(const QString &tabId);
-    Q_INVOKABLE void splitPane(const QString &paneId, const QString &orientation, const QString &newKind = QStringLiteral("terminal"));
-    Q_INVOKABLE void closePane(const QString &paneId);
-    Q_INVOKABLE void resetDefaultLayout();
+    Q_INVOKABLE void moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone);
+    Q_INVOKABLE QString splitGroupNewTab(const QString &groupId,
+                                         const QString &orientation,
+                                         const QString &kind,
+                                         const QString &projectPath = QString());
+    Q_INVOKABLE void setSplitRatio(const QString &splitId, double ratio);
+    Q_INVOKABLE void updateTabTitle(const QString &tabId, const QString &title);
+    Q_INVOKABLE QVariantMap tabInfo(const QString &tabId) const;
+    Q_INVOKABLE QString groupIdForTab(const QString &tabId) const;
+    Q_INVOKABLE bool isTabActiveInItsGroup(const QString &tabId) const;
     Q_INVOKABLE void saveNow();
 
 signals:
     void skinChanged();
+    void uiScaleChanged();
     void sidebarChanged();
-    void tabsChanged();
-    void focusedPaneChanged();
+    void allTabsChanged();
+    void layoutChanged();
 
 private:
     QString storagePath() const;
-    void loadOrSeed();
-    void seedDefaultLayout();
-    QVariantMap splitNodeRec(const QVariantMap &node, const QString &targetId, const QString &orientation, const QString &newKind, bool &didSplit);
-    QVariantMap removeNodeRec(const QVariantMap &node, const QString &targetId, bool &removed);
-    QString firstPaneId(const QVariantMap &node) const;
+    void loadOrInit();
+    void initEmptyLayout();
+    bool hasGroup(const QVariantMap &node, const QString &groupId) const;
+    QString firstGroupId(const QVariantMap &node) const;
+    QVariantMap findGroup(const QVariantMap &node, const QString &groupId) const;
+    QString findGroupContainingTab(const QVariantMap &node, const QString &tabId) const;
+    QVariantMap addTabToGroupRec(const QVariantMap &node, const QString &groupId, const QString &tabId, bool &added);
+    QVariantMap setGroupActiveTabRec(const QVariantMap &node, const QString &groupId, const QString &tabId);
+    QVariantMap removeTabFromTreeRec(const QVariantMap &node, const QString &tabId, bool collapseEmpty, bool &removed);
+    QVariantMap wrapGroupInSplitRec(const QVariantMap &node,
+                                    const QString &targetGroupId,
+                                    const QString &orientation,
+                                    bool placeFirst,
+                                    const QVariantMap &newGroup,
+                                    bool &wrapped);
+    QVariantMap updateSplitRatioRec(const QVariantMap &node, const QString &splitId, double ratio);
 
     QString m_dataDir;
-    QString m_skin = QStringLiteral("light");
+    QString m_skin = QStringLiteral("dark");
+    double m_uiScale = 1.0;
     bool m_sidebarCollapsed = false;
+    bool m_rightSidebarOpen = false;
     bool m_worktreesEnabled = false;
-    QString m_activeTabId = QStringLiteral("tab-main");
-    QString m_focusedPaneId = QStringLiteral("term_primary_0");
-    QVariantList m_tabs;
-    int m_nextId = 10;
-    int m_revision = 1;
+    QVariantMap m_rootNode;
+    QVariantList m_allTabs;
+    QString m_activeGroupId = QStringLiteral("grp-1");
+    int m_nextId = 20;
+    int m_layoutRevision = 1;
 };

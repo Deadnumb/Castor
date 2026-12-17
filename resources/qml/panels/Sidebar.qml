@@ -5,7 +5,7 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Left frosted Acrylic sidebar: default 2-tier (Project -> Sessions); Worktrees hidden until enabled
+// Left translucent Acrylic sidebar: Orca-style monogram/icon projects + real sessions (zero mock data, zero "休眠")
 Rectangle {
     id: sidebar
     objectName: "sidebar"
@@ -13,13 +13,18 @@ Rectangle {
     clip: true
 
     property bool showPrefsPopup: false
+    property string editingIconProjectId: ""
     signal toggleCollapseRequested()
+    signal openFolderRequested()
+    signal openSessionRequested(string sessionId, string title)
+
+    readonly property var iconChoices: ["", "code", "terminal", "layers", "cpu", "globe", "box", "spark"]
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Unified 38px brand header (matches right top tabbar height cleanly)
+        // Unified header matching right window chrome height
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
@@ -32,13 +37,13 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 8
-                spacing: 7
+                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.rightMargin: Math.round(8 * Theme.uiScale)
+                spacing: Math.round(7 * Theme.uiScale)
 
                 VectorIcon {
-                    width: 15
-                    height: 15
+                    width: Math.round(15 * Theme.uiScale)
+                    height: Math.round(15 * Theme.uiScale)
                     name: "layoutGrid"
                     color: Theme.textPrimary
                     strokeWidth: 1.75
@@ -46,7 +51,8 @@ Rectangle {
 
                 Text {
                     text: "Castor"
-                    font.pixelSize: 13
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.fontMd
                     font.weight: Font.DemiBold
                     color: Theme.textPrimary
                     renderType: Text.NativeRendering
@@ -55,10 +61,22 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 CastorIconButton {
+                    objectName: "btn_open_folder"
+                    accessibleName: "Open Folder"
+                    iconName: "folderOpen"
+                    onClicked: sidebar.openFolderRequested()
+                }
+
+                CastorIconButton {
                     objectName: "btn_new_task"
                     accessibleName: "New Task"
                     iconName: "plus"
-                    onClicked: agentBridge.startNewTask()
+                    onClicked: {
+                        const sid = agentBridge.startNewTask()
+                        if (sid.length > 0) {
+                            sidebar.openSessionRequested(sid, agentBridge.activeSessionTitle)
+                        }
+                    }
                 }
 
                 CastorIconButton {
@@ -76,88 +94,302 @@ Rectangle {
             }
         }
 
-        // 2-tier Project -> Sessions tree (3rd Worktree tier rendered ONLY when worktreesEnabled === true)
-        Flickable {
+        // Real Projects & Sessions tree (or clean Open Folder prompt when empty)
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: treeCol.implicitHeight + 16
-            boundsBehavior: Flickable.StopAtBounds
 
             ColumnLayout {
-                id: treeCol
-                x: 6
-                y: 8
-                width: parent.width - 12
-                spacing: 8
+                visible: agentBridge.projects.length === 0
+                anchors.centerIn: parent
+                width: parent.width - Math.round(28 * Theme.uiScale)
+                spacing: Math.round(10 * Theme.uiScale)
 
-                Repeater {
-                    model: agentBridge.projects
-                    delegate: ColumnLayout {
-                        id: projGroup
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: 1
+                CastorButton {
+                    objectName: "btn_empty_open_folder"
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "打开本地文件夹"
+                    iconName: "folderOpen"
+                    variant: "surface"
+                    onClicked: sidebar.openFolderRequested()
+                }
+            }
 
-                        CastorTreeRow {
-                            objectName: "proj_" + projGroup.modelData.id
+            Flickable {
+                visible: agentBridge.projects.length > 0
+                anchors.fill: parent
+                clip: true
+                contentWidth: width
+                contentHeight: treeCol.implicitHeight + Math.round(18 * Theme.uiScale)
+                boundsBehavior: Flickable.StopAtBounds
+
+                ColumnLayout {
+                    id: treeCol
+                    x: Math.round(6 * Theme.uiScale)
+                    y: Math.round(8 * Theme.uiScale)
+                    width: parent.width - Math.round(12 * Theme.uiScale)
+                    spacing: Math.round(8 * Theme.uiScale)
+
+                    Repeater {
+                        model: agentBridge.projects
+                        delegate: ColumnLayout {
+                            id: projGroup
+                            required property var modelData
+                            readonly property bool isCurrentProj: agentBridge.activeProjectId === modelData.id
+                            readonly property bool isEditingBadge: sidebar.editingIconProjectId === modelData.id
                             Layout.fillWidth: true
-                            implicitHeight: 26
-                            leftIndent: 6
-                            iconName: "projects"
-                            label: projGroup.modelData.name
-                            meta: projGroup.modelData.branch
-                            active: false
-                            onClicked: agentBridge.selectProject(projGroup.modelData.id)
-                        }
+                            spacing: 2
 
-                        // Optional 3rd tier (Worktree) — zero visual cost when disabled
-                        Repeater {
-                            model: projGroup.modelData.sessions || []
-                            delegate: ColumnLayout {
-                                id: sessWrap
-                                required property var modelData
-                                required property int index
+                            // Project row with Orca-style colored monogram / customizable icon badge
+                            Rectangle {
+                                objectName: "proj_" + projGroup.modelData.id
                                 Layout.fillWidth: true
-                                spacing: 1
+                                implicitHeight: Theme.rowHeight
+                                radius: Theme.radiusControl
+                                color: projMa.containsMouse ? Theme.sidebarHover : "transparent"
+
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: projGroup.modelData.name
 
                                 RowLayout {
-                                    visible: layoutStore.worktreesEnabled &&
-                                             (sessWrap.index === 0 ||
-                                              (projGroup.modelData.sessions[sessWrap.index - 1].worktree !== sessWrap.modelData.worktree))
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.topMargin: sessWrap.index > 0 ? 3 : 1
-                                    spacing: 5
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                    spacing: Math.round(8 * Theme.uiScale)
 
-                                    VectorIcon {
-                                        width: 11
-                                        height: 11
-                                        name: "branch"
-                                        color: Theme.textMuted
+                                    // Clickable Orca-style monogram / icon badge
+                                    Rectangle {
+                                        id: badgeBox
+                                        objectName: "badge_" + projGroup.modelData.id
+                                        width: Math.round(20 * Theme.uiScale)
+                                        height: Math.round(20 * Theme.uiScale)
+                                        radius: Math.round(5 * Theme.uiScale)
+                                        color: Theme.projectBadgeColor(projGroup.modelData.colorIndex)
+
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: "Customize Project Icon " + projGroup.modelData.name
+
+                                        Text {
+                                            visible: !(projGroup.modelData.iconName && projGroup.modelData.iconName.length > 0)
+                                            anchors.centerIn: parent
+                                            text: projGroup.modelData.badgeLetter || "?"
+                                            font.family: Theme.uiFont
+                                            font.pixelSize: Theme.fontXs
+                                            font.weight: Font.Bold
+                                            color: Theme.accentForeground
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        VectorIcon {
+                                            visible: Boolean(projGroup.modelData.iconName && projGroup.modelData.iconName.length > 0)
+                                            anchors.centerIn: parent
+                                            width: Math.round(12 * Theme.uiScale)
+                                            height: Math.round(12 * Theme.uiScale)
+                                            name: projGroup.modelData.iconName || ""
+                                            color: Theme.accentForeground
+                                            strokeWidth: 1.8
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                sidebar.editingIconProjectId =
+                                                    (sidebar.editingIconProjectId === projGroup.modelData.id)
+                                                    ? "" : projGroup.modelData.id
+                                            }
+                                        }
                                     }
 
                                     Text {
-                                        text: sessWrap.modelData.worktree || "main"
-                                        font.family: terminalPrefs.fontFamily
-                                        font.pixelSize: 11
-                                        color: Theme.textSecondary
+                                        Layout.fillWidth: true
+                                        text: projGroup.modelData.name
+                                        font.family: Theme.uiFont
+                                        font.pixelSize: Theme.fontSm
+                                        font.weight: projGroup.isCurrentProj ? Font.DemiBold : Font.Medium
+                                        color: projGroup.isCurrentProj ? Theme.textPrimary : Theme.textSecondary
+                                        elide: Text.ElideRight
                                         renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        visible: Boolean(projGroup.modelData.branch && projGroup.modelData.branch.length > 0)
+                                        text: projGroup.modelData.branch || ""
+                                        font.family: terminalPrefs.fontFamily
+                                        font.pixelSize: Theme.fontXs
+                                        color: Theme.textMuted
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    CastorIconButton {
+                                        visible: projMa.containsMouse
+                                        objectName: "btn_new_sess_" + projGroup.modelData.id
+                                        accessibleName: "New Session in " + projGroup.modelData.name
+                                        iconName: "plus"
+                                        iconSize: Math.round(11 * Theme.uiScale)
+                                        implicitWidth: Math.round(20 * Theme.uiScale)
+                                        implicitHeight: Math.round(20 * Theme.uiScale)
+                                        onClicked: {
+                                            const sid = agentBridge.startNewTask(projGroup.modelData.id)
+                                            if (sid.length > 0) {
+                                                sidebar.openSessionRequested(sid, agentBridge.activeSessionTitle)
+                                            }
+                                        }
                                     }
                                 }
 
-                                CastorTreeRow {
-                                    objectName: "sess_" + sessWrap.modelData.id
+                                MouseArea {
+                                    id: projMa
+                                    anchors.fill: parent
+                                    z: -1
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: agentBridge.selectProject(projGroup.modelData.id)
+                                }
+                            }
+
+                            // Inline Orca badge icon & color customizer (only visible when clicking project badge)
+                            Rectangle {
+                                visible: projGroup.isEditingBadge
+                                Layout.fillWidth: true
+                                Layout.leftMargin: Math.round(6 * Theme.uiScale)
+                                Layout.rightMargin: Math.round(4 * Theme.uiScale)
+                                implicitHeight: badgePickerCol.implicitHeight + Math.round(14 * Theme.uiScale)
+                                radius: Theme.radiusCard
+                                color: Theme.popoverBg
+                                border.width: 1
+                                border.color: Theme.borderStrong
+
+                                ColumnLayout {
+                                    id: badgePickerCol
+                                    anchors.fill: parent
+                                    anchors.margins: Math.round(7 * Theme.uiScale)
+                                    spacing: Math.round(6 * Theme.uiScale)
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 3
+                                        Repeater {
+                                            model: sidebar.iconChoices
+                                            delegate: Rectangle {
+                                                required property string modelData
+                                                readonly property bool selected: (projGroup.modelData.iconName || "") === modelData
+                                                objectName: "pick_icon_" + (modelData.length > 0 ? modelData : "letter")
+                                                width: Math.round(22 * Theme.uiScale)
+                                                height: Math.round(22 * Theme.uiScale)
+                                                radius: Theme.radiusControl
+                                                color: selected ? Theme.sidebarActiveBg : (icMa.containsMouse ? Theme.btnHover : "transparent")
+                                                border.width: selected ? 1 : 0
+                                                border.color: Theme.accent
+
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: "Icon " + (modelData.length > 0 ? modelData : "Initial")
+
+                                                Text {
+                                                    visible: modelData.length === 0
+                                                    anchors.centerIn: parent
+                                                    text: projGroup.modelData.badgeLetter || "A"
+                                                    font.family: Theme.uiFont
+                                                    font.pixelSize: Theme.fontXs
+                                                    font.weight: Font.Bold
+                                                    color: Theme.textPrimary
+                                                    renderType: Text.NativeRendering
+                                                }
+                                                VectorIcon {
+                                                    visible: modelData.length > 0
+                                                    anchors.centerIn: parent
+                                                    width: Math.round(12 * Theme.uiScale)
+                                                    height: Math.round(12 * Theme.uiScale)
+                                                    name: modelData
+                                                    color: Theme.textPrimary
+                                                }
+                                                MouseArea {
+                                                    id: icMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: agentBridge.setProjectAppearance(projGroup.modelData.id, modelData, -1)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+                                        Repeater {
+                                            model: 8
+                                            delegate: Rectangle {
+                                                required property int index
+                                                objectName: "pick_color_" + index
+                                                width: Math.round(16 * Theme.uiScale)
+                                                height: Math.round(16 * Theme.uiScale)
+                                                radius: width / 2
+                                                color: Theme.projectBadgeColor(index)
+                                                border.width: (projGroup.modelData.colorIndex === index) ? 2 : 0
+                                                border.color: Theme.textPrimary
+
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: "Color " + index
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: agentBridge.setProjectAppearance(projGroup.modelData.id, projGroup.modelData.iconName || "", index)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Sessions under this project (optional Worktree 3rd tier ONLY when enabled)
+                            Repeater {
+                                model: projGroup.modelData.sessions || []
+                                delegate: ColumnLayout {
+                                    id: sessWrap
+                                    required property var modelData
+                                    required property int index
                                     Layout.fillWidth: true
-                                    leftIndent: layoutStore.worktreesEnabled ? 22 : 16
-                                    dotKind: sessWrap.modelData.live ? "live" : "idle"
-                                    label: sessWrap.modelData.title
-                                    meta: sessWrap.modelData.time
-                                    active: agentBridge.activeSessionId === sessWrap.modelData.id
-                                    onClicked: {
-                                        agentBridge.selectSession(sessWrap.modelData.id)
-                                        layoutStore.activeTabId = "tab-main"
+                                    spacing: 1
+
+                                    RowLayout {
+                                        visible: layoutStore.worktreesEnabled &&
+                                                 (sessWrap.index === 0 ||
+                                                  (projGroup.modelData.sessions[sessWrap.index - 1].worktree !== sessWrap.modelData.worktree))
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: Math.round(16 * Theme.uiScale)
+                                        Layout.topMargin: sessWrap.index > 0 ? 4 : 1
+                                        spacing: 5
+
+                                        VectorIcon {
+                                            width: Math.round(11 * Theme.uiScale)
+                                            height: Math.round(11 * Theme.uiScale)
+                                            name: "branch"
+                                            color: Theme.textMuted
+                                        }
+
+                                        Text {
+                                            text: sessWrap.modelData.worktree || "main"
+                                            font.family: terminalPrefs.fontFamily
+                                            font.pixelSize: Theme.fontXs
+                                            color: Theme.textSecondary
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    CastorTreeRow {
+                                        objectName: "sess_" + sessWrap.modelData.id
+                                        Layout.fillWidth: true
+                                        leftIndent: layoutStore.worktreesEnabled ? 24 : 18
+                                        dotKind: sessWrap.modelData.live ? "live" : ""
+                                        label: sessWrap.modelData.title
+                                        meta: sessWrap.modelData.updatedAt || ""
+                                        active: agentBridge.activeSessionId === sessWrap.modelData.id
+                                        onClicked: {
+                                            agentBridge.selectSession(sessWrap.modelData.id)
+                                            sidebar.openSessionRequested(sessWrap.modelData.id, sessWrap.modelData.title)
+                                        }
                                     }
                                 }
                             }
@@ -167,12 +399,12 @@ Rectangle {
             }
         }
 
-        // Inline compact settings drawer (opens cleanly above footer only when toggled)
+        // Inline compact settings drawer
         Rectangle {
             visible: sidebar.showPrefsPopup
             Layout.fillWidth: true
-            Layout.margins: 6
-            implicitHeight: prefsCol.implicitHeight + 16
+            Layout.margins: Math.round(6 * Theme.uiScale)
+            implicitHeight: prefsCol.implicitHeight + Math.round(16 * Theme.uiScale)
             radius: Theme.radiusCard
             color: Theme.popoverBg
             border.width: 1
@@ -181,14 +413,15 @@ Rectangle {
             ColumnLayout {
                 id: prefsCol
                 anchors.fill: parent
-                anchors.margins: 8
-                spacing: 8
+                anchors.margins: Math.round(8 * Theme.uiScale)
+                spacing: Math.round(8 * Theme.uiScale)
 
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
                         text: "皮肤"
-                        font.pixelSize: 11
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
                         color: Theme.textSecondary
                         renderType: Text.NativeRendering
                     }
@@ -197,24 +430,24 @@ Rectangle {
                         objectName: "btn_skin_light"
                         text: "浅"
                         variant: Theme.skin === "light" ? "accent" : "ghost"
-                        implicitHeight: 22
-                        implicitWidth: 28
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(30 * Theme.uiScale)
                         onClicked: layoutStore.skin = "light"
                     }
                     CastorButton {
                         objectName: "btn_skin_dark"
                         text: "深"
                         variant: Theme.skin === "dark" ? "accent" : "ghost"
-                        implicitHeight: 22
-                        implicitWidth: 28
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(30 * Theme.uiScale)
                         onClicked: layoutStore.skin = "dark"
                     }
                     CastorButton {
                         objectName: "btn_skin_pure"
                         text: "透"
                         variant: Theme.skin === "pure" ? "accent" : "ghost"
-                        implicitHeight: 22
-                        implicitWidth: 28
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(30 * Theme.uiScale)
                         onClicked: layoutStore.skin = "pure"
                     }
                 }
@@ -222,8 +455,44 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
+                        text: "缩放"
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
+                        color: Theme.textSecondary
+                        renderType: Text.NativeRendering
+                    }
+                    Item { Layout.fillWidth: true }
+                    CastorButton {
+                        objectName: "btn_zoom_out"
+                        text: "-"
+                        variant: "surface"
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(26 * Theme.uiScale)
+                        onClicked: layoutStore.zoomOut()
+                    }
+                    CastorButton {
+                        objectName: "btn_zoom_reset"
+                        text: Math.round(layoutStore.uiScale * 100) + "%"
+                        variant: "ghost"
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        onClicked: layoutStore.resetZoom()
+                    }
+                    CastorButton {
+                        objectName: "btn_zoom_in"
+                        text: "+"
+                        variant: "surface"
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(26 * Theme.uiScale)
+                        onClicked: layoutStore.zoomIn()
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
                         text: "字体"
-                        font.pixelSize: 11
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
                         color: Theme.textSecondary
                         renderType: Text.NativeRendering
                     }
@@ -232,7 +501,7 @@ Rectangle {
                         objectName: "btn_cycle_font"
                         text: terminalPrefs.fontFamily.slice(0, 14)
                         variant: "surface"
-                        implicitHeight: 22
+                        implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: {
                             const list = terminalPrefs.availableMonoFonts
                             if (list.length > 0) {
@@ -247,7 +516,8 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         text: "Worktree"
-                        font.pixelSize: 11
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
                         color: Theme.textSecondary
                         renderType: Text.NativeRendering
                     }
@@ -256,8 +526,8 @@ Rectangle {
                         objectName: "btn_toggle_worktree"
                         text: layoutStore.worktreesEnabled ? "开" : "关"
                         variant: layoutStore.worktreesEnabled ? "accent" : "surface"
-                        implicitHeight: 22
-                        implicitWidth: 36
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        implicitWidth: Math.round(38 * Theme.uiScale)
                         onClicked: layoutStore.worktreesEnabled = !layoutStore.worktreesEnabled
                     }
                 }
@@ -266,22 +536,22 @@ Rectangle {
 
         CastorDivider { Layout.fillWidth: true }
 
-        // Minimal 34px bottom footer: real memory telemetry + skin cycle + prefs toggle
+        // Minimal bottom footer: real memory telemetry + zoom indicator + skin cycle + prefs toggle
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 34
+            Layout.preferredHeight: Math.round(36 * Theme.uiScale)
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 8
+                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.rightMargin: Math.round(8 * Theme.uiScale)
                 spacing: 4
 
                 Text {
                     objectName: "memory_badge"
                     text: acrylic.memoryText
                     font.family: terminalPrefs.fontFamily
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.fontXs
                     color: Theme.textMuted
                     renderType: Text.NativeRendering
                 }
