@@ -1,10 +1,9 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 
-// Real local Markdown & syntax-highlighted source file viewer powered by md4c
+// Local Markdown and syntax-highlighted source file viewer backed by md4c.
 Rectangle {
     id: docPane
     property string paneId: ""

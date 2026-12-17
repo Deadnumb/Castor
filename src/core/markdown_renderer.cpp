@@ -1,261 +1,165 @@
 #include "markdown_renderer.h"
+#include "syntax_highlighter.h"
 
 #include <md4c.h>
 
 #include <QByteArray>
+#include <QDir>
 #include <QFileInfo>
-#include <QSet>
+#include <QList>
+#include <QUrl>
 #include <QVariantMap>
+#include <QtGlobal>
 
 namespace {
 
-struct SyntaxPalette {
-    QString base;
-    QString keyword;
-    QString typeName;
-    QString stringLit;
-    QString numberLit;
-    QString comment;
-    QString preproc;
-    QString funcName;
-    QString diffAddBg;
-    QString diffAddFg;
-    QString diffDelBg;
-    QString diffDelFg;
-    QString diffHunkFg;
-};
-
-SyntaxPalette paletteFor(bool dark)
+QString decodeBasicEntity(const QString &entity)
 {
-    if (dark) {
-        return SyntaxPalette{
-            QStringLiteral("#E2E8F0"),
-            QStringLiteral("#C792EA"),
-            QStringLiteral("#7DD3FC"),
-            QStringLiteral("#A5E075"),
-            QStringLiteral("#F78C6C"),
-            QStringLiteral("#6B7A90"),
-            QStringLiteral("#89DDFF"),
-            QStringLiteral("#82AAFF"),
-            QStringLiteral("rgba(34,197,94,0.16)"),
-            QStringLiteral("#86EFAC"),
-            QStringLiteral("rgba(239,68,68,0.16)"),
-            QStringLiteral("#FCA5A5"),
-            QStringLiteral("#7DD3FC"),
-        };
-    }
-    return SyntaxPalette{
-        QStringLiteral("#1F2937"),
-        QStringLiteral("#7C3AED"),
-        QStringLiteral("#0369A1"),
-        QStringLiteral("#15803D"),
-        QStringLiteral("#C2410C"),
-        QStringLiteral("#6B7280"),
-        QStringLiteral("#0E7490"),
-        QStringLiteral("#1D4ED8"),
-        QStringLiteral("#DCFCE7"),
-        QStringLiteral("#166534"),
-        QStringLiteral("#FEE2E2"),
-        QStringLiteral("#991B1B"),
-        QStringLiteral("#0369A1"),
-    };
+    if (entity == QLatin1String("&amp;")) return QStringLiteral("&");
+    if (entity == QLatin1String("&lt;")) return QStringLiteral("<");
+    if (entity == QLatin1String("&gt;")) return QStringLiteral(">");
+    if (entity == QLatin1String("&quot;")) return QStringLiteral("\"");
+    if (entity == QLatin1String("&apos;") || entity == QLatin1String("&#39;")) return QStringLiteral("'");
+    if (entity == QLatin1String("&nbsp;")) return QStringLiteral(" ");
+    return entity;
 }
 
-QString escapeHtml(const QString &s)
+bool hasAllowedRemoteOrInlineScheme(const QString &src)
 {
-    QString out;
-    out.reserve(s.size() + 16);
-    for (const QChar ch : s) {
-        if (ch == QLatin1Char('&')) out += QStringLiteral("&amp;");
-        else if (ch == QLatin1Char('<')) out += QStringLiteral("&lt;");
-        else if (ch == QLatin1Char('>')) out += QStringLiteral("&gt;");
-        else if (ch == QLatin1Char('"')) out += QStringLiteral("&quot;");
-        else out += ch;
-    }
-    return out;
+    return src.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        || src.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
+        || src.startsWith(QLatin1String("qrc:/"), Qt::CaseInsensitive)
+        || src.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive);
 }
 
-QString wrapSpan(const QString &text, const QString &color, bool italic = false)
+bool isUncOrProtocolRelative(const QString &src)
 {
-    if (text.isEmpty()) return QString();
-    if (italic) {
-        return QStringLiteral("<span style=\"color:%1;font-style:italic;\">%2</span>").arg(color, escapeHtml(text));
-    }
-    return QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(color, escapeHtml(text));
+    return src.size() >= 2
+        && (src[0] == QLatin1Char('/') || src[0] == QLatin1Char('\\'))
+        && (src[1] == QLatin1Char('/') || src[1] == QLatin1Char('\\'));
 }
 
-QString normalizeLang(const QString &raw)
+bool hasUnsupportedScheme(const QString &src)
 {
-    const QString l = raw.trimmed().toLower();
-    if (l == QLatin1String("c++") || l == QLatin1String("cxx") || l == QLatin1String("cc") ||
-        l == QLatin1String("hpp") || l == QLatin1String("hh") || l == QLatin1String("h") || l == QLatin1String("c")) {
-        return QStringLiteral("cpp");
+    const qsizetype colonIdx = src.indexOf(QLatin1Char(':'));
+    if (colonIdx <= 0) return false;
+    // Allow Windows drive-letter paths (e.g. C:/... or C:\...) to proceed to baseDir containment checks.
+    if (colonIdx == 1 && src[0].isLetter()
+        && src.size() >= 3 && (src[2] == QLatin1Char('/') || src[2] == QLatin1Char('\\'))) {
+        return false;
     }
-    if (l == QLatin1String("ts") || l == QLatin1String("tsx") || l == QLatin1String("js") ||
-        l == QLatin1String("jsx") || l == QLatin1String("javascript") || l == QLatin1String("typescript")) {
-        return QStringLiteral("ts");
+    if (!src[0].isLetter()) return false;
+    for (qsizetype i = 1; i < colonIdx; ++i) {
+        const QChar ch = src[i];
+        const bool validSchemeChar = ch.isLetterOrNumber()
+            || ch == QLatin1Char('+') || ch == QLatin1Char('-') || ch == QLatin1Char('.');
+        if (!validSchemeChar) return false;
     }
-    if (l == QLatin1String("py") || l == QLatin1String("python")) return QStringLiteral("python");
-    if (l == QLatin1String("rs") || l == QLatin1String("rust")) return QStringLiteral("rust");
-    if (l == QLatin1String("ps1") || l == QLatin1String("pwsh") || l == QLatin1String("powershell")) return QStringLiteral("powershell");
-    if (l == QLatin1String("sh") || l == QLatin1String("bash") || l == QLatin1String("zsh") || l == QLatin1String("shell")) return QStringLiteral("bash");
-    if (l == QLatin1String("qml")) return QStringLiteral("qml");
-    if (l == QLatin1String("json") || l == QLatin1String("jsonc")) return QStringLiteral("json");
-    if (l == QLatin1String("lua") || l == QLatin1String("xmake")) return QStringLiteral("lua");
-    if (l == QLatin1String("diff") || l == QLatin1String("patch")) return QStringLiteral("diff");
-    if (l == QLatin1String("go") || l == QLatin1String("golang")) return QStringLiteral("go");
-    if (l == QLatin1String("yaml") || l == QLatin1String("yml") || l == QLatin1String("toml")) return QStringLiteral("yaml");
-    return l;
+    return true;
 }
 
-const QSet<QString> &keywordsFor(const QString &lang)
+QString stripQueryAndFragment(const QString &src)
 {
-    static const QSet<QString> kCpp = {
-        QStringLiteral("alignas"), QStringLiteral("alignof"), QStringLiteral("auto"), QStringLiteral("bool"),
-        QStringLiteral("break"), QStringLiteral("case"), QStringLiteral("catch"), QStringLiteral("char"),
-        QStringLiteral("class"), QStringLiteral("const"), QStringLiteral("constexpr"), QStringLiteral("continue"),
-        QStringLiteral("default"), QStringLiteral("delete"), QStringLiteral("do"), QStringLiteral("double"),
-        QStringLiteral("else"), QStringLiteral("enum"), QStringLiteral("explicit"), QStringLiteral("extern"),
-        QStringLiteral("false"), QStringLiteral("float"), QStringLiteral("for"), QStringLiteral("friend"),
-        QStringLiteral("if"), QStringLiteral("inline"), QStringLiteral("int"), QStringLiteral("long"),
-        QStringLiteral("mutable"), QStringLiteral("namespace"), QStringLiteral("new"), QStringLiteral("noexcept"),
-        QStringLiteral("nullptr"), QStringLiteral("operator"), QStringLiteral("override"), QStringLiteral("private"),
-        QStringLiteral("protected"), QStringLiteral("public"), QStringLiteral("return"), QStringLiteral("short"),
-        QStringLiteral("signed"), QStringLiteral("sizeof"), QStringLiteral("static"), QStringLiteral("static_cast"),
-        QStringLiteral("reinterpret_cast"), QStringLiteral("const_cast"), QStringLiteral("struct"), QStringLiteral("switch"),
-        QStringLiteral("template"), QStringLiteral("this"), QStringLiteral("throw"), QStringLiteral("true"),
-        QStringLiteral("try"), QStringLiteral("typedef"), QStringLiteral("typename"), QStringLiteral("union"),
-        QStringLiteral("unsigned"), QStringLiteral("using"), QStringLiteral("virtual"), QStringLiteral("void"),
-        QStringLiteral("volatile"), QStringLiteral("while"), QStringLiteral("signals"), QStringLiteral("slots"),
-        QStringLiteral("emit"), QStringLiteral("Q_OBJECT"), QStringLiteral("Q_PROPERTY"), QStringLiteral("Q_INVOKABLE"),
-    };
-    static const QSet<QString> kTsQml = {
-        QStringLiteral("import"), QStringLiteral("export"), QStringLiteral("from"), QStringLiteral("as"),
-        QStringLiteral("function"), QStringLiteral("const"), QStringLiteral("let"), QStringLiteral("var"),
-        QStringLiteral("return"), QStringLiteral("if"), QStringLiteral("else"), QStringLiteral("for"),
-        QStringLiteral("while"), QStringLiteral("switch"), QStringLiteral("case"), QStringLiteral("break"),
-        QStringLiteral("continue"), QStringLiteral("new"), QStringLiteral("class"), QStringLiteral("extends"),
-        QStringLiteral("interface"), QStringLiteral("type"), QStringLiteral("enum"), QStringLiteral("async"),
-        QStringLiteral("await"), QStringLiteral("try"), QStringLiteral("catch"), QStringLiteral("finally"),
-        QStringLiteral("throw"), QStringLiteral("true"), QStringLiteral("false"), QStringLiteral("null"),
-        QStringLiteral("undefined"), QStringLiteral("this"), QStringLiteral("readonly"), QStringLiteral("property"),
-        QStringLiteral("signal"), QStringLiteral("required"), QStringLiteral("default"), QStringLiteral("pragma"),
-        QStringLiteral("Component"), QStringLiteral("Qt"),
-    };
-    static const QSet<QString> kPython = {
-        QStringLiteral("and"), QStringLiteral("as"), QStringLiteral("assert"), QStringLiteral("async"),
-        QStringLiteral("await"), QStringLiteral("break"), QStringLiteral("class"), QStringLiteral("continue"),
-        QStringLiteral("def"), QStringLiteral("del"), QStringLiteral("elif"), QStringLiteral("else"),
-        QStringLiteral("except"), QStringLiteral("False"), QStringLiteral("finally"), QStringLiteral("for"),
-        QStringLiteral("from"), QStringLiteral("global"), QStringLiteral("if"), QStringLiteral("import"),
-        QStringLiteral("in"), QStringLiteral("is"), QStringLiteral("lambda"), QStringLiteral("None"),
-        QStringLiteral("nonlocal"), QStringLiteral("not"), QStringLiteral("or"), QStringLiteral("pass"),
-        QStringLiteral("raise"), QStringLiteral("return"), QStringLiteral("True"), QStringLiteral("try"),
-        QStringLiteral("while"), QStringLiteral("with"), QStringLiteral("yield"),
-    };
-    static const QSet<QString> kRustGo = {
-        QStringLiteral("fn"), QStringLiteral("func"), QStringLiteral("let"), QStringLiteral("mut"),
-        QStringLiteral("pub"), QStringLiteral("struct"), QStringLiteral("enum"), QStringLiteral("impl"),
-        QStringLiteral("trait"), QStringLiteral("match"), QStringLiteral("if"), QStringLiteral("else"),
-        QStringLiteral("for"), QStringLiteral("while"), QStringLiteral("loop"), QStringLiteral("return"),
-        QStringLiteral("use"), QStringLiteral("mod"), QStringLiteral("package"), QStringLiteral("import"),
-        QStringLiteral("defer"), QStringLiteral("go"), QStringLiteral("chan"), QStringLiteral("select"),
-        QStringLiteral("async"), QStringLiteral("await"), QStringLiteral("true"), QStringLiteral("false"),
-        QStringLiteral("self"), QStringLiteral("Self"), QStringLiteral("const"), QStringLiteral("type"),
-        QStringLiteral("interface"), QStringLiteral("var"), QStringLiteral("nil"), QStringLiteral("Some"),
-        QStringLiteral("None"), QStringLiteral("Ok"), QStringLiteral("Err"),
-    };
-    static const QSet<QString> kShell = {
-        QStringLiteral("if"), QStringLiteral("then"), QStringLiteral("else"), QStringLiteral("elif"),
-        QStringLiteral("fi"), QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("do"),
-        QStringLiteral("done"), QStringLiteral("while"), QStringLiteral("case"), QStringLiteral("esac"),
-        QStringLiteral("function"), QStringLiteral("return"), QStringLiteral("export"), QStringLiteral("local"),
-        QStringLiteral("try"), QStringLiteral("catch"), QStringLiteral("finally"), QStringLiteral("param"),
-        QStringLiteral("foreach"), QStringLiteral("switch"), QStringLiteral("exit"), QStringLiteral("true"),
-        QStringLiteral("false"), QStringLiteral("echo"), QStringLiteral("cd"), QStringLiteral("git"),
-        QStringLiteral("xmake"), QStringLiteral("python"),
-    };
-    static const QSet<QString> kLua = {
-        QStringLiteral("and"), QStringLiteral("break"), QStringLiteral("do"), QStringLiteral("else"),
-        QStringLiteral("elseif"), QStringLiteral("end"), QStringLiteral("false"), QStringLiteral("for"),
-        QStringLiteral("function"), QStringLiteral("if"), QStringLiteral("in"), QStringLiteral("local"),
-        QStringLiteral("nil"), QStringLiteral("not"), QStringLiteral("or"), QStringLiteral("repeat"),
-        QStringLiteral("return"), QStringLiteral("then"), QStringLiteral("true"), QStringLiteral("until"),
-        QStringLiteral("while"), QStringLiteral("target"), QStringLiteral("target_end"), QStringLiteral("task"),
-        QStringLiteral("task_end"), QStringLiteral("add_files"), QStringLiteral("add_frameworks"),
-    };
-    static const QSet<QString> kEmpty;
-
-    if (lang == QLatin1String("cpp")) return kCpp;
-    if (lang == QLatin1String("ts") || lang == QLatin1String("qml")) return kTsQml;
-    if (lang == QLatin1String("python")) return kPython;
-    if (lang == QLatin1String("rust") || lang == QLatin1String("go")) return kRustGo;
-    if (lang == QLatin1String("powershell") || lang == QLatin1String("bash")) return kShell;
-    if (lang == QLatin1String("lua")) return kLua;
-    return kEmpty;
+    qsizetype cut = src.size();
+    const qsizetype qIdx = src.indexOf(QLatin1Char('?'));
+    if (qIdx >= 0 && qIdx < cut) cut = qIdx;
+    const qsizetype hIdx = src.indexOf(QLatin1Char('#'));
+    if (hIdx >= 0 && hIdx < cut) cut = hIdx;
+    return src.left(cut);
 }
 
-bool isIdentStart(QChar c) { return c.isLetter() || c == QLatin1Char('_'); }
-bool isIdentPart(QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); }
-
-bool isLikelyTypeName(const QString &word)
+/**
+ * Resolves a Markdown image src against baseDir. Allows http/https, qrc, and
+ * data:image URLs verbatim; rejects protocol-relative, UNC, and unsupported
+ * schemes; restricts local and file:// paths strictly within canonical baseDir.
+ */
+QString resolveImageSource(const QString &rawSrc, const QString &baseDir)
 {
-    if (word.size() < 2) return false;
-    if (word.startsWith(QLatin1Char('Q')) && word[1].isUpper()) return true;
-    if (word[0].isUpper()) {
-        for (int i = 1; i < word.size(); ++i) {
-            if (word[i].isLower()) return true;
+    const QString trimmed = rawSrc.trimmed();
+    if (trimmed.isEmpty()) return QString();
+    if (hasAllowedRemoteOrInlineScheme(trimmed)) return trimmed;
+    if (isUncOrProtocolRelative(trimmed)) return QString();
+
+    const bool isFileUrl = trimmed.startsWith(QLatin1String("file://"), Qt::CaseInsensitive);
+    if (!isFileUrl && hasUnsupportedScheme(trimmed)) return QString();
+
+    if (baseDir.trimmed().isEmpty()) return QString();
+
+    const QFileInfo baseInfo(baseDir);
+    QString baseCanon = baseInfo.canonicalFilePath();
+    if (baseCanon.isEmpty()) baseCanon = baseInfo.absoluteFilePath();
+    baseCanon = QDir::cleanPath(baseCanon);
+    if (baseCanon.isEmpty()) return QString();
+
+    const QString basePrefix = baseCanon.endsWith(QLatin1Char('/'))
+        ? baseCanon
+        : (baseCanon + QLatin1Char('/'));
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity pathCs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity pathCs = Qt::CaseSensitive;
+#endif
+
+    const auto fileInfoFor = [&](const QString &path) -> QFileInfo {
+        const QFileInfo direct(path);
+        return direct.isAbsolute() ? direct : QFileInfo(QDir(baseDir).filePath(path));
+    };
+
+    QFileInfo fi;
+    if (isFileUrl) {
+        const QUrl fileUrl(trimmed);
+        if (!fileUrl.isValid() || !fileUrl.isLocalFile()) return QString();
+        const QString host = fileUrl.host();
+        if (!host.isEmpty() && host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) != 0) {
+            return QString();
+        }
+        const QString localPath = fileUrl.toLocalFile();
+        if (localPath.isEmpty() || isUncOrProtocolRelative(localPath)) return QString();
+        fi = fileInfoFor(localPath);
+    } else {
+        const QString stripped = stripQueryAndFragment(trimmed);
+        if (stripped.isEmpty() || isUncOrProtocolRelative(stripped) || hasUnsupportedScheme(stripped)) {
+            return QString();
+        }
+        fi = fileInfoFor(stripped);
+        if (!fi.exists() && stripped.contains(QLatin1Char('%'))) {
+            const QString decoded = QUrl::fromPercentEncoding(stripped.toUtf8());
+            if (!decoded.isEmpty() && !isUncOrProtocolRelative(decoded) && !hasUnsupportedScheme(decoded)) {
+                const QFileInfo decodedFi = fileInfoFor(decoded);
+                if (decodedFi.exists()) fi = decodedFi;
+            }
         }
     }
-    static const QSet<QString> kBuiltinTypes = {
-        QStringLiteral("size_t"), QStringLiteral("uint8_t"), QStringLiteral("uint16_t"),
-        QStringLiteral("uint32_t"), QStringLiteral("uint64_t"), QStringLiteral("int32_t"),
-        QStringLiteral("int64_t"), QStringLiteral("string"), QStringLiteral("number"),
-        QStringLiteral("boolean"), QStringLiteral("any"), QStringLiteral("unknown"),
-        QStringLiteral("std"), QStringLiteral("qreal"), QStringLiteral("quint16"),
-        QStringLiteral("quintptr"), QStringLiteral("qintptr"), QStringLiteral("HWND"),
-        QStringLiteral("HANDLE"), QStringLiteral("DWORD"), QStringLiteral("HPCON"),
-    };
-    return kBuiltinTypes.contains(word);
+
+    if (!fi.exists()) return QString();
+
+    const QString targetCanon = QDir::cleanPath(fi.canonicalFilePath());
+    if (targetCanon.isEmpty()) return QString();
+
+    const bool contained = targetCanon.compare(baseCanon, pathCs) == 0
+        || targetCanon.startsWith(basePrefix, pathCs);
+    if (!contained) return QString();
+
+    return QUrl::fromLocalFile(targetCanon).toString();
 }
 
-QString highlightDiff(const QString &code, const SyntaxPalette &pal)
-{
-    const QStringList lines = code.split(QLatin1Char('\n'));
-    QString out;
-    out.reserve(code.size() * 2);
-    for (int i = 0; i < lines.size(); ++i) {
-        const QString &line = lines[i];
-        if (line.startsWith(QStringLiteral("@@"))) {
-            out += wrapSpan(line, pal.diffHunkFg);
-        } else if (line.startsWith(QLatin1Char('+')) && !line.startsWith(QStringLiteral("+++"))) {
-            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
-                       .arg(pal.diffAddBg, pal.diffAddFg, escapeHtml(line));
-        } else if (line.startsWith(QLatin1Char('-')) && !line.startsWith(QStringLiteral("---"))) {
-            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
-                       .arg(pal.diffDelBg, pal.diffDelFg, escapeHtml(line));
-        } else {
-            out += escapeHtml(line);
-        }
-        if (i + 1 < lines.size()) out += QLatin1Char('\n');
-    }
-    return out;
-}
-
-// SAX state collector powered by official md4c (CommonMark + GFM tables/tasklists/strikethrough)
+/**
+ * SAX state collector for md4c (CommonMark + GFM tables, task lists, strikethrough).
+ * Splits Markdown images out of top-level paragraphs into standalone "image" blocks
+ * so QML renders them natively without breaking RichText TextEdit layout.
+ */
 struct Md4cCollector {
+    struct OpenSpan {
+        MD_SPANTYPE type;
+        QString openHtml;
+        QString closeHtml;
+    };
+
     bool dark = false;
+    const QString &baseDir;
     QVariantList blocks;
 
-    QString hColor;
-    QString bodyColor;
-    QString quoteColor;
-    QString strongColor;
-    QString codeBg;
-    QString codeFg;
-    QString linkColor;
-    QString borderCol;
-    QString thBg;
+    QString hColor, bodyColor, quoteColor, strongColor, codeBg, codeFg, linkColor, borderCol, thBg;
 
     int depth = 0;
     QString topKind;
@@ -265,10 +169,22 @@ struct Md4cCollector {
     QString htmlBuf;
     bool inCodeBlock = false;
     bool inInlineCode = false;
+    bool blockHasContent = false;
+    bool paragraphHasContent = false;
+    bool paragraphSplitByImage = false;
     QList<int> listOrderedCounters; // -1 = unordered, >=1 = ordered counter
+    QList<OpenSpan> openSpans;
+    QVariantList pendingBlocks;
 
-    explicit Md4cCollector(bool isDark)
+    // Active MD_SPAN_IMG capture state; nested spans inside alt text accumulate as plain text.
+    int imageDepth = 0;
+    QString imageRawSrc;
+    QString imageTitle;
+    QString imageAlt;
+
+    Md4cCollector(bool isDark, const QString &docBaseDir)
         : dark(isDark)
+        , baseDir(docBaseDir)
         , hColor(isDark ? QStringLiteral("#F8FAFC") : QStringLiteral("#111827"))
         , bodyColor(isDark ? QStringLiteral("#D8E1EE") : QStringLiteral("#374151"))
         , quoteColor(isDark ? QStringLiteral("#A9BAD2") : QStringLiteral("#4B5563"))
@@ -283,8 +199,50 @@ struct Md4cCollector {
 
     static QString attrToString(const MD_ATTRIBUTE &a)
     {
-        if (!a.text || a.size == 0) return QString();
-        return QString::fromUtf8(a.text, static_cast<int>(a.size));
+        return (!a.text || a.size == 0) ? QString() : QString::fromUtf8(a.text, static_cast<int>(a.size));
+    }
+
+    bool inTopParagraph() const { return topKind == QLatin1String("paragraph") && depth == 1; }
+
+    void markContent()
+    {
+        blockHasContent = true;
+        if (inTopParagraph()) paragraphHasContent = true;
+    }
+
+    void emitHtmlBlock(const QString &kind, const QString &closingTag)
+    {
+        htmlBuf += closingTag;
+        blocks.append(QVariantMap{{QStringLiteral("kind"), kind}, {QStringLiteral("html"), htmlBuf}});
+    }
+
+    void emitImageBlock()
+    {
+        const QVariantMap imgBlock{
+            {QStringLiteral("kind"), QStringLiteral("image")},
+            {QStringLiteral("source"), resolveImageSource(imageRawSrc, baseDir)},
+            {QStringLiteral("rawSource"), imageRawSrc},
+            {QStringLiteral("alt"), imageAlt},
+            {QStringLiteral("title"), imageTitle},
+        };
+
+        if (inTopParagraph()) {
+            if (paragraphHasContent) {
+                for (qsizetype i = openSpans.size() - 1; i >= 0; --i) htmlBuf += openSpans[i].closeHtml;
+                emitHtmlBlock(QStringLiteral("paragraph"), QStringLiteral("</span>"));
+            }
+            blocks.append(imgBlock);
+            htmlBuf = QStringLiteral("<span style=\"color:%1;\">").arg(bodyColor);
+            for (const OpenSpan &span : openSpans) htmlBuf += span.openHtml;
+            paragraphHasContent = false;
+            paragraphSplitByImage = true;
+        } else {
+            pendingBlocks.append(imgBlock);
+        }
+
+        imageRawSrc.clear();
+        imageTitle.clear();
+        imageAlt.clear();
     }
 
     int onEnterBlock(MD_BLOCKTYPE type, void *detail)
@@ -295,7 +253,9 @@ struct Md4cCollector {
             htmlBuf.clear();
             rawCode.clear();
             codeLang.clear();
-            inCodeBlock = false;
+            inCodeBlock = blockHasContent = paragraphHasContent = paragraphSplitByImage = false;
+            openSpans.clear();
+            pendingBlocks.clear();
             switch (type) {
             case MD_BLOCK_H: {
                 topKind = QStringLiteral("heading");
@@ -304,10 +264,6 @@ struct Md4cCollector {
                 htmlBuf += QStringLiteral("<span style=\"color:%1;\">").arg(hColor);
                 break;
             }
-            case MD_BLOCK_P:
-                topKind = QStringLiteral("paragraph");
-                htmlBuf += QStringLiteral("<span style=\"color:%1;\">").arg(bodyColor);
-                break;
             case MD_BLOCK_CODE: {
                 topKind = QStringLiteral("code");
                 inCodeBlock = true;
@@ -345,14 +301,8 @@ struct Md4cCollector {
             }
         } else {
             switch (type) {
-            case MD_BLOCK_CODE:
-                inCodeBlock = true;
-                htmlBuf += QStringLiteral("<pre style=\"margin:4px 0;\">");
-                break;
-            case MD_BLOCK_UL:
-                listOrderedCounters.push_back(-1);
-                htmlBuf += QStringLiteral("<div style=\"margin-left:14px;\">");
-                break;
+            case MD_BLOCK_CODE: inCodeBlock = true; htmlBuf += QStringLiteral("<pre style=\"margin:4px 0;\">"); break;
+            case MD_BLOCK_UL: listOrderedCounters.push_back(-1); htmlBuf += QStringLiteral("<div style=\"margin-left:14px;\">"); break;
             case MD_BLOCK_OL: {
                 auto *od = static_cast<MD_BLOCK_OL_DETAIL *>(detail);
                 listOrderedCounters.push_back(od ? static_cast<int>(od->start) : 1);
@@ -373,9 +323,10 @@ struct Md4cCollector {
             case MD_BLOCK_P:
                 if (topKind == QLatin1String("quote")) htmlBuf += QStringLiteral("<p style=\"margin:3px 0;\">");
                 break;
-            case MD_BLOCK_TR:
-                htmlBuf += QStringLiteral("<tr>");
+            case MD_BLOCK_TABLE:
+                htmlBuf += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse:collapse;border:1px solid %1;\">").arg(borderCol);
                 break;
+            case MD_BLOCK_TR: htmlBuf += QStringLiteral("<tr>"); break;
             case MD_BLOCK_TH:
                 htmlBuf += QStringLiteral("<th align=\"left\" style=\"background:%1;border:1px solid %2;color:%3;font-weight:600;\">")
                                .arg(thBg, borderCol, hColor);
@@ -383,8 +334,7 @@ struct Md4cCollector {
             case MD_BLOCK_TD:
                 htmlBuf += QStringLiteral("<td style=\"border:1px solid %1;color:%2;\">").arg(borderCol, bodyColor);
                 break;
-            default:
-                break;
+            default: break;
             }
         }
         ++depth;
@@ -405,71 +355,49 @@ struct Md4cCollector {
                     {QStringLiteral("kind"), QStringLiteral("code")},
                     {QStringLiteral("language"), codeLang.isEmpty() ? QStringLiteral("text") : codeLang},
                     {QStringLiteral("rawCode"), rawCode},
-                    {QStringLiteral("html"), MarkdownRenderer::highlightCodeToHtml(rawCode, codeLang, dark)},
+                    {QStringLiteral("html"), SyntaxHighlighter::highlightToHtml(rawCode, codeLang, dark)},
                 });
                 inCodeBlock = false;
             } else if (topKind == QLatin1String("heading")) {
-                htmlBuf += QStringLiteral("</span>");
-                blocks.append(QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("heading")},
-                    {QStringLiteral("level"), headingLevel},
-                    {QStringLiteral("html"), htmlBuf},
-                });
+                if (blockHasContent || pendingBlocks.isEmpty()) {
+                    htmlBuf += QStringLiteral("</span>");
+                    blocks.append(QVariantMap{
+                        {QStringLiteral("kind"), QStringLiteral("heading")},
+                        {QStringLiteral("level"), headingLevel},
+                        {QStringLiteral("html"), htmlBuf},
+                    });
+                }
             } else if (topKind == QLatin1String("table")) {
-                htmlBuf += QStringLiteral("</table>");
-                blocks.append(QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("table")},
-                    {QStringLiteral("html"), htmlBuf},
-                });
+                emitHtmlBlock(QStringLiteral("table"), QStringLiteral("</table>"));
             } else if (topKind == QLatin1String("list")) {
                 if (!listOrderedCounters.isEmpty()) listOrderedCounters.removeLast();
-                htmlBuf += QStringLiteral("</div>");
-                blocks.append(QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("list")},
-                    {QStringLiteral("html"), htmlBuf},
-                });
+                emitHtmlBlock(QStringLiteral("list"), QStringLiteral("</div>"));
             } else if (topKind == QLatin1String("quote")) {
-                htmlBuf += QStringLiteral("</div>");
-                blocks.append(QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("quote")},
-                    {QStringLiteral("html"), htmlBuf},
-                });
-            } else {
-                htmlBuf += QStringLiteral("</span>");
-                blocks.append(QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("paragraph")},
-                    {QStringLiteral("html"), htmlBuf},
-                });
+                if (blockHasContent || pendingBlocks.isEmpty()) emitHtmlBlock(QStringLiteral("quote"), QStringLiteral("</div>"));
+            } else if (paragraphHasContent) {
+                emitHtmlBlock(QStringLiteral("paragraph"), QStringLiteral("</span>"));
             }
+            for (const QVariant &pb : pendingBlocks) blocks.append(pb);
+            pendingBlocks.clear();
+            openSpans.clear();
             topKind.clear();
         } else {
             switch (type) {
-            case MD_BLOCK_CODE:
-                inCodeBlock = false;
-                htmlBuf += QStringLiteral("</pre>");
-                break;
+            case MD_BLOCK_CODE: inCodeBlock = false; htmlBuf += QStringLiteral("</pre>"); break;
             case MD_BLOCK_UL:
             case MD_BLOCK_OL:
                 if (!listOrderedCounters.isEmpty()) listOrderedCounters.removeLast();
                 htmlBuf += QStringLiteral("</div>");
                 break;
-            case MD_BLOCK_LI:
-                htmlBuf += QStringLiteral("</p>");
-                break;
+            case MD_BLOCK_LI: htmlBuf += QStringLiteral("</p>"); break;
             case MD_BLOCK_P:
                 if (topKind == QLatin1String("quote")) htmlBuf += QStringLiteral("</p>");
                 break;
-            case MD_BLOCK_TR:
-                htmlBuf += QStringLiteral("</tr>");
-                break;
-            case MD_BLOCK_TH:
-                htmlBuf += QStringLiteral("</th>");
-                break;
-            case MD_BLOCK_TD:
-                htmlBuf += QStringLiteral("</td>");
-                break;
-            default:
-                break;
+            case MD_BLOCK_TABLE: htmlBuf += QStringLiteral("</table>"); break;
+            case MD_BLOCK_TR: htmlBuf += QStringLiteral("</tr>"); break;
+            case MD_BLOCK_TH: htmlBuf += QStringLiteral("</th>"); break;
+            case MD_BLOCK_TD: htmlBuf += QStringLiteral("</td>"); break;
+            default: break;
             }
         }
         return 0;
@@ -477,43 +405,61 @@ struct Md4cCollector {
 
     int onEnterSpan(MD_SPANTYPE type, void *detail)
     {
+        if (type == MD_SPAN_IMG) {
+            if (imageDepth == 0) {
+                auto *id = static_cast<MD_SPAN_IMG_DETAIL *>(detail);
+                imageRawSrc = id ? attrToString(id->src).trimmed() : QString();
+                imageTitle = id ? attrToString(id->title) : QString();
+                imageAlt.clear();
+            }
+            ++imageDepth;
+            return 0;
+        }
+        if (imageDepth > 0) return 0;
+
+        QString openHtml;
+        QString closeHtml;
         switch (type) {
         case MD_SPAN_STRONG:
-            htmlBuf += QStringLiteral("<strong style=\"font-weight:600;color:%1;\">").arg(strongColor);
+            openHtml = QStringLiteral("<strong style=\"font-weight:600;color:%1;\">").arg(strongColor);
+            closeHtml = QStringLiteral("</strong>");
             break;
-        case MD_SPAN_EM:
-            htmlBuf += QStringLiteral("<i>");
-            break;
-        case MD_SPAN_DEL:
-            htmlBuf += QStringLiteral("<s>");
-            break;
+        case MD_SPAN_EM: openHtml = QStringLiteral("<i>"); closeHtml = QStringLiteral("</i>"); break;
+        case MD_SPAN_DEL: openHtml = QStringLiteral("<s>"); closeHtml = QStringLiteral("</s>"); break;
         case MD_SPAN_CODE:
             inInlineCode = true;
-            htmlBuf += QStringLiteral("<span style=\"font-family:'Monaspace Xenon NF','Cascadia Mono','Consolas',monospace;background:%1;color:%2;\">&nbsp;")
+            openHtml = QStringLiteral("<span style=\"font-family:'Monaspace Xenon NF','Cascadia Mono','Consolas',monospace;background:%1;color:%2;\">&nbsp;")
                            .arg(codeBg, codeFg);
+            closeHtml = QStringLiteral("&nbsp;</span>");
             break;
         case MD_SPAN_A: {
             auto *ad = static_cast<MD_SPAN_A_DETAIL *>(detail);
-            const QString href = ad ? escapeHtml(attrToString(ad->href)) : QString();
-            htmlBuf += QStringLiteral("<a href=\"%1\" style=\"color:%2;text-decoration:none;\">").arg(href, linkColor);
+            const QString href = ad ? attrToString(ad->href).toHtmlEscaped() : QString();
+            openHtml = QStringLiteral("<a href=\"%1\" style=\"color:%2;text-decoration:none;\">").arg(href, linkColor);
+            closeHtml = QStringLiteral("</a>");
             break;
         }
-        default:
-            break;
+        default: return 0;
         }
+        htmlBuf += openHtml;
+        if (inTopParagraph()) openSpans.push_back(OpenSpan{type, openHtml, closeHtml});
         return 0;
     }
 
     int onLeaveSpan(MD_SPANTYPE type, void *)
     {
+        if (type == MD_SPAN_IMG) {
+            if (imageDepth > 0 && --imageDepth == 0) emitImageBlock();
+            return 0;
+        }
+        if (imageDepth > 0) return 0;
+
+        if (inTopParagraph() && !openSpans.isEmpty() && openSpans.last().type == type) openSpans.removeLast();
         switch (type) {
         case MD_SPAN_STRONG: htmlBuf += QStringLiteral("</strong>"); break;
         case MD_SPAN_EM: htmlBuf += QStringLiteral("</i>"); break;
         case MD_SPAN_DEL: htmlBuf += QStringLiteral("</s>"); break;
-        case MD_SPAN_CODE:
-            inInlineCode = false;
-            htmlBuf += QStringLiteral("&nbsp;</span>");
-            break;
+        case MD_SPAN_CODE: inInlineCode = false; htmlBuf += QStringLiteral("&nbsp;</span>"); break;
         case MD_SPAN_A: htmlBuf += QStringLiteral("</a>"); break;
         default: break;
         }
@@ -522,26 +468,55 @@ struct Md4cCollector {
 
     int onText(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size)
     {
+        if (imageDepth > 0) {
+            if (type == MD_TEXT_SOFTBR || type == MD_TEXT_BR) imageAlt += QLatin1Char(' ');
+            else if (type == MD_TEXT_NULLCHAR) imageAlt += QChar(0xFFFD);
+            else {
+                const QString s = QString::fromUtf8(text, static_cast<int>(size));
+                imageAlt += (type == MD_TEXT_ENTITY) ? decodeBasicEntity(s) : s;
+            }
+            return 0;
+        }
+
         if (type == MD_TEXT_SOFTBR) {
-            if (inCodeBlock && depth == 1) rawCode += QLatin1Char('\n');
-            else htmlBuf += QLatin1Char(' ');
+            if (inCodeBlock) {
+                if (depth == 1) rawCode += QLatin1Char('\n');
+                else htmlBuf += QLatin1Char('\n');
+            } else if (!(inTopParagraph() && !paragraphHasContent && !inInlineCode)) {
+                htmlBuf += QLatin1Char(' ');
+            }
             return 0;
         }
         if (type == MD_TEXT_BR) {
-            if (inCodeBlock && depth == 1) rawCode += QLatin1Char('\n');
-            else htmlBuf += QStringLiteral("<br/>");
+            if (inCodeBlock) {
+                if (depth == 1) rawCode += QLatin1Char('\n');
+                else htmlBuf += QLatin1Char('\n');
+            } else {
+                htmlBuf += QStringLiteral("<br/>");
+            }
             return 0;
         }
-        const QString s = QString::fromUtf8(text, static_cast<int>(size));
+
+        QString s = (type == MD_TEXT_NULLCHAR)
+            ? QString(QChar(0xFFFD))
+            : QString::fromUtf8(text, static_cast<int>(size));
         if (inCodeBlock && depth == 1) {
             rawCode += s;
             return 0;
         }
+        if (inTopParagraph() && !paragraphHasContent && !inInlineCode && paragraphSplitByImage) {
+            qsizetype firstNonSpace = 0;
+            while (firstNonSpace < s.size() && s[firstNonSpace].isSpace()) ++firstNonSpace;
+            if (firstNonSpace == s.size()) return 0;
+            if (firstNonSpace > 0) s = s.mid(firstNonSpace);
+        }
         if (type == MD_TEXT_ENTITY) {
-            htmlBuf += s; // Already a valid HTML entity from md4c
+            htmlBuf += s;
+            markContent();
             return 0;
         }
-        htmlBuf += escapeHtml(s);
+        htmlBuf += s.toHtmlEscaped();
+        if (inInlineCode || !s.trimmed().isEmpty()) markContent();
         return 0;
     }
 };
@@ -550,169 +525,20 @@ struct Md4cCollector {
 
 QString MarkdownRenderer::detectLanguageFromPath(const QString &filePath)
 {
-    const QFileInfo fi(filePath);
-    const QString name = fi.fileName().toLower();
-    if (name == QLatin1String("xmake.lua")) return QStringLiteral("lua");
-    return normalizeLang(fi.suffix().toLower());
+    return SyntaxHighlighter::detectLanguageFromPath(filePath);
 }
 
 QString MarkdownRenderer::highlightCodeToHtml(const QString &code, const QString &language, bool dark)
 {
-    const SyntaxPalette pal = paletteFor(dark);
-    const QString lang = normalizeLang(language);
-
-    if (lang == QLatin1String("diff")) {
-        return highlightDiff(code, pal);
-    }
-
-    const QSet<QString> &keywords = keywordsFor(lang);
-    const bool hashComments = (lang == QLatin1String("python") || lang == QLatin1String("bash") ||
-                               lang == QLatin1String("powershell") || lang == QLatin1String("yaml"));
-    const bool dashComments = (lang == QLatin1String("lua"));
-    const bool slashComments = !hashComments && !dashComments && lang != QLatin1String("json");
-    const bool isJson = (lang == QLatin1String("json"));
-
-    QString out;
-    out.reserve(code.size() * 2);
-
-    const qsizetype n = code.size();
-    qsizetype i = 0;
-    bool lineStart = true;
-
-    while (i < n) {
-        const QChar c = code[i];
-
-        if (c == QLatin1Char('\n')) {
-            out += QLatin1Char('\n');
-            lineStart = true;
-            ++i;
-            continue;
-        }
-
-        if (c == QLatin1Char(' ') || c == QLatin1Char('\t') || c == QLatin1Char('\r')) {
-            if (c != QLatin1Char('\r')) out += c;
-            ++i;
-            continue;
-        }
-
-        if (lang == QLatin1String("cpp") && lineStart && c == QLatin1Char('#')) {
-            qsizetype j = i;
-            while (j < n && code[j] != QLatin1Char('\n')) ++j;
-            out += wrapSpan(code.mid(i, j - i), pal.preproc);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if ((slashComments && c == QLatin1Char('/') && i + 1 < n && code[i + 1] == QLatin1Char('/')) ||
-            (hashComments && c == QLatin1Char('#')) ||
-            (dashComments && c == QLatin1Char('-') && i + 1 < n && code[i + 1] == QLatin1Char('-'))) {
-            qsizetype j = i;
-            while (j < n && code[j] != QLatin1Char('\n')) ++j;
-            out += wrapSpan(code.mid(i, j - i), pal.comment, true);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if (slashComments && c == QLatin1Char('/') && i + 1 < n && code[i + 1] == QLatin1Char('*')) {
-            qsizetype j = i + 2;
-            while (j + 1 < n && !(code[j] == QLatin1Char('*') && code[j + 1] == QLatin1Char('/'))) ++j;
-            j = (j + 1 < n) ? j + 2 : n;
-            out += wrapSpan(code.mid(i, j - i), pal.comment, true);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if (c == QLatin1Char('"') || c == QLatin1Char('\'') || c == QLatin1Char('`')) {
-            const QChar quote = c;
-            qsizetype j = i + 1;
-            while (j < n) {
-                if (code[j] == QLatin1Char('\\') && j + 1 < n) {
-                    j += 2;
-                    continue;
-                }
-                if (code[j] == quote) {
-                    ++j;
-                    break;
-                }
-                if (code[j] == QLatin1Char('\n') && quote != QLatin1Char('`')) {
-                    break;
-                }
-                ++j;
-            }
-            bool jsonKey = false;
-            if (isJson && quote == QLatin1Char('"')) {
-                qsizetype k = j;
-                while (k < n && (code[k] == QLatin1Char(' ') || code[k] == QLatin1Char('\t'))) ++k;
-                if (k < n && code[k] == QLatin1Char(':')) jsonKey = true;
-            }
-            out += wrapSpan(code.mid(i, j - i), jsonKey ? pal.typeName : pal.stringLit);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if (c.isDigit()) {
-            qsizetype j = i + 1;
-            while (j < n && (code[j].isLetterOrNumber() || code[j] == QLatin1Char('.') || code[j] == QLatin1Char('_'))) {
-                ++j;
-            }
-            out += wrapSpan(code.mid(i, j - i), pal.numberLit);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if ((lang == QLatin1String("powershell") || lang == QLatin1String("bash")) && c == QLatin1Char('$')) {
-            qsizetype j = i + 1;
-            while (j < n && (isIdentPart(code[j]) || code[j] == QLatin1Char(':'))) ++j;
-            out += wrapSpan(code.mid(i, j - i), pal.typeName);
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        if (isIdentStart(c)) {
-            qsizetype j = i + 1;
-            while (j < n && isIdentPart(code[j])) ++j;
-            const QString word = code.mid(i, j - i);
-
-            if (isJson && (word == QLatin1String("true") || word == QLatin1String("false") || word == QLatin1String("null"))) {
-                out += wrapSpan(word, pal.keyword);
-            } else if (keywords.contains(word)) {
-                out += wrapSpan(word, pal.keyword);
-            } else if (isLikelyTypeName(word)) {
-                out += wrapSpan(word, pal.typeName);
-            } else {
-                qsizetype k = j;
-                while (k < n && code[k] == QLatin1Char(' ')) ++k;
-                if (k < n && code[k] == QLatin1Char('(')) {
-                    out += wrapSpan(word, pal.funcName);
-                } else {
-                    out += escapeHtml(word);
-                }
-            }
-            i = j;
-            lineStart = false;
-            continue;
-        }
-
-        out += escapeHtml(QString(c));
-        lineStart = false;
-        ++i;
-    }
-
-    return out;
+    return SyntaxHighlighter::highlightToHtml(code, language, dark);
 }
 
-QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool dark)
+QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool dark, const QString &baseDir)
 {
     if (markdown.isEmpty()) return QVariantList{};
 
     const QByteArray utf8 = markdown.toUtf8();
-    Md4cCollector collector(dark);
+    Md4cCollector collector(dark, baseDir);
 
     MD_PARSER parser{};
     parser.abi_version = 0;
@@ -739,14 +565,14 @@ QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool
 
 QVariantList MarkdownRenderer::renderSourceCodeBlocks(const QString &filePath, const QString &content, bool dark)
 {
-    const QString lang = detectLanguageFromPath(filePath);
+    const QString lang = SyntaxHighlighter::detectLanguageFromPath(filePath);
     const QString clean = QString(content).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     return QVariantList{
         QVariantMap{
             {QStringLiteral("kind"), QStringLiteral("code")},
             {QStringLiteral("language"), lang.isEmpty() ? QStringLiteral("text") : lang},
             {QStringLiteral("rawCode"), clean},
-            {QStringLiteral("html"), highlightCodeToHtml(clean, lang, dark)},
+            {QStringLiteral("html"), SyntaxHighlighter::highlightToHtml(clean, lang, dark)},
             {QStringLiteral("fullFile"), true},
         },
     };
