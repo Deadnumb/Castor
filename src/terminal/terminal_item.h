@@ -7,8 +7,22 @@
 #include <QFont>
 #include <QQuickItem>
 #include <QTimer>
+#include <atomic>
 #include <memory>
 
+/**
+ * Interactive QQuickItem terminal controller.
+ *
+ * Manages PTY process lifecycle, debounced ConPTY resizes, 120 Hz VSync frame
+ * coalescing, keyboard/SGR-mouse/IME/selection input, and delegates scene-graph
+ * geometry and glyph-atlas rendering to TerminalSGNode in updatePaintNode().
+ *
+ * Threading:
+ * - PTY output callbacks run on the ConPTY reader thread, feed m_buffer under
+ *   its internal lock, and set m_frameDirty (release/acq_rel) for the GUI timer.
+ * - All QQuickItem methods, input handlers, and timers execute on the GUI thread.
+ * - updatePaintNode() executes on the Qt Quick render thread during sync.
+ */
 class TerminalItem : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
@@ -111,6 +125,7 @@ private slots:
 
 private:
     void recomputeCellMetrics();
+    void applyFontMetricsChange();
     void updateGridDimensions(bool immediatePty);
     void sendRawBytes(const QByteArray &bytes);
     void sendMouseSgr(int buttonCode, int col, int row, bool pressed);
@@ -143,16 +158,16 @@ private:
     QColor m_defaultFg = QColor(0xE6, 0xE8, 0xEE);
     QColor m_cursorColor = QColor(0xE6, 0xEA, 0xF2);
 
-    // Selection state
+    // Viewport selection state
     bool m_selecting = false;
     bool m_hasSelection = false;
     QPoint m_selStart{-1, -1};
     QPoint m_selEnd{-1, -1};
 
-    // IME preedit text
+    // Active IME composition text
     QString m_preeditText;
 
-    // Cursor blink & VSync frame coalescing
+    // Cursor blink and VSync frame coalescing timers
     bool m_cursorBlinkOn = true;
     std::atomic<bool> m_frameDirty{false};
     QTimer m_frameTimer;

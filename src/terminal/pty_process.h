@@ -6,6 +6,13 @@
 #include <functional>
 #include <memory>
 
+/**
+ * Platform-independent pseudo-terminal (PTY) process interface.
+ *
+ * Threading: onOutput and onExit are invoked from an internal reader thread.
+ * write(), sendInterrupt(), resize(), and stop() are safe to call from the GUI
+ * or controller thread.
+ */
 class PtyProcess {
 public:
     using OutputCallback = std::function<void(const char *data, size_t len)>;

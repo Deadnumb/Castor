@@ -6,6 +6,19 @@
 #include <mutex>
 #include <thread>
 
+/**
+ * Windows ConPTY backend implementing PtyProcess.
+ *
+ * Runtime invariants:
+ * - Prefers a bundled conpty.dll beside the executable and falls back to
+ *   kernel32.dll pseudo-console exports.
+ * - Spawns child processes CREATE_SUSPENDED and binds them to a Win32 Job
+ *   Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE before resuming so no
+ *   grandchild can outlive the terminal pane.
+ * - Shutdown (stop()) terminates the job tree and closes HPCON outside
+ *   m_writeMutex before closing m_pipeInWrite and joining m_readerThread,
+ *   preventing WriteFile/ReadFile deadlocks.
+ */
 class ConPtyProcess final : public PtyProcess {
 public:
     ConPtyProcess();

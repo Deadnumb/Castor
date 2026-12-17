@@ -14,6 +14,14 @@ struct TerminalPrefsData {
     QString cursorShape = QStringLiteral("block");
 };
 
+/**
+ * Terminal typography, cursor, and default shell preference model.
+ *
+ * Imports non-theme defaults (font face/size/weight, cursor shape, default
+ * shell) from Windows Terminal's JSONC settings when present, then applies
+ * user overrides persisted to terminal-prefs.json without overriding Castor's
+ * color palette or surface styling.
+ */
 class TerminalProfile : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString source READ source NOTIFY changed)
