@@ -7,6 +7,9 @@ Item {
     id: nodeRoot
     property var nodeData: ({})
     property var dragHost: null
+    property bool isTopEdge: true
+    property bool isLeftEdge: true
+    property bool isRightEdge: true
 
     readonly property bool isSplit: Boolean(nodeData && nodeData.type === "split")
     readonly property bool isHorizontal: Boolean(nodeData && nodeData.orientation === "horizontal")
@@ -29,6 +32,9 @@ Item {
         TabGroupView {
             groupData: nodeRoot.nodeData
             dragHost: nodeRoot.dragHost
+            isTopEdge: nodeRoot.isTopEdge
+            isLeftEdge: nodeRoot.isLeftEdge
+            isRightEdge: nodeRoot.isRightEdge
         }
     }
 
@@ -58,6 +64,9 @@ Item {
                     onLoaded: {
                         item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.first })
                         item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
+                        item.isTopEdge = Qt.binding(function() { return nodeRoot.isTopEdge })
+                        item.isLeftEdge = Qt.binding(function() { return nodeRoot.isLeftEdge })
+                        item.isRightEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? false : nodeRoot.isRightEdge })
                     }
                 }
             }
@@ -80,6 +89,9 @@ Item {
                     onLoaded: {
                         item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.second })
                         item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
+                        item.isTopEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? nodeRoot.isTopEdge : false })
+                        item.isLeftEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? false : nodeRoot.isLeftEdge })
+                        item.isRightEdge = Qt.binding(function() { return nodeRoot.isRightEdge })
                     }
                 }
             }

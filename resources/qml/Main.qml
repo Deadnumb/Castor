@@ -9,10 +9,8 @@ import "panels"
 Window {
     id: mainWindow
     objectName: "main_window"
-    width: Math.min(1440, Math.max(1020, Math.round(Screen.desktopAvailableWidth * 0.88)))
-    height: Math.min(880, Math.max(640, Math.round(Screen.desktopAvailableHeight * 0.86)))
-    x: castorVerifyOffscreen ? -3200 : Math.round((Screen.desktopAvailableWidth - width) / 2)
-    y: castorVerifyOffscreen ? 100 : Math.round((Screen.desktopAvailableHeight - height) / 2)
+    width: 1280
+    height: 820
     minimumWidth: 880
     minimumHeight: 560
     visible: !castorHeadlessCheck
@@ -216,6 +214,13 @@ Window {
     }
 
     Component.onCompleted: {
+        // WinAcrylicController::attachWindow centers normal windows on the single primary monitor.
+        if (!castorHeadlessCheck && castorVerifyOffscreen) {
+            width = 1440
+            height = 880
+            x = -3200
+            y = 100
+        }
         syncSkinState()
         schedulePaneSync()
     }
@@ -268,190 +273,40 @@ Window {
                 }
             }
 
-            ColumnLayout {
+            // Center recursive tab-group split area starting flush at y = 0 (single unified top tab strip)
+            Item {
+                id: workbenchHost
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 0
+                onWidthChanged: mainWindow.schedulePaneSync()
+                onHeightChanged: mainWindow.schedulePaneSync()
 
-                // Slim window chrome bar (window drag, project path, zoom badge, Right Sidebar toggle, Win11 captions)
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.topBarHeight
-                    color: Theme.topBarBg
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onPressed: acrylic.startSystemMove()
-                        onDoubleClicked: acrylic.toggleMaximizeWindow()
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                        anchors.rightMargin: 0
-                        spacing: Math.round(6 * Theme.uiScale)
-
-                        CastorIconButton {
-                            visible: layoutStore.sidebarCollapsed
-                            objectName: "btn_expand_sidebar"
-                            accessibleName: "Expand Sidebar"
-                            iconName: "panelLeftOpen"
-                            onClicked: layoutStore.sidebarCollapsed = false
-                        }
-
-                        Image {
-                            visible: layoutStore.sidebarCollapsed
-                            objectName: "collapsed_brand_logo_icon"
-                            Layout.preferredWidth: Math.round(18 * Theme.uiScale)
-                            Layout.preferredHeight: Math.round(18 * Theme.uiScale)
-                            source: "qrc:/icons/castor.png"
-                            sourceSize.width: 64
-                            sourceSize.height: 64
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
-                            Accessible.role: Accessible.Graphic
-                            Accessible.name: "Castor Logo"
-                        }
-
-                        Text {
-                            objectName: "workspace_title"
-                            text: agentBridge.workspaceName.length > 0 ? agentBridge.workspaceName : "Castor"
-                            font.family: Theme.uiFont
-                            font.pixelSize: Theme.fontSm
-                            font.weight: Font.Medium
-                            color: Theme.textPrimary
-                            renderType: Text.NativeRendering
-                        }
-
-                        Text {
-                            visible: agentBridge.workspacePath.length > 0
-                            text: agentBridge.workspacePath
-                            font.family: terminalPrefs.fontFamily
-                            font.pixelSize: Theme.fontXs
-                            color: Theme.textMuted
-                            elide: Text.ElideMiddle
-                            Layout.fillWidth: true
-                            renderType: Text.NativeRendering
-                        }
-
-                        Item {
-                            visible: agentBridge.workspacePath.length === 0
-                            Layout.fillWidth: true
-                        }
-
-                        CastorButton {
-                            visible: Math.abs(layoutStore.uiScale - 1.0) > 0.01
-                            objectName: "btn_topbar_zoom"
-                            accessibleName: "Reset Zoom"
-                            text: Math.round(layoutStore.uiScale * 100) + "%"
-                            variant: "ghost"
-                            implicitHeight: Math.round(24 * Theme.uiScale)
-                            onClicked: layoutStore.resetZoom()
-                        }
-
-                        CastorIconButton {
-                            objectName: "btn_toggle_right_sidebar"
-                            accessibleName: "Toggle Right Sidebar"
-                            iconName: layoutStore.rightSidebarOpen ? "panelRightClose" : "panelRightOpen"
-                            active: layoutStore.rightSidebarOpen
-                            onClicked: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
-                        }
-
-                        CastorDivider {
-                            vertical: true
-                            Layout.fillHeight: true
-                            Layout.leftMargin: 2
-                        }
-
-                        Row {
-                            Layout.fillHeight: true
-                            spacing: 0
-
-                            CastorIconButton {
-                                objectName: "btn_win_minimize"
-                                accessibleName: "Minimize Window"
-                                iconName: "minimize"
-                                iconSize: 11
-                                strokeWidth: 1.4
-                                width: 40
-                                height: parent.height
-                                radius: 0
-                                onClicked: acrylic.minimizeWindow()
-                            }
-
-                            CastorIconButton {
-                                objectName: "btn_win_maximize"
-                                accessibleName: "Toggle Maximize"
-                                iconName: acrylic.maximized ? "restore" : "maximize"
-                                iconSize: 10
-                                strokeWidth: 1.4
-                                width: 40
-                                height: parent.height
-                                radius: 0
-                                onClicked: acrylic.toggleMaximizeWindow()
-                            }
-
-                            CastorIconButton {
-                                objectName: "btn_win_close"
-                                accessibleName: "Close Window"
-                                iconName: "close"
-                                iconSize: 11
-                                strokeWidth: 1.5
-                                danger: true
-                                width: 42
-                                height: parent.height
-                                radius: 0
-                                onClicked: acrylic.closeWindow()
-                            }
-                        }
-                    }
-
-                    CastorDivider {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                    }
+                SplitNodeView {
+                    anchors.fill: parent
+                    z: 1
+                    nodeData: layoutStore.rootNode
+                    dragHost: mainWindow
+                    isTopEdge: true
+                    isLeftEdge: true
+                    isRightEdge: true
                 }
 
-                // Center recursive tab-group split area (with persistent paneStage overlay) and independent Right Sidebar
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 0
-
-                    Item {
-                        id: workbenchHost
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        onWidthChanged: mainWindow.schedulePaneSync()
-                        onHeightChanged: mainWindow.schedulePaneSync()
-
-                        SplitNodeView {
-                            anchors.fill: parent
-                            z: 1
-                            nodeData: layoutStore.rootNode
-                            dragHost: mainWindow
-                        }
-
-                        // Persistent stage owning ALL live Terminal/Chat/Markdown panes cleanly above slots
-                        Item {
-                            id: paneStage
-                            anchors.fill: parent
-                            z: 5
-                        }
-                    }
-
-                    RightSidebar {
-                        visible: layoutStore.rightSidebarOpen
-                        Layout.preferredWidth: layoutStore.rightSidebarOpen ? Theme.rightSidebarWidth : 0
-                        Layout.fillHeight: true
-                        onFileActivated: function(title, path) {
-                            layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
-                        }
-                        onCloseRequested: layoutStore.rightSidebarOpen = false
-                    }
+                // Persistent stage owning ALL live Terminal/Chat/Markdown panes cleanly above slots
+                Item {
+                    id: paneStage
+                    anchors.fill: parent
+                    z: 5
                 }
+            }
+
+            RightSidebar {
+                visible: layoutStore.rightSidebarOpen
+                Layout.preferredWidth: layoutStore.rightSidebarOpen ? Theme.rightSidebarWidth : 0
+                Layout.fillHeight: true
+                onFileActivated: function(title, path) {
+                    layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
+                }
+                onCloseRequested: layoutStore.rightSidebarOpen = false
             }
         }
 

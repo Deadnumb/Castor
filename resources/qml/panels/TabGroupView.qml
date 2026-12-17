@@ -11,6 +11,12 @@ Rectangle {
     id: groupRoot
     property var groupData: ({})
     property var dragHost: null
+    property bool isTopEdge: true
+    property bool isLeftEdge: true
+    property bool isRightEdge: true
+
+    readonly property bool showCollapsedSidebarChrome: isTopEdge && isLeftEdge && layoutStore.sidebarCollapsed
+    readonly property bool showWindowCaptionsHere: isTopEdge && isRightEdge && !layoutStore.rightSidebarOpen
 
     readonly property string groupId: (groupData && groupData.id) ? groupData.id : ""
     readonly property var tabIds: (groupData && groupData.tabIds) ? groupData.tabIds : []
@@ -50,17 +56,60 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Tab strip and split actions for this group
+        // Tab strip and split actions for this group (top-row strips double as window drag bar)
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.tabBarHeight
-            color: Theme.paneHeaderBg
+            Layout.preferredHeight: groupRoot.isTopEdge ? Theme.topBarHeight : Theme.tabBarHeight
+            color: groupRoot.isTopEdge ? Theme.topBarBg : Theme.paneHeaderBg
+
+            MouseArea {
+                visible: groupRoot.isTopEdge
+                anchors.fill: parent
+                onPressed: acrylic.startSystemMove()
+                onDoubleClicked: acrylic.toggleMaximizeWindow()
+            }
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                anchors.rightMargin: groupRoot.showWindowCaptionsHere ? 0 : Math.round(6 * Theme.uiScale)
                 spacing: Math.round(3 * Theme.uiScale)
+
+                Loader {
+                    active: groupRoot.showCollapsedSidebarChrome
+                    visible: active
+                    Layout.alignment: Qt.AlignVCenter
+                    sourceComponent: RowLayout {
+                        spacing: Math.round(5 * Theme.uiScale)
+
+                        CastorIconButton {
+                            objectName: "btn_expand_sidebar"
+                            accessibleName: "Expand Sidebar"
+                            iconName: "panelLeftOpen"
+                            onClicked: layoutStore.sidebarCollapsed = false
+                        }
+
+                        Image {
+                            objectName: "collapsed_brand_logo_icon"
+                            Layout.preferredWidth: Math.round(18 * Theme.uiScale)
+                            Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                            source: "qrc:/icons/castor.png"
+                            sourceSize.width: 64
+                            sourceSize.height: 64
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: "Castor Logo"
+                        }
+
+                        CastorDivider {
+                            vertical: true
+                            Layout.preferredHeight: Math.round(16 * Theme.uiScale)
+                            Layout.rightMargin: 2
+                        }
+                    }
+                }
 
                 Flickable {
                     id: tabStripFlick
@@ -71,6 +120,14 @@ Rectangle {
                     contentHeight: height
                     flickableDirection: Flickable.HorizontalFlick
                     boundsBehavior: Flickable.StopAtBounds
+
+                    MouseArea {
+                        visible: groupRoot.isTopEdge
+                        anchors.fill: parent
+                        z: -1
+                        onPressed: acrylic.startSystemMove()
+                        onDoubleClicked: acrylic.toggleMaximizeWindow()
+                    }
 
                     Row {
                         id: tabRow
@@ -244,6 +301,14 @@ Rectangle {
                     implicitWidth: Math.round(24 * Theme.uiScale)
                     implicitHeight: Math.round(24 * Theme.uiScale)
                     onClicked: Qt.callLater(function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) })
+                }
+
+                Loader {
+                    active: groupRoot.showWindowCaptionsHere
+                    visible: active
+                    Layout.fillHeight: true
+                    Layout.leftMargin: Math.round(4 * Theme.uiScale)
+                    source: "qrc:/qml/ui/CastorWindowCaptions.qml"
                 }
             }
 

@@ -10,6 +10,7 @@
         <file>qml/ui/CastorDivider.qml</file>
         <file>qml/ui/CastorPaneHeader.qml</file>
         <file>qml/ui/CastorTreeRow.qml</file>
+        <file>qml/ui/CastorWindowCaptions.qml</file>
         <file>qml/panels/Sidebar.qml</file>
         <file>qml/panels/RightSidebar.qml</file>
         <file>qml/panels/TabGroupView.qml</file>

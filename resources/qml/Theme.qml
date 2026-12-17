@@ -26,7 +26,7 @@ QtObject {
 
     // Scaled geometry tokens
     readonly property int topBarHeight: Math.round(36 * uiScale)
-    readonly property int tabBarHeight: Math.round(34 * uiScale)
+    readonly property int tabBarHeight: topBarHeight
     readonly property int paneHeaderHeight: Math.round((pure ? 28 : 31) * uiScale)
     readonly property int rowHeight: Math.round(30 * uiScale)
     readonly property int sidebarWidth: Math.round(238 * uiScale)

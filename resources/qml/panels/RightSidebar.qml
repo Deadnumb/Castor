@@ -27,16 +27,51 @@ Rectangle {
         anchors.leftMargin: 1
         spacing: 0
 
-        // Header
+        // Top window chrome strip aligned seamlessly with the single-row top tab bar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.topBarHeight
+            color: Theme.topBarBg
+
+            MouseArea {
+                anchors.fill: parent
+                onPressed: acrylic.startSystemMove()
+                onDoubleClicked: acrylic.toggleMaximizeWindow()
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                anchors.rightMargin: 0
+                spacing: 0
+
+                Item { Layout.fillWidth: true }
+
+                Loader {
+                    active: layoutStore.rightSidebarOpen
+                    visible: active
+                    Layout.fillHeight: true
+                    source: "qrc:/qml/ui/CastorWindowCaptions.qml"
+                }
+            }
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+            }
+        }
+
+        // Compact project file tree header
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.tabBarHeight
+            Layout.preferredHeight: Theme.paneHeaderHeight
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(12 * Theme.uiScale)
                 anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                spacing: Math.round(6 * Theme.uiScale)
+                spacing: Math.round(4 * Theme.uiScale)
 
                 Text {
                     Layout.fillWidth: true
@@ -70,16 +105,6 @@ Rectangle {
                     implicitWidth: Math.round(24 * Theme.uiScale)
                     implicitHeight: Math.round(24 * Theme.uiScale)
                     onClicked: agentBridge.refreshProjectFiles()
-                }
-
-                CastorIconButton {
-                    objectName: "btn_close_right_sidebar"
-                    accessibleName: "Close Right Sidebar"
-                    iconName: "close"
-                    iconSize: Math.round(12 * Theme.uiScale)
-                    implicitWidth: Math.round(24 * Theme.uiScale)
-                    implicitHeight: Math.round(24 * Theme.uiScale)
-                    onClicked: rightBar.closeRequested()
                 }
             }
 

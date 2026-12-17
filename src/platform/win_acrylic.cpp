@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QQuickItem>
+#include <QScreen>
 #include <QVariantMap>
 #include <QWheelEvent>
 
@@ -29,6 +30,9 @@
 #endif
 #ifndef DWMWA_SYSTEMBACKDROP_TYPE
 #define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
 #endif
 #ifndef DWMWCP_ROUND
 #define DWMWCP_ROUND 2
@@ -77,6 +81,19 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
         return;
     }
     m_window = window;
+
+    // Center non-offscreen windows on the single primary monitor (never spanning multi-monitor virtual desktop).
+    if (window->x() > -2000) {
+        if (QScreen *scr = QGuiApplication::primaryScreen()) {
+            const QRect avail = scr->availableGeometry();
+            const int initW = qMin(1440, qMax(1020, qRound(avail.width() * 0.86)));
+            const int initH = qMin(880, qMax(640, qRound(avail.height() * 0.86)));
+            const int cx = avail.x() + (avail.width() - initW) / 2;
+            const int cy = avail.y() + (avail.height() - initH) / 2;
+            window->setGeometry(cx, cy, initW, initH);
+        }
+    }
+
     m_hwnd = static_cast<quintptr>(window->winId());
 
     if (auto *app = QCoreApplication::instance()) {
@@ -126,7 +143,7 @@ void WinAcrylicController::applyDwmAttributes()
     const BOOL useDark = m_darkMode ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
 
-    const DWORD cornerPref = DWMWCP_ROUND;
+    const DWORD cornerPref = m_maximized ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
 
     // DWMSBT_TRANSIENTWINDOW (3) selects the Windows 11 DWM Acrylic system backdrop.
@@ -294,6 +311,12 @@ void WinAcrylicController::syncMaximizedState()
 #endif
     if (m_maximized != isMax) {
         m_maximized = isMax;
+#ifdef Q_OS_WIN
+        if (HWND hwnd = reinterpret_cast<HWND>(m_hwnd)) {
+            const DWORD cornerPref = m_maximized ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+        }
+#endif
         emit maximizedChanged();
     }
 }
@@ -338,18 +361,32 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
 
     switch (msg->message) {
     case WM_NCCALCSIZE: {
-        // Remove the standard frame while preserving maximized monitor work-area insets.
+        // Remove the standard frame while clamping maximized client area directly to monitor work area.
+        // Do not clamp WM_GETMINMAXINFO::ptMaxSize on WS_THICKFRAME windows, or Windows subtracts
+        // non-client frame width (~18px at 125% DPI) from the client swapchain width.
         if (msg->wParam == TRUE) {
             auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
             if (IsZoomed(msg->hwnd)) {
-                UINT dpi = GetDpiForWindow(msg->hwnd);
-                int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                int fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
-                int fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
-                params->rgrc[0].left += fx;
-                params->rgrc[0].right -= fx;
-                params->rgrc[0].top += fy;
-                params->rgrc[0].bottom -= fy;
+                HMONITOR mon = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (mon && GetMonitorInfoW(mon, &mi)) {
+                    params->rgrc[0] = mi.rcWork;
+                    // Leave 1px at the bottom edge when taskbar is auto-hidden so hover-reveal works.
+                    if (mi.rcWork.left == mi.rcMonitor.left && mi.rcWork.top == mi.rcMonitor.top &&
+                        mi.rcWork.right == mi.rcMonitor.right && mi.rcWork.bottom == mi.rcMonitor.bottom) {
+                        params->rgrc[0].bottom -= 1;
+                    }
+                } else {
+                    UINT dpi = GetDpiForWindow(msg->hwnd);
+                    int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    int fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+                    int fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+                    params->rgrc[0].left += fx;
+                    params->rgrc[0].right -= fx;
+                    params->rgrc[0].top += fy;
+                    params->rgrc[0].bottom -= fy;
+                }
             }
             *result = 0;
             return true;
