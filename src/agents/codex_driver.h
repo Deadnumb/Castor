@@ -3,11 +3,21 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 #include <functional>
 
+/**
+ * Stdio JSON-RPC client driving the local `codex app-server` child process.
+ *
+ * Manages process lifecycle, handshake (`initialize` / `initialized`), thread
+ * creation and resumption, turn streaming with bounded delta coalescing, and
+ * clean interruption using QtCore exclusively.
+ */
 class CodexDriver : public QObject {
     Q_OBJECT
 
@@ -20,14 +30,36 @@ public:
     QString threadId() const { return m_threadId; }
     QString reportedModel() const { return m_reportedModel; }
 
+    /**
+     * Dispatches @p prompt in @p workingDir, starting the app-server process
+     * and opening or resuming @p resumeThreadId on demand. Passing an empty
+     * @p resumeThreadId opens a fresh thread.
+     */
     void sendPrompt(const QString &workingDir, const QString &resumeThreadId, const QString &prompt);
+
+    /**
+     * Requests server-side interruption of the active turn and drops any
+     * in-flight trailing deltas belonging to that turn.
+     */
     void interruptTurn();
+
+    /**
+     * Gracefully terminates the child process without emitting spurious crash
+     * errors for the intentional shutdown.
+     */
     void stop();
 
-    // Resolves codex binary (unpacking npm .cmd shim on Windows to launch node directly without cmd.exe)
+    /**
+     * Resolves the local `codex` executable. On Windows, npm `.cmd` shims are
+     * statically parsed to invoke `node.exe <script.js>` directly without an
+     * intermediate `cmd.exe` wrapper.
+     */
     static bool resolveCodexInvocation(QString &outProgram, QStringList &outPrefixArgs);
 
-    // Synchronous handshake + thread/start probe for automated CLI verification (consumes 0 LLM tokens)
+    /**
+     * Runs a synchronous `initialize` + `thread/start` probe for automated CLI
+     * health checks without consuming LLM tokens.
+     */
     static int runHandshakeSelfTest(const QString &workingDir);
 
 signals:
@@ -49,8 +81,11 @@ private:
 
     bool ensureStarted(const QString &workingDir);
     void sendInitialize();
-    void openOrResumeThread();
+    void openOrResumeThread(const QString &workDir, const QString &resumeThreadId);
     void dispatchPendingPrompt();
+    void recordStoppedTurn(const QString &turnId);
+    bool isIgnoredTurnId(const QString &turnId) const;
+    void sendTurnInterrupt(const QString &threadId, const QString &turnId);
     int sendRequest(const QString &method, const QJsonObject &params, ReplyHandler onReply);
     void sendNotification(const QString &method, const QJsonObject &params = QJsonObject());
     void sendJsonLine(const QJsonObject &obj);
@@ -66,12 +101,23 @@ private:
     bool m_initialized = false;
     bool m_openingThread = false;
     bool m_stopping = false;
+    bool m_startingProcess = false;
+    bool m_interruptPending = false;
+    bool m_turnExpected = false;
     bool m_turnReceivedDelta = false;
+    bool m_pendingThreadOpen = false;
+    quint64 m_turnEpoch = 0;
+    QList<quint64> m_unidentifiedTurnEpochs;
     QString m_workingDir;
     QString m_threadId;
     QString m_resumeThreadId;
+    QString m_requestedWorkingDir;
+    QString m_requestedResumeThreadId;
+    QString m_pendingWorkingDir;
+    QString m_pendingResumeThreadId;
     QString m_activeTurnId;
-    QString m_stoppedTurnId;
+    QSet<QString> m_stoppedTurnIds;
+    QStringList m_stoppedTurnOrder;
     QString m_lastTurnError;
     QString m_reportedModel;
     QString m_pendingPrompt;

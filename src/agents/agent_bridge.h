@@ -1,13 +1,22 @@
 #pragma once
 
-#include "codex_driver.h"
-
 #include <QObject>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
 
+class AgentRuntime;
+class ProjectStore;
+class SessionStore;
+
+/**
+ * Thin QML-facing facade over `ProjectStore`, `SessionStore`, and `AgentRuntime`.
+ *
+ * Exposes workspace, file-browser, session, and streaming state to Qt Quick
+ * while keeping desktop-only UI dependencies (such as `QClipboard` and theme
+ * polarity) strictly at the UI boundary.
+ */
 class AgentBridge : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString workspaceName READ workspaceName WRITE setWorkspaceName NOTIFY workspaceChanged)
@@ -31,34 +40,34 @@ public:
     explicit AgentBridge(const QString &dataDir = QString(), QObject *parent = nullptr);
     ~AgentBridge() override;
 
-    QString workspaceName() const { return m_workspaceName; }
+    QString workspaceName() const;
     void setWorkspaceName(const QString &name);
 
-    QString workspacePath() const { return m_workspacePath; }
+    QString workspacePath() const;
     void setWorkspacePath(const QString &path);
 
-    QString activeProjectId() const { return m_activeProjectId; }
+    QString activeProjectId() const;
     QString activeDocTitle() const { return m_activeDocTitle; }
     QString activeDocHtml() const { return m_activeDocHtml; }
 
-    QString activeModel() const { return m_activeModel; }
+    QString activeModel() const;
     void setActiveModel(const QString &model);
 
-    QString activeProvider() const { return m_activeProvider; }
-    QString activeSessionId() const { return m_activeSessionId; }
-    QString activeSessionTitle() const { return m_activeSessionTitle; }
-    bool sessionLive() const { return m_sessionLive; }
+    QString activeProvider() const;
+    QString activeSessionId() const;
+    QString activeSessionTitle() const;
+    bool sessionLive() const;
 
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool dark);
 
-    bool streaming() const { return m_streaming; }
-    QVariantList projects() const { return m_projects; }
-    QVariantList messages() const { return m_messages; }
-    QVariantList projectFiles() const { return m_projectFiles; }
-    QString fileBrowserRelPath() const { return m_fileBrowserRelPath; }
+    bool streaming() const;
+    QVariantList projects() const;
+    QVariantList messages() const;
+    QVariantList projectFiles() const;
+    QString fileBrowserRelPath() const;
 
-    // Real project & folder operations (zero mock data)
+    // Workspace and session management
     Q_INVOKABLE QString openProjectFolder(const QString &folderPath);
     Q_INVOKABLE void removeProject(const QString &projectId);
     Q_INVOKABLE void setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex);
@@ -66,7 +75,7 @@ public:
     Q_INVOKABLE void selectSession(const QString &sessionId);
     Q_INVOKABLE QString startNewTask(const QString &projectId = QString());
 
-    // Real file tree & Markdown/source rendering
+    // File browsing, document rendering, and desktop clipboard adapter
     Q_INVOKABLE void browseProjectSubdir(const QString &relPath);
     Q_INVOKABLE void browseProjectUp();
     Q_INVOKABLE void refreshProjectFiles();
@@ -74,7 +83,7 @@ public:
     Q_INVOKABLE QVariantList renderMarkdownBlocks(const QString &markdown) const;
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
 
-    // Real Codex messaging
+    // Agent turn control
     Q_INVOKABLE void sendUserMessage(const QString &prompt);
     Q_INVOKABLE void stopStreaming();
 
@@ -90,37 +99,11 @@ signals:
     void messagesChanged();
 
 private:
-    QString baseDataDir() const;
-    QString projectsStorePath() const;
-    QString sessionsDirPath() const;
-    QString sessionFilePath(const QString &sessionId) const;
-    void loadProjects();
-    void saveProjects() const;
-    void refreshGitMetadata(QVariantMap &proj) const;
-    void loadSessionTranscript(const QString &sessionId);
-    void appendSessionEvent(const QString &sessionId, const QVariantMap &event);
-    void updateSessionMeta(const QString &sessionId, bool live, const QString &titleIfEmpty = QString());
-    void wireCodexDriver();
+    std::unique_ptr<ProjectStore> m_projectStore;
+    std::unique_ptr<SessionStore> m_sessionStore;
+    std::unique_ptr<AgentRuntime> m_runtime;
 
-    QString m_dataDir;
-    QString m_activeProjectId;
-    QString m_workspaceName;
-    QString m_workspacePath;
     QString m_activeDocTitle;
     QString m_activeDocHtml;
-    QString m_activeModel = QStringLiteral("codex app-server");
-    QString m_activeProvider = QStringLiteral("codex");
-    QString m_activeSessionId;
-    QString m_activeSessionTitle;
-    QString m_activeThreadId;
-    bool m_sessionLive = false;
     bool m_darkMode = true;
-    bool m_streaming = false;
-
-    QVariantList m_projects;
-    QVariantList m_messages;
-    QVariantList m_projectFiles;
-    QString m_fileBrowserRelPath;
-    int m_nextSessionNum = 1;
-    std::unique_ptr<CodexDriver> m_codex;
 };

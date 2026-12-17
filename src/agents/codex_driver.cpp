@@ -12,22 +12,26 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <cstdio>
+#include <utility>
 
 namespace {
 
 constexpr int kMaxMergedDeltaChars = 64 * 1024;
 constexpr int kMaxMergedDeltaRecords = 256;
+constexpr int kMaxStoppedTurnIds = 16;
 
 bool isSafeShimRelativePath(const QString &rel)
 {
     if (rel.isEmpty()) return false;
-    // Reject drive letters, NTFS alternate data streams, and shell metacharacters (Orca security guard)
+    // Reject drive prefixes, NTFS alternate data streams, and shell metacharacters
+    // so the unpacked target stays a plain relative script path under the shim directory.
     if (rel.contains(QLatin1Char(':'))) return false;
     static const QRegularExpression badChars(QStringLiteral(R"re([&|<>^%!()"])re"));
     return !badChars.match(rel).hasMatch();
 }
 
-// Statically unpack standard npm .cmd shim to launch node.exe <script.js> directly (zero cmd.exe spawn)
+// Statically parse standard npm `.cmd` wrapper shims and launch `node.exe <script.js>`
+// directly so stdio pipes and child termination are not mediated by an intermediate `cmd.exe`.
 bool unpackNpmCmdShim(const QString &cmdPath, QString &outProgram, QStringList &outPrefixArgs)
 {
     QFile f(cmdPath);
@@ -60,7 +64,7 @@ bool unpackNpmCmdShim(const QString &cmdPath, QString &outProgram, QStringList &
 QProcessEnvironment buildCleanChildEnv()
 {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    // Case-insensitive scrub of conflicting keys on Windows before setting explicit flags
+    // Scrub `NO_COLOR` case-insensitively because Windows environment keys vary in casing.
     const QStringList keys = env.keys();
     for (const QString &k : keys) {
         if (k.compare(QStringLiteral("NO_COLOR"), Qt::CaseInsensitive) == 0) {
@@ -113,6 +117,19 @@ QString extractAgentMessageText(const QJsonObject &item)
         }
     }
     return combined;
+}
+
+QString extractTurnId(const QJsonObject &obj, bool allowTopLevelId = false)
+{
+    const QJsonObject turnObj = obj.value(QStringLiteral("turn")).toObject();
+    QString tid = turnObj.value(QStringLiteral("id")).toString();
+    if (tid.isEmpty()) {
+        tid = obj.value(QStringLiteral("turnId")).toString();
+    }
+    if (tid.isEmpty() && allowTopLevelId) {
+        tid = obj.value(QStringLiteral("id")).toString();
+    }
+    return tid;
 }
 
 } // namespace
@@ -181,25 +198,38 @@ bool CodexDriver::ensureStarted(const QString &workingDir)
         return false;
     }
 
-    // Strip interactive terminal flags and launch structured JSON-RPC app-server directly (Orca pattern)
+    // Launch the structured newline-delimited JSON-RPC app-server over stdio.
     args << QStringLiteral("app-server");
 
     m_workingDir = workingDir.isEmpty() ? QDir::currentPath() : workingDir;
     m_initialized = false;
     m_openingThread = false;
     m_stopping = false;
+    m_interruptPending = false;
+    m_turnExpected = false;
     m_turnReceivedDelta = false;
+    m_pendingThreadOpen = false;
+    m_unidentifiedTurnEpochs.clear();
     m_stdoutBuf.clear();
     m_stderrTail.clear();
     m_pendingReplies.clear();
+    m_requestedWorkingDir.clear();
+    m_requestedResumeThreadId.clear();
+    m_pendingWorkingDir.clear();
+    m_pendingResumeThreadId.clear();
     m_activeTurnId.clear();
-    m_stoppedTurnId.clear();
+    m_stoppedTurnIds.clear();
+    m_stoppedTurnOrder.clear();
     m_lastTurnError.clear();
 
     m_proc.setWorkingDirectory(m_workingDir);
     m_proc.setProcessEnvironment(buildCleanChildEnv());
+    // Suppress duplicate QProcess::errorOccurred emissions while waitForStarted handles launch errors.
+    m_startingProcess = true;
     m_proc.start(program, args, QIODevice::ReadWrite);
-    if (!m_proc.waitForStarted(4000)) {
+    const bool started = m_proc.waitForStarted(4000);
+    m_startingProcess = false;
+    if (!started) {
         emit errorOccurred(QStringLiteral("启动 codex app-server 失败：%1").arg(m_proc.errorString()));
         return false;
     }
@@ -214,15 +244,21 @@ void CodexDriver::sendPrompt(const QString &workingDir, const QString &resumeThr
     const QString clean = prompt.trimmed();
     if (clean.isEmpty()) return;
 
-    m_pendingPrompt = clean;
-    m_turnClock.restart();
-
-    if (!workingDir.isEmpty() && workingDir != m_workingDir && isRunning()) {
+    if (!workingDir.isEmpty() && !m_workingDir.isEmpty() && workingDir != m_workingDir && isRunning()) {
         stop();
     }
+
+    m_pendingPrompt = clean;
+    m_turnClock.restart();
+    if (m_unidentifiedTurnEpochs.isEmpty()) {
+        m_interruptPending = false;
+    }
+
     if (resumeThreadId != m_threadId) {
         m_resumeThreadId = resumeThreadId;
         m_threadId.clear();
+    } else if (resumeThreadId.isEmpty()) {
+        m_resumeThreadId.clear();
     }
 
     if (!ensureStarted(workingDir)) {
@@ -232,7 +268,7 @@ void CodexDriver::sendPrompt(const QString &workingDir, const QString &resumeThr
 
     if (m_initialized) {
         if (m_threadId.isEmpty()) {
-            openOrResumeThread();
+            openOrResumeThread(m_workingDir, m_resumeThreadId);
         } else {
             dispatchPendingPrompt();
         }
@@ -266,30 +302,60 @@ void CodexDriver::sendInitialize()
         emit traceUpdated(QStringLiteral("zap"),
                           QStringLiteral("codex app-server · handshake ready"),
                           QStringLiteral("%1 ms").arg(m_turnClock.elapsed()));
-        openOrResumeThread();
+        openOrResumeThread(m_workingDir, m_resumeThreadId);
     });
 }
 
-void CodexDriver::openOrResumeThread()
+void CodexDriver::openOrResumeThread(const QString &workDir, const QString &resumeThreadId)
 {
-    if (m_openingThread) return;
-    m_openingThread = true;
+    const QString targetDir = workDir.isEmpty() ? m_workingDir : workDir;
+    if (m_openingThread) {
+        if (resumeThreadId != m_requestedResumeThreadId || targetDir != m_requestedWorkingDir) {
+            m_pendingThreadOpen = true;
+            m_pendingWorkingDir = targetDir;
+            m_pendingResumeThreadId = resumeThreadId;
+        } else {
+            m_pendingThreadOpen = false;
+            m_pendingWorkingDir.clear();
+            m_pendingResumeThreadId.clear();
+        }
+        return;
+    }
 
-    const bool tryingResume = !m_resumeThreadId.isEmpty();
+    m_openingThread = true;
+    m_pendingThreadOpen = false;
+    m_requestedWorkingDir = targetDir;
+    m_requestedResumeThreadId = resumeThreadId;
+    m_resumeThreadId = resumeThreadId;
+
+    const bool tryingResume = !resumeThreadId.isEmpty();
     QJsonObject params;
-    params.insert(QStringLiteral("cwd"), m_workingDir);
+    params.insert(QStringLiteral("cwd"), targetDir);
     if (tryingResume) {
-        params.insert(QStringLiteral("threadId"), m_resumeThreadId);
+        params.insert(QStringLiteral("threadId"), resumeThreadId);
     }
 
     const QString method = tryingResume ? QStringLiteral("thread/resume") : QStringLiteral("thread/start");
-    sendRequest(method, params, [this, tryingResume](const QJsonObject &result, const QJsonObject &err) {
+    sendRequest(method, params, [this, tryingResume, targetDir](const QJsonObject &result, const QJsonObject &err) {
         m_openingThread = false;
+
+        // Discard this thread result if a newer session/workdir target was queued mid-flight.
+        if (m_pendingThreadOpen) {
+            const QString nextDir = m_pendingWorkingDir;
+            const QString nextResumeId = m_pendingResumeThreadId;
+            m_pendingThreadOpen = false;
+            m_pendingWorkingDir.clear();
+            m_pendingResumeThreadId.clear();
+            m_threadId.clear();
+            openOrResumeThread(nextDir, nextResumeId);
+            return;
+        }
+
         if (!err.isEmpty()) {
             if (tryingResume) {
-                // Saved rollout missing or archived: fall back cleanly to a fresh thread
+                // Saved rollout missing or archived: fall back cleanly to a fresh thread.
                 m_resumeThreadId.clear();
-                openOrResumeThread();
+                openOrResumeThread(targetDir, QString());
                 return;
             }
             emit errorOccurred(QStringLiteral("codex %1 失败：%2")
@@ -313,15 +379,59 @@ void CodexDriver::openOrResumeThread()
     });
 }
 
+void CodexDriver::recordStoppedTurn(const QString &turnId)
+{
+    if (turnId.isEmpty() || m_stoppedTurnIds.contains(turnId)) {
+        return;
+    }
+    while (m_stoppedTurnOrder.size() >= kMaxStoppedTurnIds) {
+        m_stoppedTurnIds.remove(m_stoppedTurnOrder.takeFirst());
+    }
+    m_stoppedTurnOrder.append(turnId);
+    m_stoppedTurnIds.insert(turnId);
+}
+
+bool CodexDriver::isIgnoredTurnId(const QString &turnId) const
+{
+    if (!turnId.isEmpty() && m_stoppedTurnIds.contains(turnId)) {
+        return true;
+    }
+    if (!m_activeTurnId.isEmpty() && !turnId.isEmpty() && turnId != m_activeTurnId) {
+        return true;
+    }
+    return false;
+}
+
+void CodexDriver::sendTurnInterrupt(const QString &threadId, const QString &turnId)
+{
+    if (turnId.isEmpty()) return;
+    const bool alreadyStopped = m_stoppedTurnIds.contains(turnId);
+    recordStoppedTurn(turnId);
+    if (alreadyStopped || !isRunning() || threadId.isEmpty()) {
+        return;
+    }
+
+    QJsonObject params;
+    params.insert(QStringLiteral("threadId"), threadId);
+    params.insert(QStringLiteral("turnId"), turnId);
+    sendRequest(QStringLiteral("turn/interrupt"), params, [](const QJsonObject &, const QJsonObject &) {});
+}
+
 void CodexDriver::dispatchPendingPrompt()
 {
     if (m_pendingPrompt.isEmpty() || m_threadId.isEmpty()) return;
 
     const QString text = m_pendingPrompt;
+    const QString targetThreadId = m_threadId;
     m_pendingPrompt.clear();
-    m_stoppedTurnId.clear();
     m_lastTurnError.clear();
     m_turnReceivedDelta = false;
+    if (m_unidentifiedTurnEpochs.isEmpty()) {
+        m_interruptPending = false;
+    }
+    const quint64 reqEpoch = ++m_turnEpoch;
+    m_turnExpected = true;
+    m_unidentifiedTurnEpochs.append(reqEpoch);
 
     QJsonObject item;
     item.insert(QStringLiteral("type"), QStringLiteral("text"));
@@ -331,17 +441,42 @@ void CodexDriver::dispatchPendingPrompt()
     inputArr.append(item);
 
     QJsonObject params;
-    params.insert(QStringLiteral("threadId"), m_threadId);
+    params.insert(QStringLiteral("threadId"), targetThreadId);
     params.insert(QStringLiteral("input"), inputArr);
 
-    sendRequest(QStringLiteral("turn/start"), params, [this](const QJsonObject &result, const QJsonObject &err) {
+    sendRequest(QStringLiteral("turn/start"), params,
+                [this, reqEpoch, targetThreadId](const QJsonObject &result, const QJsonObject &err) {
+        m_unidentifiedTurnEpochs.removeOne(reqEpoch);
+        const bool superseded = (reqEpoch != m_turnEpoch);
+        const auto refreshPendingInterrupt = [this]() {
+            m_interruptPending =
+                !m_unidentifiedTurnEpochs.isEmpty() && m_unidentifiedTurnEpochs.first() != m_turnEpoch;
+        };
+
         if (!err.isEmpty()) {
+            if (superseded || m_interruptPending) {
+                refreshPendingInterrupt();
+                return;
+            }
+            m_turnExpected = false;
             emit errorOccurred(QStringLiteral("codex turn/start 失败：%1")
                                    .arg(err.value(QStringLiteral("message")).toString()));
             return;
         }
-        const QString tid = result.value(QStringLiteral("turn")).toObject().value(QStringLiteral("id")).toString();
-        if (!tid.isEmpty()) {
+
+        const QString tid = extractTurnId(result, true);
+        if (superseded || m_interruptPending) {
+            if (!tid.isEmpty()) {
+                sendTurnInterrupt(targetThreadId, tid);
+                if (m_activeTurnId == tid) {
+                    m_activeTurnId.clear();
+                }
+            }
+            refreshPendingInterrupt();
+            return;
+        }
+
+        if (!tid.isEmpty() && !m_stoppedTurnIds.contains(tid)) {
             m_activeTurnId = tid;
         }
     });
@@ -349,16 +484,31 @@ void CodexDriver::dispatchPendingPrompt()
 
 void CodexDriver::interruptTurn()
 {
-    if (!isRunning() || m_threadId.isEmpty() || m_activeTurnId.isEmpty()) {
+    m_pendingPrompt.clear();
+    ++m_turnEpoch;
+    m_turnExpected = false;
+
+    if (!isRunning()) {
+        m_interruptPending = false;
+        m_unidentifiedTurnEpochs.clear();
+        m_activeTurnId.clear();
         return;
     }
-    // Orca stopped-tombstone guard: ignore late trailing deltas from this interrupted turn
-    m_stoppedTurnId = m_activeTurnId;
 
-    QJsonObject params;
-    params.insert(QStringLiteral("threadId"), m_threadId);
-    params.insert(QStringLiteral("turnId"), m_activeTurnId);
-    sendRequest(QStringLiteral("turn/interrupt"), params, [](const QJsonObject &, const QJsonObject &) {});
+    if (!m_activeTurnId.isEmpty() && !m_threadId.isEmpty()) {
+        // Record the interrupted turn ID so late-arriving deltas and completion
+        // frames already buffered on stdout are dropped cleanly.
+        const QString turnId = m_activeTurnId;
+        m_activeTurnId.clear();
+        sendTurnInterrupt(m_threadId, turnId);
+        m_interruptPending =
+            !m_unidentifiedTurnEpochs.isEmpty() && m_unidentifiedTurnEpochs.first() != m_turnEpoch;
+        return;
+    }
+
+    // No turnId is known yet (handshake, thread open, or turn/start is in flight).
+    // Defer the server-side interrupt until the turnId arrives.
+    m_interruptPending = true;
 }
 
 void CodexDriver::stop()
@@ -368,9 +518,19 @@ void CodexDriver::stop()
     m_pendingPrompt.clear();
     m_initialized = false;
     m_openingThread = false;
+    m_pendingThreadOpen = false;
+    m_interruptPending = false;
+    m_turnExpected = false;
+    m_unidentifiedTurnEpochs.clear();
     m_activeTurnId.clear();
+    m_stoppedTurnIds.clear();
+    m_stoppedTurnOrder.clear();
     m_threadId.clear();
     m_resumeThreadId.clear();
+    m_requestedWorkingDir.clear();
+    m_requestedResumeThreadId.clear();
+    m_pendingWorkingDir.clear();
+    m_pendingResumeThreadId.clear();
 
     if (m_proc.state() != QProcess::NotRunning) {
         m_proc.closeWriteChannel();
@@ -454,7 +614,7 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     const bool hasMethod = obj.contains(QStringLiteral("method"));
     const bool hasId = obj.contains(QStringLiteral("id"));
 
-    // 1. Response to one of our JSON-RPC requests
+    // 1. Response to an outbound JSON-RPC request.
     if (!hasMethod && hasId) {
         flushCoalescedDelta(coalescedDelta, coalescedCount);
         const int id = obj.value(QStringLiteral("id")).toInt(-1);
@@ -473,7 +633,8 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     const QString method = obj.value(QStringLiteral("method")).toString();
     const QJsonObject params = obj.value(QStringLiteral("params")).toObject();
 
-    // 2. Server-initiated reverse request (e.g. tool approval): reply cleanly so server never hangs
+    // 2. Server-initiated reverse request (such as tool approval): send a structured
+    //    decline reply immediately so the app-server never stalls waiting for input.
     if (hasMethod && hasId) {
         flushCoalescedDelta(coalescedDelta, coalescedCount);
         emit traceUpdated(QStringLiteral("tools"),
@@ -488,10 +649,13 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
         return;
     }
 
-    // 3. Notifications (stream deltas batched up to 64KB / 256 records per Orca merging rules)
+    // 3. Streaming notifications: coalesce consecutive deltas within one stdout drain
+    //    (up to 64 KiB or 256 frames) to avoid flooding subscribers with per-token signals.
     if (method == QLatin1String("item/agentMessage/delta")) {
-        const QString turnId = params.value(QStringLiteral("turnId")).toString();
-        if (!m_stoppedTurnId.isEmpty() && turnId == m_stoppedTurnId) {
+        const QString turnId = extractTurnId(params);
+        if (isIgnoredTurnId(turnId) ||
+            (!m_turnExpected && m_activeTurnId.isEmpty()) ||
+            (m_interruptPending && m_activeTurnId.isEmpty())) {
             return;
         }
         const QString delta = params.value(QStringLiteral("delta")).toString();
@@ -509,26 +673,50 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     flushCoalescedDelta(coalescedDelta, coalescedCount);
 
     if (method == QLatin1String("turn/started")) {
-        const QString tid = params.value(QStringLiteral("turn")).toObject().value(QStringLiteral("id")).toString();
-        if (!tid.isEmpty()) m_activeTurnId = tid;
+        const QString tid = extractTurnId(params, true);
+        if (!tid.isEmpty() && m_stoppedTurnIds.contains(tid)) {
+            return;
+        }
+        const quint64 startedEpoch =
+            m_unidentifiedTurnEpochs.isEmpty() ? 0 : m_unidentifiedTurnEpochs.takeFirst();
+        const bool cancelled = (startedEpoch != 0 && startedEpoch != m_turnEpoch)
+            || m_interruptPending
+            || !m_turnExpected;
+        if (cancelled) {
+            if (!tid.isEmpty()) {
+                sendTurnInterrupt(m_threadId, tid);
+                if (m_activeTurnId == tid) {
+                    m_activeTurnId.clear();
+                }
+            }
+            m_interruptPending =
+                !m_unidentifiedTurnEpochs.isEmpty() && m_unidentifiedTurnEpochs.first() != m_turnEpoch;
+            return;
+        }
+        if (!tid.isEmpty()) {
+            m_activeTurnId = tid;
+        }
         m_lastTurnError.clear();
         m_turnReceivedDelta = false;
         return;
     }
 
     if (method == QLatin1String("item/started") || method == QLatin1String("item/completed")) {
+        const QString turnId = extractTurnId(params);
+        if (isIgnoredTurnId(turnId) ||
+            (!m_turnExpected && m_activeTurnId.isEmpty()) ||
+            (m_interruptPending && m_activeTurnId.isEmpty())) {
+            return;
+        }
         const QJsonObject item = params.value(QStringLiteral("item")).toObject();
         const QString itemType = item.value(QStringLiteral("type")).toString();
         if (method == QLatin1String("item/completed") &&
             itemType == QLatin1String("agentMessage") &&
             !m_turnReceivedDelta) {
-            const QString turnId = params.value(QStringLiteral("turnId")).toString();
-            if (m_stoppedTurnId.isEmpty() || turnId != m_stoppedTurnId) {
-                const QString finalText = extractAgentMessageText(item);
-                if (!finalText.isEmpty()) {
-                    m_turnReceivedDelta = true;
-                    emit deltaReceived(finalText);
-                }
+            const QString finalText = extractAgentMessageText(item);
+            if (!finalText.isEmpty()) {
+                m_turnReceivedDelta = true;
+                emit deltaReceived(finalText);
             }
         }
         if (itemType == QLatin1String("commandExecution") || itemType == QLatin1String("fileChange")) {
@@ -541,6 +729,28 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     }
 
     if (method == QLatin1String("turn/completed")) {
+        const QString turnId = extractTurnId(params, true);
+        if (!turnId.isEmpty() && m_stoppedTurnIds.contains(turnId)) {
+            return;
+        }
+        if (!m_activeTurnId.isEmpty() && !turnId.isEmpty() && turnId != m_activeTurnId) {
+            return;
+        }
+        if (m_activeTurnId.isEmpty() && !m_turnExpected) {
+            return;
+        }
+        if (m_interruptPending && m_activeTurnId.isEmpty()) {
+            if (!turnId.isEmpty()) {
+                recordStoppedTurn(turnId);
+            }
+            if (!m_unidentifiedTurnEpochs.isEmpty() && m_unidentifiedTurnEpochs.first() != m_turnEpoch) {
+                m_unidentifiedTurnEpochs.removeFirst();
+            }
+            m_interruptPending =
+                !m_unidentifiedTurnEpochs.isEmpty() && m_unidentifiedTurnEpochs.first() != m_turnEpoch;
+            return;
+        }
+
         const QJsonObject turnObj = params.value(QStringLiteral("turn")).toObject();
         const QString status = turnObj.value(QStringLiteral("status")).toString(QStringLiteral("completed"));
         QString errDetail = extractCodexErrorText(turnObj);
@@ -553,6 +763,7 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
                 : m_lastTurnError;
         }
         m_activeTurnId.clear();
+        m_turnExpected = false;
         m_lastTurnError.clear();
         emit traceUpdated(QStringLiteral("zap"),
                           QStringLiteral("codex · turn %1").arg(status),
@@ -562,6 +773,10 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
     }
 
     if (method == QLatin1String("error")) {
+        const QString turnId = extractTurnId(params);
+        if (isIgnoredTurnId(turnId)) {
+            return;
+        }
         const QString msg = extractCodexErrorText(params);
         const bool willRetry = params.value(QStringLiteral("willRetry")).toBool();
         if (!msg.isEmpty()) {
@@ -569,7 +784,7 @@ void CodexDriver::handleIncomingLine(const QByteArray &line, QString &coalescedD
                 emit traceUpdated(QStringLiteral("zap"),
                                   QStringLiteral("codex retry: %1").arg(msg.left(72)),
                                   QStringLiteral("%1 ms").arg(m_turnClock.elapsed()));
-            } else if (!m_activeTurnId.isEmpty()) {
+            } else if (!m_activeTurnId.isEmpty() || m_turnExpected) {
                 m_lastTurnError = msg;
                 emit traceUpdated(QStringLiteral("zap"),
                                   QStringLiteral("codex error: %1").arg(msg.left(72)),
@@ -593,8 +808,23 @@ void CodexDriver::onProcessFinished(int exitCode, QProcess::ExitStatus)
 {
     m_initialized = false;
     m_openingThread = false;
+    m_pendingThreadOpen = false;
+    m_interruptPending = false;
+    m_turnExpected = false;
+    m_unidentifiedTurnEpochs.clear();
     m_activeTurnId.clear();
-    if (!m_stopping && exitCode != 0 && !m_stderrTail.trimmed().isEmpty()) {
+    m_threadId.clear();
+    m_requestedWorkingDir.clear();
+    m_requestedResumeThreadId.clear();
+    m_pendingWorkingDir.clear();
+    m_pendingResumeThreadId.clear();
+    m_pendingReplies.clear();
+    m_pendingPrompt.clear();
+
+    if (m_stopping) {
+        return;
+    }
+    if (exitCode != 0 && !m_stderrTail.trimmed().isEmpty()) {
         emit errorOccurred(QStringLiteral("codex app-server 退出(%1)：%2")
                                .arg(exitCode)
                                .arg(QString::fromUtf8(m_stderrTail.trimmed()).left(200)));
@@ -604,7 +834,10 @@ void CodexDriver::onProcessFinished(int exitCode, QProcess::ExitStatus)
 
 void CodexDriver::onProcessError(QProcess::ProcessError)
 {
-    if (!m_stopping && m_proc.state() == QProcess::NotRunning) {
+    if (m_startingProcess || m_stopping) {
+        return;
+    }
+    if (m_proc.state() == QProcess::NotRunning) {
         emit errorOccurred(QStringLiteral("codex 进程异常：%1").arg(m_proc.errorString()));
     }
 }
