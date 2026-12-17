@@ -11,6 +11,7 @@
 class WorkspaceLayoutStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString skin READ skin WRITE setSkin NOTIFY skinChanged)
+    Q_PROPERTY(QString terminalTheme READ terminalTheme WRITE setTerminalTheme NOTIFY terminalThemeChanged)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarChanged)
     Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
@@ -19,6 +20,7 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(QVariantList allTabs READ allTabs NOTIFY allTabsChanged)
     Q_PROPERTY(QString activeGroupId READ activeGroupId WRITE setActiveGroupId NOTIFY layoutChanged)
     Q_PROPERTY(QString activeTabId READ activeTabId NOTIFY layoutChanged)
+    Q_PROPERTY(int groupCount READ groupCount NOTIFY layoutChanged)
     Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
 
 public:
@@ -26,6 +28,9 @@ public:
 
     QString skin() const { return m_skin; }
     void setSkin(const QString &skin);
+
+    QString terminalTheme() const { return m_terminalTheme; }
+    void setTerminalTheme(const QString &theme);
 
     double uiScale() const { return m_uiScale; }
     void setUiScale(double scale);
@@ -44,6 +49,7 @@ public:
     QString activeGroupId() const { return m_activeGroupId; }
     void setActiveGroupId(const QString &groupId);
     QString activeTabId() const;
+    int groupCount() const;
     int layoutRevision() const { return m_layoutRevision; }
 
     Q_INVOKABLE void cycleSkin();
@@ -74,6 +80,7 @@ public:
 
 signals:
     void skinChanged();
+    void terminalThemeChanged();
     void uiScaleChanged();
     void sidebarChanged();
     void allTabsChanged();
@@ -83,6 +90,7 @@ private:
     QString storagePath() const;
     void loadOrInit();
     void initEmptyLayout();
+    int countGroups(const QVariantMap &node) const;
     bool hasGroup(const QVariantMap &node, const QString &groupId) const;
     QString firstGroupId(const QVariantMap &node) const;
     QVariantMap findGroup(const QVariantMap &node, const QString &groupId) const;
@@ -99,10 +107,11 @@ private:
     QVariantMap updateSplitRatioRec(const QVariantMap &node, const QString &splitId, double ratio);
 
     QString m_dataDir;
-    QString m_skin = QStringLiteral("dark");
+    QString m_skin = QStringLiteral("light");
+    QString m_terminalTheme = QStringLiteral("dark");
     double m_uiScale = 1.0;
     bool m_sidebarCollapsed = false;
-    bool m_rightSidebarOpen = false;
+    bool m_rightSidebarOpen = true;
     bool m_worktreesEnabled = false;
     QVariantMap m_rootNode;
     QVariantList m_allTabs;

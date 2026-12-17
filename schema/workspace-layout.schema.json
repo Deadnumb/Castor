@@ -18,6 +18,7 @@
   "properties": {
     "version": { "const": 2 },
     "skin": { "enum": ["light", "dark", "pure"] },
+    "terminalTheme": { "enum": ["dark", "follow"] },
     "uiScale": { "type": "number", "minimum": 0.8, "maximum": 1.75 },
     "sidebarCollapsed": { "type": "boolean" },
     "rightSidebarOpen": { "type": "boolean" },

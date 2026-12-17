@@ -18,6 +18,15 @@ QString normalizeSkin(const QString &raw)
     if (s == QLatin1String("light") || s == QLatin1String("dark") || s == QLatin1String("pure")) {
         return s;
     }
+    return QStringLiteral("light");
+}
+
+QString normalizeTerminalTheme(const QString &raw)
+{
+    const QString s = raw.trimmed().toLower();
+    if (s == QLatin1String("dark") || s == QLatin1String("follow")) {
+        return s;
+    }
     return QStringLiteral("dark");
 }
 
@@ -91,10 +100,11 @@ void WorkspaceLayoutStore::loadOrInit()
         const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
         if (doc.isObject()) {
             const QJsonObject obj = doc.object();
-            m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString(QStringLiteral("dark")));
+            m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString(QStringLiteral("light")));
+            m_terminalTheme = normalizeTerminalTheme(obj.value(QStringLiteral("terminalTheme")).toString(QStringLiteral("dark")));
             m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
             m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
-            m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(false);
+            m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(true);
             m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
 
             // Layout v2 persists the recursive tab-group split tree and flat allTabs metadata pool.
@@ -124,6 +134,7 @@ void WorkspaceLayoutStore::saveNow()
     QJsonObject obj;
     obj.insert(QStringLiteral("version"), 2);
     obj.insert(QStringLiteral("skin"), m_skin);
+    obj.insert(QStringLiteral("terminalTheme"), m_terminalTheme);
     obj.insert(QStringLiteral("uiScale"), m_uiScale);
     obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
     obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
@@ -146,6 +157,15 @@ void WorkspaceLayoutStore::setSkin(const QString &skin)
     m_skin = norm;
     saveNow();
     emit skinChanged();
+}
+
+void WorkspaceLayoutStore::setTerminalTheme(const QString &theme)
+{
+    const QString norm = normalizeTerminalTheme(theme);
+    if (m_terminalTheme == norm) return;
+    m_terminalTheme = norm;
+    saveNow();
+    emit terminalThemeChanged();
 }
 
 void WorkspaceLayoutStore::cycleSkin()
@@ -206,6 +226,24 @@ QString WorkspaceLayoutStore::activeTabId() const
 {
     const QVariantMap grp = findGroup(m_rootNode, m_activeGroupId);
     return grp.value(QStringLiteral("activeTabId")).toString();
+}
+
+int WorkspaceLayoutStore::groupCount() const
+{
+    return countGroups(m_rootNode);
+}
+
+int WorkspaceLayoutStore::countGroups(const QVariantMap &node) const
+{
+    const QString type = node.value(QStringLiteral("type")).toString();
+    if (type == QLatin1String("group")) {
+        return 1;
+    }
+    if (type == QLatin1String("split")) {
+        return countGroups(node.value(QStringLiteral("first")).toMap())
+             + countGroups(node.value(QStringLiteral("second")).toMap());
+    }
+    return 0;
 }
 
 bool WorkspaceLayoutStore::hasGroup(const QVariantMap &node, const QString &groupId) const

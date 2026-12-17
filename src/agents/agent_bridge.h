@@ -35,6 +35,10 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QVariantList projectFiles READ projectFiles NOTIFY projectFilesChanged)
     Q_PROPERTY(QString fileBrowserRelPath READ fileBrowserRelPath NOTIFY projectFilesChanged)
+    Q_PROPERTY(int gitDirtyCount READ gitDirtyCount NOTIFY gitChanged)
+    Q_PROPERTY(QString gitBranch READ gitBranch NOTIFY gitChanged)
+    Q_PROPERTY(QVariantList gitChangedFiles READ gitChangedFiles NOTIFY gitChanged)
+    Q_PROPERTY(QVariantList gitCommits READ gitCommits NOTIFY gitChanged)
 
 public:
     explicit AgentBridge(const QString &dataDir = QString(), QObject *parent = nullptr);
@@ -66,6 +70,10 @@ public:
     QVariantList messages() const;
     QVariantList projectFiles() const;
     QString fileBrowserRelPath() const;
+    int gitDirtyCount() const;
+    QString gitBranch() const;
+    QVariantList gitChangedFiles() const;
+    QVariantList gitCommits() const;
 
     // Workspace and session management
     Q_INVOKABLE QString openProjectFolder(const QString &folderPath);
@@ -74,6 +82,12 @@ public:
     Q_INVOKABLE void selectProject(const QString &projectId);
     Q_INVOKABLE void selectSession(const QString &sessionId);
     Q_INVOKABLE QString startNewTask(const QString &projectId = QString());
+    Q_INVOKABLE void setSessionStatus(const QString &sessionId, const QString &status);
+    Q_INVOKABLE void setSessionVendor(const QString &sessionId, const QString &vendor);
+
+    // Lightweight native Git inspection and commit
+    Q_INVOKABLE void refreshGitStatus();
+    Q_INVOKABLE QString commitAllChanges(const QString &message);
 
     // File browsing, document rendering, and desktop clipboard adapter
     Q_INVOKABLE void browseProjectSubdir(const QString &relPath);
@@ -94,6 +108,7 @@ signals:
     void sessionChanged();
     void projectsChanged();
     void projectFilesChanged();
+    void gitChanged();
     void darkModeChanged();
     void streamingChanged();
     void messagesChanged();
@@ -105,5 +120,7 @@ private:
 
     QString m_activeDocTitle;
     QString m_activeDocHtml;
-    bool m_darkMode = true;
+    QString m_lastStreamingSessionId;
+    bool m_wasStreaming = false;
+    bool m_darkMode = false;
 };

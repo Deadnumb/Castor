@@ -15,16 +15,19 @@ struct ProjectSessionInfo {
     QString projectPath;
     QString sessionId;
     QString title;
+    QString vendor = QStringLiteral("openai");
+    QString status = QStringLiteral("idle");
     bool live = false;
 };
 
 /**
- * Local project registry, workspace file browser, and document loader.
+ * Local project registry, workspace file browser, document loader, and
+ * lightweight native Git repository inspector.
  *
  * Persists registered workspaces to `<dataDir>/projects.json` (schema v1),
- * inspects `.git/HEAD` and `.git/worktrees/` directly without spawning child
- * processes, and exposes file-tree browsing and Markdown/source document
- * loading using QtCore exclusively.
+ * inspects `.git/HEAD` and `.git/worktrees/` directly, runs bounded read-only
+ * Git status/log commands via QProcess for the active repository, and exposes
+ * file-tree browsing and Markdown/source document loading using QtCore.
  */
 class ProjectStore : public QObject {
     Q_OBJECT
@@ -42,6 +45,11 @@ public:
     QVariantList projects() const { return m_projects; }
     QVariantList projectFiles() const { return m_projectFiles; }
     QString fileBrowserRelPath() const { return m_fileBrowserRelPath; }
+
+    int gitDirtyCount() const { return m_gitDirtyCount; }
+    QString gitBranch() const { return m_gitBranch; }
+    QVariantList gitChangedFiles() const { return m_gitChangedFiles; }
+    QVariantList gitCommits() const { return m_gitCommits; }
 
     void load();
     void save() const;
@@ -61,10 +69,17 @@ public:
 
     // Per-project session metadata helpers
     ProjectSessionInfo findSession(const QString &sessionId) const;
-    ProjectSessionInfo createSession(const QString &projectId = QString());
+    ProjectSessionInfo createSession(const QString &projectId = QString(),
+                                     const QString &vendorOrProvider = QString());
     QString updateSessionMetadata(const QString &sessionId,
                                   bool live,
                                   const QString &titleIfDefault = QString());
+    void setSessionStatus(const QString &sessionId, const QString &status);
+    void setSessionVendor(const QString &sessionId, const QString &vendorOrProvider);
+
+    // Lightweight native Git inspection and commit for the active project
+    void refreshGitStatus();
+    QString commitAllChanges(const QString &message);
 
     // Workspace file browsing and document loading
     void browseSubdir(const QString &relPath);
@@ -82,10 +97,13 @@ signals:
     void projectsChanged();
     void workspaceChanged();
     void projectFilesChanged();
+    void gitChanged();
 
 private:
     bool selectProjectInternal(const QString &projectId, bool persist);
     void refreshGitMetadata(QVariantMap &proj) const;
+    void scheduleGitRefresh();
+    void clearGitState();
 
     QString m_dataDir;
     QString m_activeProjectId;
@@ -95,5 +113,10 @@ private:
     QVariantList m_projects;
     QVariantList m_projectFiles;
     QString m_fileBrowserRelPath;
+    int m_gitDirtyCount = 0;
+    QString m_gitBranch;
+    QVariantList m_gitChangedFiles;
+    QVariantList m_gitCommits;
+    bool m_gitRefreshScheduled = false;
     int m_nextSessionNum = 1;
 };

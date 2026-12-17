@@ -17,10 +17,53 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     connect(m_projectStore.get(), &ProjectStore::workspaceChanged, this, &AgentBridge::workspaceChanged);
     connect(m_projectStore.get(), &ProjectStore::projectsChanged, this, &AgentBridge::projectsChanged);
     connect(m_projectStore.get(), &ProjectStore::projectFilesChanged, this, &AgentBridge::projectFilesChanged);
+    connect(m_projectStore.get(), &ProjectStore::gitChanged, this, &AgentBridge::gitChanged);
 
-    connect(m_runtime.get(), &AgentRuntime::modelChanged, this, &AgentBridge::modelChanged);
+    connect(m_runtime.get(), &AgentRuntime::modelChanged, this, [this]() {
+        const QString sid = m_runtime->activeSessionId();
+        if (!sid.isEmpty()) {
+            const QString hint = !m_runtime->activeModel().isEmpty()
+                ? m_runtime->activeModel()
+                : m_runtime->activeProvider();
+            m_projectStore->setSessionVendor(sid, hint);
+        }
+        emit modelChanged();
+    });
     connect(m_runtime.get(), &AgentRuntime::sessionChanged, this, &AgentBridge::sessionChanged);
-    connect(m_runtime.get(), &AgentRuntime::streamingChanged, this, &AgentBridge::streamingChanged);
+    connect(m_runtime.get(), &AgentRuntime::streamingChanged, this, [this]() {
+        const bool nowStreaming = m_runtime->streaming();
+        if (nowStreaming) {
+            m_wasStreaming = true;
+            m_lastStreamingSessionId = m_runtime->activeSessionId();
+            if (!m_lastStreamingSessionId.isEmpty()) {
+                const QString hint = !m_runtime->activeModel().isEmpty()
+                    ? m_runtime->activeModel()
+                    : m_runtime->activeProvider();
+                m_projectStore->setSessionVendor(m_lastStreamingSessionId, hint);
+                m_projectStore->setSessionStatus(m_lastStreamingSessionId, QStringLiteral("running"));
+            }
+        } else if (m_wasStreaming) {
+            m_wasStreaming = false;
+            const QString targetId = m_lastStreamingSessionId;
+            m_lastStreamingSessionId.clear();
+            if (!targetId.isEmpty()) {
+                QString nextStatus = QStringLiteral("idle");
+                if (targetId == m_runtime->activeSessionId()) {
+                    const QVariantList msgs = m_runtime->messages();
+                    if (!msgs.isEmpty()) {
+                        const QString lastKind = msgs.last().toMap().value(QStringLiteral("kind")).toString();
+                        if (lastKind == QLatin1String("turn.error")) {
+                            nextStatus = QStringLiteral("failed");
+                        } else if (lastKind == QLatin1String("turn.assistant.completed")) {
+                            nextStatus = QStringLiteral("completed");
+                        }
+                    }
+                }
+                m_projectStore->setSessionStatus(targetId, nextStatus);
+            }
+        }
+        emit streamingChanged();
+    });
     connect(m_runtime.get(), &AgentRuntime::messagesChanged, this, &AgentBridge::messagesChanged);
 
     m_projectStore->load();
@@ -58,6 +101,10 @@ QVariantList AgentBridge::projects() const { return m_projectStore->projects(); 
 QVariantList AgentBridge::messages() const { return m_runtime->messages(); }
 QVariantList AgentBridge::projectFiles() const { return m_projectStore->projectFiles(); }
 QString AgentBridge::fileBrowserRelPath() const { return m_projectStore->fileBrowserRelPath(); }
+int AgentBridge::gitDirtyCount() const { return m_projectStore->gitDirtyCount(); }
+QString AgentBridge::gitBranch() const { return m_projectStore->gitBranch(); }
+QVariantList AgentBridge::gitChangedFiles() const { return m_projectStore->gitChangedFiles(); }
+QVariantList AgentBridge::gitCommits() const { return m_projectStore->gitCommits(); }
 
 QString AgentBridge::openProjectFolder(const QString &folderPath) { return m_projectStore->openProjectFolder(folderPath); }
 void AgentBridge::removeProject(const QString &projectId) { m_projectStore->removeProject(projectId); }
@@ -67,7 +114,28 @@ void AgentBridge::setProjectAppearance(const QString &projectId, const QString &
 }
 void AgentBridge::selectProject(const QString &projectId) { m_projectStore->selectProject(projectId); }
 void AgentBridge::selectSession(const QString &sessionId) { m_runtime->selectSession(sessionId); }
-QString AgentBridge::startNewTask(const QString &projectId) { return m_runtime->startNewTask(projectId); }
+QString AgentBridge::startNewTask(const QString &projectId)
+{
+    const QString sid = m_runtime->startNewTask(projectId);
+    if (!sid.isEmpty()) {
+        const QString hint = !m_runtime->activeModel().isEmpty()
+            ? m_runtime->activeModel()
+            : m_runtime->activeProvider();
+        m_projectStore->setSessionVendor(sid, hint);
+    }
+    return sid;
+}
+void AgentBridge::setSessionStatus(const QString &sessionId, const QString &status)
+{
+    m_projectStore->setSessionStatus(sessionId, status);
+}
+void AgentBridge::setSessionVendor(const QString &sessionId, const QString &vendor)
+{
+    m_projectStore->setSessionVendor(sessionId, vendor);
+}
+
+void AgentBridge::refreshGitStatus() { m_projectStore->refreshGitStatus(); }
+QString AgentBridge::commitAllChanges(const QString &message) { return m_projectStore->commitAllChanges(message); }
 
 void AgentBridge::browseProjectSubdir(const QString &relPath) { m_projectStore->browseSubdir(relPath); }
 void AgentBridge::browseProjectUp() { m_projectStore->browseUp(); }

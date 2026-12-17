@@ -329,6 +329,10 @@ class TestCastorSchemas(unittest.TestCase):
         }
         self.assertValid(schema, nested_layout)
 
+        # Optional terminalTheme property validates for both supported values
+        self.assertValid(schema, dict(empty_layout, skin="light", rightSidebarOpen=True, terminalTheme="dark"))
+        self.assertValid(schema, dict(nested_layout, terminalTheme="follow"))
+
     def test_workspace_layout_rejects_v1_and_invalid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")
 
@@ -387,6 +391,10 @@ class TestCastorSchemas(unittest.TestCase):
         # Unknown skin
         bad_skin = dict(bad_scale, uiScale=1.0, skin="neon")
         self.assertInvalid(schema, bad_skin)
+
+        # Unknown terminalTheme
+        bad_term_theme = dict(bad_scale, uiScale=1.0, terminalTheme="light")
+        self.assertInvalid(schema, bad_term_theme)
 
     def test_projects_schema_valid_and_invalid_payloads(self) -> None:
         schema = load_schema("projects.schema.json")
