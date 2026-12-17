@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/runtime-rpc.v1.schema.json",
+  "title": "CastorRuntimeRpcFrame",
+  "description": "Canonical JSON-RPC 2.0 request, response, and notification contract between any UI shell (Qt Quick desktop, Kotlin Android, Swift iOS) and the headless Castor runtime.",
+  "oneOf": [
+    { "$ref": "#/$defs/projectsListRequest" },
+    { "$ref": "#/$defs/projectsOpenRequest" },
+    { "$ref": "#/$defs/projectsFilesRequest" },
+    { "$ref": "#/$defs/sessionsListRequest" },
+    { "$ref": "#/$defs/sessionsReadRequest" },
+    { "$ref": "#/$defs/agentSendRequest" },
+    { "$ref": "#/$defs/agentStopRequest" },
+    { "$ref": "#/$defs/agentDeltaNotification" },
+    { "$ref": "#/$defs/agentCompletedNotification" },
+    { "$ref": "#/$defs/agentErrorNotification" },
+    { "$ref": "#/$defs/successResponse" },
+    { "$ref": "#/$defs/errorResponse" }
+  ],
+  "$defs": {
+    "rpcId": {
+      "oneOf": [
+        { "type": "integer" },
+        { "type": "string", "minLength": 1 }
+      ]
+    },
+    "rpcIdOrNull": {
+      "oneOf": [
+        { "type": "integer" },
+        { "type": "string", "minLength": 1 },
+        { "type": "null" }
+      ]
+    },
+    "rpcError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "integer" },
+        "message": { "type": "string", "minLength": 1 },
+        "data": {}
+      },
+      "additionalProperties": false
+    },
+    "projectsListRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "projects.list" },
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "projectsOpenRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "projects.open" },
+        "params": {
+          "type": "object",
+          "required": ["path"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "projectsFilesRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "projects.files" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": { "type": "string", "minLength": 1 },
+            "path": { "type": "string", "minLength": 1 },
+            "relPath": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sessionsListRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "sessions.list" },
+        "params": {
+          "type": "object",
+          "properties": {
+            "projectId": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sessionsReadRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "sessions.read" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 },
+            "afterSeq": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentSendRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "agent.send" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId", "prompt"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 },
+            "prompt": { "type": "string", "minLength": 1 },
+            "projectPath": { "type": "string" },
+            "provider": { "enum": ["codex", "claude", "acp"] },
+            "threadId": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentStopRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "method": { "const": "agent.stop" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentDeltaNotification": {
+      "type": "object",
+      "required": ["jsonrpc", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": { "const": "agent.delta" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId", "delta"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 },
+            "delta": { "type": "string" },
+            "seq": { "type": "integer", "minimum": 1 },
+            "turnId": { "type": "string" },
+            "threadId": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentCompletedNotification": {
+      "type": "object",
+      "required": ["jsonrpc", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": { "const": "agent.completed" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId", "status"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 },
+            "status": { "enum": ["completed", "interrupted", "failed"] },
+            "seq": { "type": "integer", "minimum": 1 },
+            "turnId": { "type": "string" },
+            "threadId": { "type": "string" },
+            "text": { "type": "string" },
+            "errorDetail": { "type": "string" },
+            "durationMs": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "agentErrorNotification": {
+      "type": "object",
+      "required": ["jsonrpc", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": { "const": "agent.error" },
+        "params": {
+          "type": "object",
+          "required": ["sessionId", "message"],
+          "properties": {
+            "sessionId": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 },
+            "code": { "type": "integer" },
+            "retryable": { "type": "boolean" },
+            "turnId": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "successResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "result": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "errorResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcIdOrNull" },
+        "error": { "$ref": "#/$defs/rpcError" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

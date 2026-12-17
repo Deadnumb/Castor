@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/projects.v1.schema.json",
+  "title": "CastorProjectsStore",
+  "description": "Persisted local project registry and session index stored at <dataDir>/projects.json.",
+  "type": "object",
+  "required": ["version", "activeProjectId", "activeSessionId", "projects"],
+  "properties": {
+    "version": { "const": 1 },
+    "activeProjectId": { "type": "string" },
+    "activeSessionId": { "type": "string" },
+    "nextSessionNum": { "type": "integer", "minimum": 1 },
+    "projects": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/projectEntry" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sessionSummary": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "worktree": { "type": "string" },
+        "live": { "type": "boolean" },
+        "updatedAt": { "type": "string" },
+        "provider": { "enum": ["codex", "claude", "acp", "terminal"] },
+        "threadId": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "projectEntry": {
+      "type": "object",
+      "required": ["id", "name", "path", "colorIndex", "sessions"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "badgeLetter": { "type": "string" },
+        "icon": { "type": "string" },
+        "iconName": { "type": "string" },
+        "colorIndex": { "type": "integer", "minimum": 0, "maximum": 7 },
+        "branch": { "type": "string" },
+        "worktrees": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sessionSummary" }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

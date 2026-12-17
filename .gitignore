@@ -1,6 +1,7 @@
 # Build & toolchain caches
 /build/
 /.xmake/
+compile_commands.json
 tests/flaui-probe/bin/
 tests/flaui-probe/obj/
 *.obj
@@ -13,14 +14,61 @@ tests/flaui-probe/obj/
 *.dll
 *.log
 
-# Local MCP / editor / OS junk / local audit trails
+# Local MCP / local audit trails
 .audit/
 __pycache__/
 *.pyc
 .qt-commander/
+
+# --- OS junk (github/gitignore: Global/macOS, Global/Windows) ---
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
 Thumbs.db
-*.user
-*.suo
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# --- Editors (github/gitignore: Global/JetBrains, VS Code, VisualStudio, Vim, Emacs, SublimeText) ---
+# JetBrains
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# VS Code (local state; whitelist shared settings explicitly if ever needed)
 .vscode/
+*.code-workspace
+
+# Visual Studio
 .vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Vim
+[._]*.s[a-v][a-z]
+[._]s[a-v][a-z]
+[._]*.sw[a-p]
+[._]s[a-rt][a-z]
+[._]*.un~
+.netrwhist
+*~
+tags
+
+# Emacs
+\#*\#
+.\#*
+auto-save-list
+tramp
+
+# Sublime Text
+*.sublime-workspace
