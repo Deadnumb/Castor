@@ -1,16 +1,21 @@
 #pragma once
 
-#include "vt_parser.h"
-
 #include <QColor>
 #include <QString>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
+
+enum class TermCursorStyle : uint8_t {
+    Default = 0,
+    Block = 1,
+    Underline = 2,
+    Bar = 3,
+};
 
 struct TermCell {
     char32_t codepoint = U' ';
@@ -18,6 +23,7 @@ struct TermCell {
     uint32_t bg = 0;          // 0xAARRGGBB when AttrDefaultBg is clear
     uint16_t attrs = 0;       // Bitmask of Attr* flags
     uint8_t width = 1;        // 1 normal, 2 wide lead cell, 0 wide continuation
+    QString grapheme;         // Non-empty only for multi-codepoint grapheme clusters
 
     static constexpr uint16_t AttrDefaultFg      = 1u << 0;
     static constexpr uint16_t AttrDefaultBg      = 1u << 1;
@@ -57,18 +63,17 @@ struct TermRenderSnapshot {
     int maxScrollOffset = 0;
     QString title;
     std::vector<TermLine> visibleLines;
+    TermCursorStyle cursorStyle = TermCursorStyle::Default;
+    bool cursorBlink = true;
 };
 
 /**
- * Thread-safe terminal cell grid, primary/alternate screen manager, and
- * bounded scrollback ring buffer.
+ * Thread-safe terminal state engine backed by libghostty-vt.
  *
  * Threading & lock ownership:
- * - All internal screen state, scrollback, modes, and parser state are guarded
- *   by m_mutex.
- * - feed() may run on the PTY reader thread while copyRenderSnapshot() runs on
- *   the Qt Scene Graph render thread and input/scroll queries run on the GUI
- *   thread.
+ * - All libghostty-vt terminal and render-state handles are guarded by m_mutex.
+ * - feed() runs on the PTY reader thread while copyRenderSnapshot() runs on the
+ *   Qt Scene Graph render thread and input/scroll queries run on the GUI thread.
  * - Device replies queued during feed() are flushed to m_replyCb after m_mutex
  *   is released so callbacks writing back to the PTY cannot deadlock.
  */
@@ -77,11 +82,17 @@ public:
     using ReplyCallback = std::function<void(const std::string &)>;
 
     TerminalBuffer(int cols = 80, int rows = 24);
+    ~TerminalBuffer();
+
+    TerminalBuffer(const TerminalBuffer &) = delete;
+    TerminalBuffer &operator=(const TerminalBuffer &) = delete;
 
     void setReplyCallback(ReplyCallback cb) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_replyCb = std::move(cb);
     }
+
+    void setDefaultColors(uint32_t fgRgb, uint32_t bgRgb);
 
     void feed(const char *data, size_t len);
     void resize(int cols, int rows);
@@ -100,6 +111,7 @@ public:
     bool bracketedPaste() const;
     bool altScreenActive() const;
     bool mouseTrackingEnabled() const;
+    bool mouseMotionTracking() const;
     bool mouseSgrMode() const;
 
     // Selection text extraction in viewport coordinates
@@ -110,84 +122,24 @@ public:
     static int charWidth(char32_t cp);
 
 private:
-    friend class VtParser;
+    struct Impl;
 
-    struct Screen {
-        std::vector<TermLine> grid;
-        std::deque<TermLine> scrollback;
-        int cursorCol = 0;
-        int cursorRow = 0;
-        int scrollTop = 0;
-        int scrollBottom = 23;
-        bool wrapPending = false;
-
-        // Saved cursor state (DECSC / DECRC)
-        int savedCol = 0;
-        int savedRow = 0;
-        uint32_t savedFg = 0;
-        uint32_t savedBg = 0;
-        uint16_t savedAttrs = TermCell::AttrDefaultFg | TermCell::AttrDefaultBg;
-        bool savedWrap = false;
-    };
-
-    Screen &activeScreen() { return m_altScreen ? m_alt : m_main; }
-    const Screen &activeScreen() const { return m_altScreen ? m_alt : m_main; }
-    const TermLine *lineAtViewportRow(const Screen &scr, int row) const;
-
-    // Unlocked grid & screen mutations invoked by VtParser while m_mutex is held
-    void putChar(char32_t cp);
-    void lineFeed();
-    void reverseIndex();
-    void scrollUpRegion(int top, int bottom, int count, bool pushScrollback);
-    void scrollDownRegion(int top, int bottom, int count);
-    void clearCells(TermLine &line, int fromCol, int toColExclusive);
-    void eraseDisplay(int mode);
-    void eraseLine(int mode);
-    void insertChars(int count);
-    void deleteChars(int count);
-    void setScrollRegion(int top, int bottom);
-    void fullReset();
-    void setPrivateMode(int mode, bool enable);
-    void resetScreen(Screen &scr, int cols, int rows);
-    void resizeScreen(Screen &scr, int newCols, int newRows);
-    void switchAltScreen(bool enable, bool saveRestoreCursor, bool clearAlt);
-    void saveCursor(Screen &scr);
-    void restoreCursor(Screen &scr);
-    void sendReply(const std::string &reply);
-    TermCell makeBlankCell() const;
+    void syncCacheLocked() const;
+    void populateRowLocked(int rowIndex) const;
+    void updateMetadataLocked(TermRenderSnapshot &snap) const;
 
     mutable std::mutex m_mutex;
+    std::unique_ptr<Impl> m_impl;
     int m_cols = 80;
     int m_rows = 24;
-    static constexpr size_t kMaxScrollback = 4000;
-
-    Screen m_main;
-    Screen m_alt;
-    bool m_altScreen = false;
-    uint64_t m_dirtyGeneration = 0;
-
-    // Active SGR pen state
-    uint32_t m_curFg = 0;
-    uint32_t m_curBg = 0;
-    uint16_t m_curAttrs = TermCell::AttrDefaultFg | TermCell::AttrDefaultBg;
-
-    // Terminal modes
-    bool m_autoWrap = true;
-    bool m_cursorVisible = true;
-    bool m_appCursorKeys = false;
-    bool m_bracketedPaste = false;
-    bool m_mouseTracking = false;
-    bool m_mouseSgr = false;
-    bool m_syncOutput = false;
-    int m_scrollOffset = 0;
-    char32_t m_lastPrinted = U' ';
     QString m_title = QStringLiteral("pwsh");
 
-    // Frozen snapshot served while Mode 2026 synchronized output is active
+    bool m_syncOutput = false;
     TermRenderSnapshot m_frozenSnapshot;
     bool m_hasFrozenSnapshot = false;
+    mutable TermRenderSnapshot m_cachedSnapshot;
+    mutable bool m_cacheDirty = true;
 
-    VtParser m_parser;
     ReplyCallback m_replyCb;
     std::vector<std::string> *m_pendingReplies = nullptr;
 };

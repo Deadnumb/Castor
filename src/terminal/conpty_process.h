@@ -51,7 +51,10 @@ private:
     void *m_thread = nullptr;
     void *m_job = nullptr;
     void *m_conptyModule = nullptr;
-    bool m_usesConptyRelease = false;
+    void *m_resizeFn = nullptr;
+    void *m_releaseFn = nullptr;
+    void *m_closeFn = nullptr;
+    bool m_usingBundledConpty = false;
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_stopping{false};

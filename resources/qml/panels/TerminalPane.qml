@@ -21,6 +21,7 @@ Rectangle {
         fontWeight: terminalPrefs.qtFontWeight
         cursorShape: terminalPrefs.cursorShape
         defaultForeground: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
+        surfaceColor: Theme.terminalSurfaceBg
         cursorColor: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
         autoStart: true
 

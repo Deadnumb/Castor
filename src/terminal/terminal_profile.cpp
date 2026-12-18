@@ -106,9 +106,16 @@ QString normalizeWeightName(const QString &raw)
 QString normalizeCursorShape(const QString &raw)
 {
     const QString s = raw.trimmed().toLower();
-    if (s == QLatin1String("bar") || s == QLatin1String("beam")) return QStringLiteral("bar");
-    if (s == QLatin1String("underline") || s == QLatin1String("underscore")) return QStringLiteral("underline");
-    return QStringLiteral("block");
+    if (s == QLatin1String("block") || s == QLatin1String("filledbox") || s == QLatin1String("vintage")) {
+        return QStringLiteral("block");
+    }
+    if (s == QLatin1String("underline") || s == QLatin1String("underscore")) {
+        return QStringLiteral("underline");
+    }
+    if (s == QLatin1String("bar") || s == QLatin1String("beam")) {
+        return QStringLiteral("bar");
+    }
+    return QStringLiteral("bar");
 }
 
 QString resolveInstalledMonoFamily(const QString &preferred)

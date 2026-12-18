@@ -11,7 +11,7 @@ struct TerminalPrefsData {
     QString fontFamily = QStringLiteral("Cascadia Mono");
     int fontSizePx = 14;
     QString fontWeightName = QStringLiteral("normal");
-    QString cursorShape = QStringLiteral("block");
+    QString cursorShape = QStringLiteral("bar");
 };
 
 /**

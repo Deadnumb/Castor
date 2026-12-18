@@ -39,6 +39,7 @@ class TerminalItem : public QQuickItem {
     Q_PROPERTY(QString shellCommand READ shellCommand WRITE setShellCommand NOTIFY shellCommandChanged)
     Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY autoStartChanged)
     Q_PROPERTY(QColor defaultForeground READ defaultForeground WRITE setDefaultForeground NOTIFY colorsChanged)
+    Q_PROPERTY(QColor surfaceColor READ surfaceColor WRITE setSurfaceColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor cursorColor READ cursorColor WRITE setCursorColor NOTIFY colorsChanged)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollOffsetChanged)
 
@@ -74,6 +75,9 @@ public:
 
     QColor defaultForeground() const { return m_defaultFg; }
     void setDefaultForeground(const QColor &c);
+
+    QColor surfaceColor() const { return m_surfaceColor; }
+    void setSurfaceColor(const QColor &c);
 
     QColor cursorColor() const { return m_cursorColor; }
     void setCursorColor(const QColor &c);
@@ -124,13 +128,15 @@ private slots:
     void flushPendingFrame();
     void applyPendingPtyResize();
     void toggleCursorBlink();
+    void runDeferredAutoStart();
 
 private:
     void recomputeCellMetrics();
     void applyFontMetricsChange();
     void updateGridDimensions(bool immediatePty);
+    void syncBufferDefaultColors();
     void sendRawBytes(const QByteArray &bytes);
-    void sendMouseSgr(int buttonCode, int col, int row, bool pressed);
+    void sendMouseEvent(int buttonCode, int col, int row, bool pressed);
     QPoint pixelToCell(const QPointF &pos) const;
     bool hasSelection() const;
     void clearSelection();
@@ -144,10 +150,11 @@ private:
     QString m_fontFamily = QStringLiteral("Cascadia Mono");
     int m_fontSize = 13;
     int m_fontWeight = QFont::Normal;
-    QString m_cursorShape = QStringLiteral("block");
+    QString m_cursorShape = QStringLiteral("bar");
     bool m_autoStart = true;
     bool m_running = false;
     bool m_startedOnce = false;
+    bool m_pendingAutoStart = false;
 
     int m_cols = 80;
     int m_rows = 24;
@@ -158,22 +165,29 @@ private:
     qreal m_padY = 8.0;
 
     QColor m_defaultFg = QColor(0xE6, 0xE8, 0xEE);
+    QColor m_surfaceColor = QColor(0x13, 0x15, 0x1A);
     QColor m_cursorColor = QColor(0xE6, 0xEA, 0xF2);
 
-    // Viewport selection state
+    // Viewport selection and mouse-tracking handoff state
     bool m_selecting = false;
     bool m_hasSelection = false;
     QPoint m_selStart{-1, -1};
     QPoint m_selEnd{-1, -1};
+    bool m_clickTrackingPress = false;
+    bool m_pressSwitchedToSelect = false;
+    QPoint m_pressStartCell{-1, -1};
+    int m_motionTrackingButton = -1;
+    QPoint m_lastMotionCell{-1, -1};
 
     // Active IME composition text
     QString m_preeditText;
 
-    // Cursor blink and VSync frame coalescing timers
+    // Cursor blink, startup settle, and VSync frame coalescing timers
     bool m_cursorBlinkOn = true;
     std::atomic<bool> m_frameDirty{false};
     QTimer m_frameTimer;
     QTimer m_resizeDebounce;
     QTimer m_cursorTimer;
+    QTimer m_startSettleTimer;
     bool m_ptyResizePending = false;
 };

@@ -139,6 +139,7 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     m_buffer->setReplyCallback([this](const std::string &reply) {
         if (m_pty && m_pty->isRunning()) m_pty->write(reply.data(), reply.size());
     });
+    syncBufferDefaultColors();
 
     // Coalesce PTY output at 120 Hz (8 ms) to avoid redundant scene-graph syncs.
     m_frameTimer.setInterval(8);
@@ -149,6 +150,11 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     m_resizeDebounce.setSingleShot(true);
     m_resizeDebounce.setInterval(30);
     connect(&m_resizeDebounce, &QTimer::timeout, this, &TerminalItem::applyPendingPtyResize);
+
+    // Defer auto-start briefly during initial split-pane layout settle so ConPTY opens at real width.
+    m_startSettleTimer.setSingleShot(true);
+    m_startSettleTimer.setInterval(60);
+    connect(&m_startSettleTimer, &QTimer::timeout, this, &TerminalItem::runDeferredAutoStart);
 
     m_cursorTimer.setInterval(530);
     connect(&m_cursorTimer, &QTimer::timeout, this, &TerminalItem::toggleCursorBlink);
@@ -161,7 +167,21 @@ void TerminalItem::componentComplete()
 {
     QQuickItem::componentComplete();
     updateGridDimensions(true);
-    if (m_autoStart && !m_startedOnce) startShell(m_workingDir, m_shellCommand);
+    if (m_autoStart && !m_startedOnce) {
+        if (width() > 1.0 && m_cols >= 50) {
+            startShell(m_workingDir, m_shellCommand);
+        } else {
+            m_pendingAutoStart = true;
+            m_startSettleTimer.start();
+        }
+    }
+}
+
+void TerminalItem::runDeferredAutoStart()
+{
+    if (!m_pendingAutoStart || m_startedOnce) return;
+    m_pendingAutoStart = false;
+    startShell(m_workingDir, m_shellCommand);
 }
 
 void TerminalItem::recomputeCellMetrics()
@@ -219,19 +239,59 @@ void TerminalItem::setCursorShape(const QString &shape) { if (m_cursorShape != s
 void TerminalItem::setWorkingDirectory(const QString &dir) { if (m_workingDir != dir) { m_workingDir = dir; emit workingDirectoryChanged(); } }
 void TerminalItem::setShellCommand(const QString &cmd) { if (m_shellCommand != cmd) { m_shellCommand = cmd; emit shellCommandChanged(); } }
 void TerminalItem::setAutoStart(bool v) { if (m_autoStart != v) { m_autoStart = v; emit autoStartChanged(); } }
-void TerminalItem::setDefaultForeground(const QColor &c) { if (m_defaultFg != c) { m_defaultFg = c; update(); emit colorsChanged(); } }
+void TerminalItem::setDefaultForeground(const QColor &c)
+{
+    if (m_defaultFg != c) {
+        m_defaultFg = c;
+        syncBufferDefaultColors();
+        update();
+        emit colorsChanged();
+    }
+}
+
+void TerminalItem::setSurfaceColor(const QColor &c)
+{
+    if (m_surfaceColor != c) {
+        m_surfaceColor = c;
+        syncBufferDefaultColors();
+        update();
+        emit colorsChanged();
+    }
+}
+
+void TerminalItem::syncBufferDefaultColors()
+{
+    if (!m_buffer) return;
+    const uint32_t fgRgb = (static_cast<uint32_t>(m_defaultFg.red()) << 16)
+                         | (static_cast<uint32_t>(m_defaultFg.green()) << 8)
+                         | static_cast<uint32_t>(m_defaultFg.blue());
+    const uint32_t bgRgb = (static_cast<uint32_t>(m_surfaceColor.red()) << 16)
+                         | (static_cast<uint32_t>(m_surfaceColor.green()) << 8)
+                         | static_cast<uint32_t>(m_surfaceColor.blue());
+    m_buffer->setDefaultColors(fgRgb, bgRgb);
+}
+
 void TerminalItem::setCursorColor(const QColor &c) { if (m_cursorColor != c) { m_cursorColor = c; update(); emit colorsChanged(); } }
 int TerminalItem::scrollOffset() const { return m_buffer ? m_buffer->scrollOffset() : 0; }
 
 void TerminalItem::startShell(const QString &workingDir, const QString &command)
 {
+    m_pendingAutoStart = false;
+    m_startSettleTimer.stop();
     m_startedOnce = true;
     if (!workingDir.isEmpty()) m_workingDir = workingDir;
     if (!command.isEmpty()) m_shellCommand = command;
     updateGridDimensions(true);
 
+    // Avoid starting ConPTY narrower than 50 columns so PowerShell PSReadLine initializes cleanly.
+    const int ptyCols = (m_cols < 50) ? std::max(80, m_cols) : m_cols;
+    const int ptyRows = (height() <= 1.0 || m_rows < 6) ? std::max(24, m_rows) : m_rows;
+    if (ptyCols != m_cols || ptyRows != m_rows) {
+        m_buffer->resize(ptyCols, ptyRows);
+    }
+
     const bool ok = m_pty->start(
-        m_shellCommand, m_workingDir, m_cols, m_rows,
+        m_shellCommand, m_workingDir, ptyCols, ptyRows,
         [this](const char *data, size_t len) {
             m_buffer->feed(data, len);
             m_frameDirty.store(true, std::memory_order_release);
@@ -249,6 +309,12 @@ void TerminalItem::startShell(const QString &workingDir, const QString &command)
                 update();
             }, Qt::QueuedConnection);
         });
+
+    if (ok && (ptyCols != m_cols || ptyRows != m_rows) && width() > 1.0 && height() > 1.0) {
+        m_buffer->resize(m_cols, m_rows);
+        m_ptyResizePending = true;
+        m_resizeDebounce.start(350);
+    }
 
     if (m_running != ok) {
         m_running = ok;
@@ -335,11 +401,21 @@ QString TerminalItem::readScreenText() const { return m_buffer ? m_buffer->extra
 void TerminalItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
-    if (newGeometry.size() != oldGeometry.size()) { updateGridDimensions(false); update(); }
+    if (newGeometry.size() != oldGeometry.size()) {
+        updateGridDimensions(false);
+        if (m_pendingAutoStart && !m_startedOnce && width() > 1.0 && m_cols >= 50) {
+            m_pendingAutoStart = false;
+            m_startSettleTimer.stop();
+            startShell(m_workingDir, m_shellCommand);
+        }
+        update();
+    }
 }
 
 void TerminalItem::updateGridDimensions(bool immediatePty)
 {
+    if (width() <= 1.0 || height() <= 1.0) return;
+
     const qreal availW = std::max<qreal>(m_cellW * 4, width() - m_padX * 2.0);
     const qreal availH = std::max<qreal>(m_cellH * 2, height() - m_padY * 2.0);
     const int newCols = std::clamp(static_cast<int>(std::floor(availW / m_cellW)), 10, 400);
@@ -358,7 +434,7 @@ void TerminalItem::updateGridDimensions(bool immediatePty)
         if (m_pty && m_pty->isRunning()) m_pty->resize(m_cols, m_rows);
     } else {
         m_ptyResizePending = true;
-        m_resizeDebounce.start();
+        m_resizeDebounce.start(30);
     }
 }
 
@@ -455,6 +531,13 @@ void TerminalItem::keyPressEvent(QKeyEvent *ev)
         return;
     }
 
+    // On primary screen at a shell prompt, preserve visible lines in scrollback before Ctrl+L clears.
+    if (ctrl && !shift && !alt && key == Qt::Key_L &&
+        !m_buffer->altScreenActive() && !m_buffer->mouseTrackingEnabled()) {
+        static constexpr char kScrollClear[] = "\x1b[22J";
+        m_buffer->feed(kScrollClear, sizeof(kScrollClear) - 1);
+    }
+
     const QByteArray seq = encodeKeySequence(key, mods, ev->text(), m_buffer->appCursorKeys());
     if (!seq.isEmpty()) {
         sendRawBytes(seq);
@@ -507,30 +590,85 @@ void TerminalItem::clearSelection()
     m_selStart = m_selEnd = QPoint(-1, -1);
 }
 
-void TerminalItem::sendMouseSgr(int buttonCode, int col, int row, bool pressed)
+void TerminalItem::sendMouseEvent(int buttonCode, int col, int row, bool pressed)
 {
-    if (!m_buffer->mouseSgrMode()) return;
-    sendRawBytes(QStringLiteral("\x1b[<%1;%2;%3%4")
-                     .arg(buttonCode).arg(col + 1).arg(row + 1)
-                     .arg(pressed ? QLatin1Char('M') : QLatin1Char('m'))
-                     .toLatin1());
+    if (m_buffer->mouseSgrMode()) {
+        sendRawBytes(QStringLiteral("\x1b[<%1;%2;%3%4")
+                         .arg(buttonCode)
+                         .arg(col + 1)
+                         .arg(row + 1)
+                         .arg(pressed ? QLatin1Char('M') : QLatin1Char('m'))
+                         .toLatin1());
+        return;
+    }
+    // X10 / normal mouse encoding fallback (1-based coordinates + 32, clamped to single byte).
+    const int cb = pressed ? (32 + buttonCode) : (32 + 3);
+    const int cx = 32 + std::clamp(col + 1, 1, 223);
+    const int cy = 32 + std::clamp(row + 1, 1, 223);
+    QByteArray pkt(6, '\0');
+    pkt[0] = '\x1b';
+    pkt[1] = '[';
+    pkt[2] = 'M';
+    pkt[3] = static_cast<char>(cb);
+    pkt[4] = static_cast<char>(cx);
+    pkt[5] = static_cast<char>(cy);
+    sendRawBytes(pkt);
 }
 
 void TerminalItem::mousePressEvent(QMouseEvent *ev)
 {
     forceActiveFocus(Qt::MouseFocusReason);
     const QPoint cell = pixelToCell(ev->position());
+    const bool shift = (ev->modifiers() & Qt::ShiftModifier) != 0;
+    const bool trackMouse = m_buffer->mouseTrackingEnabled() && !shift;
 
     if (ev->button() == Qt::RightButton) {
-        if (hasSelection()) { copySelection(); clearSelection(); update(); }
-        else { pasteClipboard(); }
+        if (trackMouse && m_buffer->mouseMotionTracking()) {
+            m_motionTrackingButton = 2;
+            m_lastMotionCell = cell;
+            sendMouseEvent(2, cell.x(), cell.y(), true);
+        } else if (hasSelection()) {
+            copySelection();
+            clearSelection();
+            update();
+        } else {
+            pasteClipboard();
+        }
+        ev->accept();
+        return;
+    }
+    if (ev->button() == Qt::MiddleButton) {
+        if (trackMouse) {
+            if (m_buffer->mouseMotionTracking()) {
+                m_motionTrackingButton = 1;
+                m_lastMotionCell = cell;
+            }
+            sendMouseEvent(1, cell.x(), cell.y(), true);
+        } else {
+            pasteClipboard();
+        }
         ev->accept();
         return;
     }
     if (ev->button() == Qt::LeftButton) {
-        if (m_buffer->mouseTrackingEnabled() && !(ev->modifiers() & Qt::ShiftModifier)) {
-            sendMouseSgr(0, cell.x(), cell.y(), true);
+        if (trackMouse) {
+            if (m_buffer->mouseMotionTracking()) {
+                m_motionTrackingButton = 0;
+                m_lastMotionCell = cell;
+                m_clickTrackingPress = false;
+                m_pressSwitchedToSelect = false;
+                sendMouseEvent(0, cell.x(), cell.y(), true);
+            } else {
+                // Click-only tracking (?1000h): forward press, and switch to local selection on >=2 cell drag.
+                m_clickTrackingPress = true;
+                m_pressSwitchedToSelect = false;
+                m_pressStartCell = cell;
+                sendMouseEvent(0, cell.x(), cell.y(), true);
+            }
         } else {
+            m_clickTrackingPress = false;
+            m_pressSwitchedToSelect = false;
+            m_motionTrackingButton = -1;
             m_selecting = true;
             m_hasSelection = false;
             m_selStart = m_selEnd = cell;
@@ -544,8 +682,35 @@ void TerminalItem::mousePressEvent(QMouseEvent *ev)
 
 void TerminalItem::mouseMoveEvent(QMouseEvent *ev)
 {
+    const QPoint cell = pixelToCell(ev->position());
+
+    if (m_motionTrackingButton >= 0 && m_buffer->mouseMotionTracking() &&
+        !(ev->modifiers() & Qt::ShiftModifier)) {
+        if (cell != m_lastMotionCell) {
+            m_lastMotionCell = cell;
+            sendMouseEvent(32 + m_motionTrackingButton, cell.x(), cell.y(), true);
+        }
+        ev->accept();
+        return;
+    }
+
+    if (m_clickTrackingPress && !m_pressSwitchedToSelect && (ev->buttons() & Qt::LeftButton)) {
+        const int dist = std::abs(cell.x() - m_pressStartCell.x()) + std::abs(cell.y() - m_pressStartCell.y());
+        if (dist >= 2) {
+            // Release the click cleanly at the press origin before taking over for local text selection.
+            sendMouseEvent(0, m_pressStartCell.x(), m_pressStartCell.y(), false);
+            m_pressSwitchedToSelect = true;
+            m_selecting = true;
+            m_selStart = m_pressStartCell;
+            m_selEnd = cell;
+            m_hasSelection = true;
+            update();
+        }
+        ev->accept();
+        return;
+    }
+
     if (m_selecting && (ev->buttons() & Qt::LeftButton)) {
-        const QPoint cell = pixelToCell(ev->position());
         if (cell != m_selEnd) {
             m_selEnd = cell;
             m_hasSelection = (m_selStart != m_selEnd);
@@ -559,10 +724,31 @@ void TerminalItem::mouseMoveEvent(QMouseEvent *ev)
 
 void TerminalItem::mouseReleaseEvent(QMouseEvent *ev)
 {
+    const QPoint cell = pixelToCell(ev->position());
+
+    if (m_motionTrackingButton >= 0) {
+        const int btn = m_motionTrackingButton;
+        m_motionTrackingButton = -1;
+        sendMouseEvent(btn, cell.x(), cell.y(), false);
+        ev->accept();
+        return;
+    }
+
+    if (ev->button() == Qt::MiddleButton && m_buffer->mouseTrackingEnabled() &&
+        !(ev->modifiers() & Qt::ShiftModifier)) {
+        sendMouseEvent(1, cell.x(), cell.y(), false);
+        ev->accept();
+        return;
+    }
+
     if (ev->button() == Qt::LeftButton) {
-        if (m_buffer->mouseTrackingEnabled() && !(ev->modifiers() & Qt::ShiftModifier)) {
-            const QPoint cell = pixelToCell(ev->position());
-            sendMouseSgr(0, cell.x(), cell.y(), false);
+        if (m_pressSwitchedToSelect) {
+            m_selecting = false;
+            m_clickTrackingPress = false;
+            m_pressSwitchedToSelect = false;
+        } else if (m_clickTrackingPress) {
+            m_clickTrackingPress = false;
+            sendMouseEvent(0, cell.x(), cell.y(), false);
         } else {
             m_selecting = false;
         }
@@ -575,9 +761,18 @@ void TerminalItem::mouseReleaseEvent(QMouseEvent *ev)
 void TerminalItem::mouseDoubleClickEvent(QMouseEvent *ev)
 {
     if (ev->button() == Qt::LeftButton) {
+        const bool shift = (ev->modifiers() & Qt::ShiftModifier) != 0;
+        if (!shift && m_buffer->mouseMotionTracking()) {
+            const QPoint cell = pixelToCell(ev->position());
+            sendMouseEvent(0, cell.x(), cell.y(), true);
+            ev->accept();
+            return;
+        }
         const QPoint cell = pixelToCell(ev->position());
         int c0 = cell.x(), c1 = cell.x();
         m_buffer->wordBoundsAt(cell.x(), cell.y(), c0, c1);
+        m_clickTrackingPress = false;
+        m_pressSwitchedToSelect = false;
         m_selecting = false;
         m_hasSelection = true;
         m_selStart = QPoint(c0, cell.y());
@@ -594,16 +789,21 @@ void TerminalItem::wheelEvent(QWheelEvent *ev)
     const int dy = ev->angleDelta().y();
     if (dy == 0) { ev->ignore(); return; }
 
-    if (m_buffer->altScreenActive()) {
-        if (m_buffer->mouseTrackingEnabled() && m_buffer->mouseSgrMode()) {
-            const QPoint cell = pixelToCell(ev->position());
-            sendMouseSgr(dy > 0 ? 64 : 65, cell.x(), cell.y(), true);
-        } else {
-            const QByteArray arrow = (dy > 0)
-                ? (m_buffer->appCursorKeys() ? QByteArray("\x1bOA") : QByteArray("\x1b[A"))
-                : (m_buffer->appCursorKeys() ? QByteArray("\x1bOB") : QByteArray("\x1b[B"));
-            for (int i = 0; i < 3; ++i) sendRawBytes(arrow);
-        }
+    const bool shift = (ev->modifiers() & Qt::ShiftModifier) != 0;
+
+    // Forward wheel events whenever mouse tracking is active (primary or alt screen) unless Shift overrides.
+    if (m_buffer->mouseTrackingEnabled() && !shift) {
+        const QPoint cell = pixelToCell(ev->position());
+        sendMouseEvent(dy > 0 ? 64 : 65, cell.x(), cell.y(), true);
+        ev->accept();
+        return;
+    }
+
+    if (m_buffer->altScreenActive() && !shift) {
+        const QByteArray arrow = (dy > 0)
+            ? (m_buffer->appCursorKeys() ? QByteArray("\x1bOA") : QByteArray("\x1b[A"))
+            : (m_buffer->appCursorKeys() ? QByteArray("\x1bOB") : QByteArray("\x1b[B"));
+        for (int i = 0; i < 3; ++i) sendRawBytes(arrow);
         ev->accept();
         return;
     }
@@ -627,7 +827,7 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     TermRenderSnapshot snap;
     m_buffer->copyRenderSnapshot(snap);
 
-    const TerminalFrameState frame{
+    TerminalFrameState frame{
         m_fontFamily, m_fontSize, m_fontWeight,
         m_cellW, m_cellH, m_baseline, m_padX, m_padY,
         width(), height(),
@@ -636,6 +836,11 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         hasSelection(), m_selStart, m_selEnd,
         m_preeditText
     };
+    [this](auto &f) {
+        if constexpr (requires { f.defaultBg; }) {
+            f.defaultBg = m_surfaceColor;
+        }
+    }(frame);
     root->syncFrame(win, snap, frame);
     return root;
 }

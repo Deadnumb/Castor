@@ -1,6 +1,10 @@
 #include "terminal_buffer.h"
 
+#include <ghostty/vt.h>
+
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <utility>
 
 namespace {
@@ -25,7 +29,119 @@ constexpr uint32_t kAnsi16[16] = {
     0xFFFFFFFF  // 15 Bright White
 };
 
+constexpr size_t kMaxScrollbackLines = 4000;
+constexpr size_t kMaxScrollbackBytes = 16u * 1024u * 1024u;
+constexpr uint32_t kDefaultFgRgb = 0xE6E8EEu;
+constexpr uint32_t kDefaultBgRgb = 0x13151Au;
+
+GhosttyColorRgb rgbFrom24(uint32_t rgb)
+{
+    return GhosttyColorRgb{
+        static_cast<uint8_t>((rgb >> 16) & 0xFFu),
+        static_cast<uint8_t>((rgb >> 8) & 0xFFu),
+        static_cast<uint8_t>(rgb & 0xFFu),
+    };
+}
+
+uint32_t argbFromRgb(const GhosttyColorRgb &c)
+{
+    return 0xFF000000u
+         | (static_cast<uint32_t>(c.r) << 16)
+         | (static_cast<uint32_t>(c.g) << 8)
+         | static_cast<uint32_t>(c.b);
+}
+
+bool queryMode(GhosttyTerminal term, GhosttyMode mode)
+{
+    if (!term) return false;
+    GhosttyTerminalModeConfig cfg{mode, false};
+    if (ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_MODE, &cfg) == GHOSTTY_SUCCESS) {
+        return cfg.value;
+    }
+    return false;
+}
+
 } // namespace
+
+struct TerminalBuffer::Impl {
+    GhosttyTerminal term = nullptr;
+    GhosttyRenderState renderState = nullptr;
+    GhosttyRenderStateRowIterator rowIter = nullptr;
+    GhosttyRenderStateRowCells rowCells = nullptr;
+    GhosttyColorRgb defaultFg = rgbFrom24(kDefaultFgRgb);
+    GhosttyColorRgb defaultBg = rgbFrom24(kDefaultBgRgb);
+    bool usesHollowDefaultSentinel = false;
+
+    ~Impl() {
+        if (rowCells) ghostty_render_state_row_cells_free(rowCells);
+        if (rowIter) ghostty_render_state_row_iterator_free(rowIter);
+        if (renderState) ghostty_render_state_free(renderState);
+        if (term) ghostty_terminal_free(term);
+    }
+
+    static void onWritePty(GhosttyTerminal, void *userdata, const uint8_t *data, size_t len) {
+        auto *self = static_cast<TerminalBuffer *>(userdata);
+        if (!self || !data || len == 0) return;
+        std::string reply(reinterpret_cast<const char *>(data), len);
+        if (self->m_pendingReplies) {
+            self->m_pendingReplies->push_back(std::move(reply));
+        } else if (self->m_replyCb) {
+            self->m_replyCb(reply);
+        }
+    }
+
+    static void onTitleChanged(GhosttyTerminal term, void *userdata) {
+        auto *self = static_cast<TerminalBuffer *>(userdata);
+        if (!self || !term) return;
+        GhosttyString titleStr{nullptr, 0};
+        if (ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_TITLE, &titleStr) == GHOSTTY_SUCCESS &&
+            titleStr.ptr && titleStr.len > 0) {
+            const QString parsed = QString::fromUtf8(
+                reinterpret_cast<const char *>(titleStr.ptr),
+                static_cast<qsizetype>(titleStr.len)).trimmed();
+            if (!parsed.isEmpty()) {
+                self->m_title = parsed;
+            }
+        }
+    }
+
+    static bool onSizeQuery(GhosttyTerminal, void *userdata, GhosttySizeReportSize *outSize) {
+        auto *self = static_cast<TerminalBuffer *>(userdata);
+        if (!self || !outSize) return false;
+        outSize->rows = static_cast<uint16_t>(std::clamp(self->m_rows, 1, 65535));
+        outSize->columns = static_cast<uint16_t>(std::clamp(self->m_cols, 1, 65535));
+        outSize->cell_width = 8;
+        outSize->cell_height = 18;
+        return true;
+    }
+
+    static bool onColorSchemeQuery(GhosttyTerminal, void *userdata, GhosttyColorScheme *outScheme) {
+        auto *self = static_cast<TerminalBuffer *>(userdata);
+        if (!self || !self->m_impl || !outScheme) return false;
+        const double lum = ghostty_color_perceived_luminance(&self->m_impl->defaultBg);
+        *outScheme = (lum > 0.5) ? GHOSTTY_COLOR_SCHEME_LIGHT : GHOSTTY_COLOR_SCHEME_DARK;
+        return true;
+    }
+
+    static GhosttyString onXtVersion(GhosttyTerminal, void *) {
+        static constexpr char kVersion[] = "Castor 0.1";
+        return GhosttyString{reinterpret_cast<const uint8_t *>(kVersion), sizeof(kVersion) - 1};
+    }
+
+    static void onRenderHold(GhosttyTerminal, void *userdata, bool held) {
+        auto *self = static_cast<TerminalBuffer *>(userdata);
+        if (!self) return;
+        if (held && !self->m_syncOutput) {
+            self->syncCacheLocked();
+            self->m_frozenSnapshot = self->m_cachedSnapshot;
+            self->m_hasFrozenSnapshot = true;
+        } else if (!held) {
+            self->m_hasFrozenSnapshot = false;
+            self->m_cacheDirty = true;
+        }
+        self->m_syncOutput = held;
+    }
+};
 
 uint32_t TerminalBuffer::paletteColor(int idx)
 {
@@ -46,14 +162,12 @@ uint32_t TerminalBuffer::paletteColor(int idx)
 int TerminalBuffer::charWidth(char32_t cp)
 {
     if (cp == 0 || cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) return 0;
-    // Zero-width combining marks and format controls
     if ((cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) ||
         (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF) ||
         (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xFE20 && cp <= 0xFE2F) ||
         cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF) {
         return 0;
     }
-    // East Asian Wide, Fullwidth, and Emoji blocks
     if ((cp >= 0x1100 && cp <= 0x115F) || cp == 0x2329 || cp == 0x232A ||
         (cp >= 0x2E80 && cp <= 0x303E) || (cp >= 0x3040 && cp <= 0xA4CF) ||
         (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
@@ -66,127 +180,108 @@ int TerminalBuffer::charWidth(char32_t cp)
 }
 
 TerminalBuffer::TerminalBuffer(int cols, int rows)
-    : m_cols(std::max(2, cols))
-    , m_rows(std::max(1, rows))
+    : m_impl(std::make_unique<Impl>())
+    , m_cols(std::clamp(cols, 2, 1000))
+    , m_rows(std::clamp(rows, 1, 500))
 {
-    resetScreen(m_main, m_cols, m_rows);
-    resetScreen(m_alt, m_cols, m_rows);
-}
+    ghostty_terminal_new(nullptr, &m_impl->term,
+                         static_cast<uint16_t>(m_cols),
+                         static_cast<uint16_t>(m_rows));
+    ghostty_render_state_new(nullptr, &m_impl->renderState);
+    ghostty_render_state_row_iterator_new(nullptr, &m_impl->rowIter);
+    ghostty_render_state_row_cells_new(nullptr, &m_impl->rowCells);
 
-TermCell TerminalBuffer::makeBlankCell() const
-{
-    return TermCell::blank(m_curFg, m_curBg, m_curAttrs & (TermCell::AttrDefaultFg | TermCell::AttrDefaultBg));
-}
+    if (m_impl->term) {
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_USERDATA, this);
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                             reinterpret_cast<const void *>(&Impl::onWritePty));
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
+                             reinterpret_cast<const void *>(&Impl::onTitleChanged));
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_SIZE,
+                             reinterpret_cast<const void *>(&Impl::onSizeQuery));
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME,
+                             reinterpret_cast<const void *>(&Impl::onColorSchemeQuery));
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_XTVERSION,
+                             reinterpret_cast<const void *>(&Impl::onXtVersion));
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
+                             reinterpret_cast<const void *>(&Impl::onRenderHold));
 
-void TerminalBuffer::resetScreen(Screen &scr, int cols, int rows)
-{
-    scr.grid.assign(static_cast<size_t>(rows),
-                    TermLine{std::vector<TermCell>(static_cast<size_t>(cols), TermCell::blank()), false});
-    scr.scrollback.clear();
-    scr.cursorCol = scr.cursorRow = 0;
-    scr.scrollTop = 0;
-    scr.scrollBottom = rows - 1;
-    scr.wrapPending = false;
-    scr.savedCol = scr.savedRow = 0;
-    scr.savedFg = scr.savedBg = 0;
-    scr.savedAttrs = TermCell::AttrDefaultFg | TermCell::AttrDefaultBg;
-    scr.savedWrap = false;
-}
-
-void TerminalBuffer::resizeScreen(Screen &scr, int newCols, int newRows)
-{
-    for (auto &line : scr.grid) {
-        if (static_cast<int>(line.cells.size()) < newCols) {
-            line.cells.resize(static_cast<size_t>(newCols), TermCell::blank());
-        } else if (static_cast<int>(line.cells.size()) > newCols) {
-            line.cells.resize(static_cast<size_t>(newCols));
-            if (newCols > 0 && line.cells.back().width == 2) {
-                line.cells.back() = TermCell::blank();
-            }
+        std::array<GhosttyColorRgb, 256> palette{};
+        for (int i = 0; i < 256; ++i) {
+            palette[static_cast<size_t>(i)] = rgbFrom24(paletteColor(i));
         }
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette.data());
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &m_impl->defaultFg);
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &m_impl->defaultBg);
+
+        const size_t maxBytes = kMaxScrollbackBytes;
+        const size_t maxLines = kMaxScrollbackLines;
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &maxBytes);
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &maxLines);
+
+        // Use BLOCK_HOLLOW as the unset/DECSCUSR-0 sentinel so user cursorShape prefs apply unless overridden.
+        const GhosttyCursorStyle hollowDefault = GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
+        if (ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &hollowDefault) ==
+            GHOSTTY_SUCCESS) {
+            m_impl->usesHollowDefaultSentinel = true;
+            // Apply DECSCUSR 0 once so the initial cursor style adopts the sentinel.
+            static constexpr uint8_t kResetCursor[] = "\x1b[0 q";
+            ghostty_terminal_vt_write(m_impl->term, kResetCursor, sizeof(kResetCursor) - 1);
+        } else {
+            const GhosttyCursorStyle barDefault = GHOSTTY_CURSOR_STYLE_BAR;
+            ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &barDefault);
+        }
+        const bool defaultBlink = true;
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &defaultBlink);
+
+        static constexpr char kTermInfo[] = "xterm-256color";
+        const GhosttyString tn{reinterpret_cast<const uint8_t *>(kTermInfo), sizeof(kTermInfo) - 1};
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &tn);
+
+#ifdef Q_OS_WIN
+        // ConPTY maintains its own active screen without scrollback; keep resize top aligned with ConPTY.
+        const bool pullScrollback = false;
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pullScrollback);
+#endif
     }
 
-    const int oldRows = static_cast<int>(scr.grid.size());
-    if (newRows < oldRows) {
-        // Trim rows below the cursor first; push excess top rows into scrollback if needed.
-        const int removeCount = oldRows - newRows;
-        const int trimBottom = std::min(removeCount, (oldRows - 1) - scr.cursorRow);
-        const int pushTop = removeCount - trimBottom;
-        for (int i = 0; i < pushTop; ++i) {
-            if (!m_altScreen) {
-                scr.scrollback.push_back(std::move(scr.grid.front()));
-                if (scr.scrollback.size() > kMaxScrollback) scr.scrollback.pop_front();
-            }
-            scr.grid.erase(scr.grid.begin());
-        }
-        if (trimBottom > 0) scr.grid.resize(static_cast<size_t>(newRows));
-        scr.cursorRow = std::max(0, scr.cursorRow - pushTop);
-    } else if (newRows > oldRows) {
-        int addCount = newRows - oldRows;
-        if (!m_altScreen) {
-            while (addCount > 0 && !scr.scrollback.empty()) {
-                TermLine pulled = std::move(scr.scrollback.back());
-                scr.scrollback.pop_back();
-                pulled.cells.resize(static_cast<size_t>(newCols), TermCell::blank());
-                scr.grid.insert(scr.grid.begin(), std::move(pulled));
-                scr.cursorRow++;
-                addCount--;
-            }
-        }
-        while (addCount-- > 0) {
-            scr.grid.push_back(TermLine{std::vector<TermCell>(static_cast<size_t>(newCols), TermCell::blank()), false});
-        }
-    }
-
-    scr.cursorCol = std::clamp(scr.cursorCol, 0, newCols - 1);
-    scr.cursorRow = std::clamp(scr.cursorRow, 0, newRows - 1);
-    scr.scrollTop = 0;
-    scr.scrollBottom = newRows - 1;
-    scr.wrapPending = false;
+    m_cachedSnapshot.cols = m_cols;
+    m_cachedSnapshot.rows = m_rows;
+    m_cachedSnapshot.title = m_title;
+    m_cachedSnapshot.visibleLines.assign(
+        static_cast<size_t>(m_rows),
+        TermLine{std::vector<TermCell>(static_cast<size_t>(m_cols), TermCell::blank()), false});
 }
 
-void TerminalBuffer::resize(int cols, int rows)
-{
-    cols = std::max(2, cols);
-    rows = std::max(1, rows);
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (cols == m_cols && rows == m_rows) return;
-    m_cols = cols;
-    m_rows = rows;
-    resizeScreen(m_main, cols, rows);
-    resizeScreen(m_alt, cols, rows);
-    m_scrollOffset = std::min(m_scrollOffset, static_cast<int>(m_main.scrollback.size()));
-    m_hasFrozenSnapshot = false;
-    ++m_dirtyGeneration;
-}
+TerminalBuffer::~TerminalBuffer() = default;
 
-void TerminalBuffer::clearScreenAndScrollback()
+void TerminalBuffer::setDefaultColors(uint32_t fgRgb, uint32_t bgRgb)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    Screen &scr = activeScreen();
-    for (auto &line : scr.grid) {
-        clearCells(line, 0, m_cols);
-        line.wrapped = false;
+    m_impl->defaultFg = rgbFrom24(fgRgb);
+    m_impl->defaultBg = rgbFrom24(bgRgb);
+    if (m_impl->term) {
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &m_impl->defaultFg);
+        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &m_impl->defaultBg);
     }
-    scr.scrollback.clear();
-    scr.cursorCol = 0;
-    scr.cursorRow = 0;
-    scr.wrapPending = false;
-    m_scrollOffset = 0;
-    ++m_dirtyGeneration;
+    m_cacheDirty = true;
 }
 
 void TerminalBuffer::feed(const char *data, size_t len)
 {
+    if (!data || len == 0) return;
+
     std::vector<std::string> pendingReplies;
     ReplyCallback cb;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_pendingReplies = &pendingReplies;
-        m_parser.feed(data, len, *this);
-        m_pendingReplies = nullptr;
+        if (m_impl->term) {
+            m_pendingReplies = &pendingReplies;
+            ghostty_terminal_vt_write(m_impl->term, reinterpret_cast<const uint8_t *>(data), len);
+            m_pendingReplies = nullptr;
+        }
         cb = m_replyCb;
-        ++m_dirtyGeneration;
+        m_cacheDirty = true;
     }
     if (cb) {
         for (const auto &r : pendingReplies) {
@@ -195,314 +290,277 @@ void TerminalBuffer::feed(const char *data, size_t len)
     }
 }
 
-void TerminalBuffer::sendReply(const std::string &reply)
+void TerminalBuffer::resize(int cols, int rows)
 {
-    if (reply.empty()) return;
-    if (m_pendingReplies) {
-        m_pendingReplies->push_back(reply);
-    } else if (m_replyCb) {
-        m_replyCb(reply);
-    }
-}
+    cols = std::clamp(cols, 2, 1000);
+    rows = std::clamp(rows, 1, 500);
 
-void TerminalBuffer::putChar(char32_t cp)
-{
-    const int w = charWidth(cp);
-    if (w == 0) return;
-
-    Screen &scr = activeScreen();
-    if (scr.wrapPending) {
-        if (m_autoWrap) {
-            scr.grid[static_cast<size_t>(scr.cursorRow)].wrapped = true;
-            scr.cursorCol = 0;
-            lineFeed();
+    std::vector<std::string> pendingReplies;
+    ReplyCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (cols == m_cols && rows == m_rows) return;
+        m_cols = cols;
+        m_rows = rows;
+        if (m_impl->term) {
+            m_pendingReplies = &pendingReplies;
+            ghostty_terminal_resize(m_impl->term,
+                                    static_cast<uint16_t>(cols),
+                                    static_cast<uint16_t>(rows),
+                                    8, 18);
+            m_pendingReplies = nullptr;
         }
-        scr.wrapPending = false;
+        m_hasFrozenSnapshot = false;
+        m_syncOutput = false;
+        m_cacheDirty = true;
+        cb = m_replyCb;
     }
-
-    // Wrap before writing a wide glyph that cannot fit in the rightmost column.
-    if (w == 2 && scr.cursorCol == m_cols - 1) {
-        if (!m_autoWrap) return;
-        scr.grid[static_cast<size_t>(scr.cursorRow)].cells[static_cast<size_t>(scr.cursorCol)] = makeBlankCell();
-        scr.grid[static_cast<size_t>(scr.cursorRow)].wrapped = true;
-        scr.cursorCol = 0;
-        lineFeed();
-    }
-
-    auto &rowCells = scr.grid[static_cast<size_t>(scr.cursorRow)].cells;
-    // Clear the orphaned half when overwriting part of an existing wide cell.
-    if (rowCells[static_cast<size_t>(scr.cursorCol)].width == 0 && scr.cursorCol > 0) {
-        rowCells[static_cast<size_t>(scr.cursorCol - 1)] = makeBlankCell();
-    }
-    if (rowCells[static_cast<size_t>(scr.cursorCol)].width == 2 && scr.cursorCol + 1 < m_cols) {
-        rowCells[static_cast<size_t>(scr.cursorCol + 1)] = makeBlankCell();
-    }
-
-    TermCell cell;
-    cell.codepoint = cp;
-    cell.fg = m_curFg;
-    cell.bg = m_curBg;
-    cell.attrs = m_curAttrs;
-    cell.width = static_cast<uint8_t>(w);
-    rowCells[static_cast<size_t>(scr.cursorCol)] = cell;
-
-    if (w == 2 && scr.cursorCol + 1 < m_cols) {
-        if (rowCells[static_cast<size_t>(scr.cursorCol + 1)].width == 2 && scr.cursorCol + 2 < m_cols) {
-            rowCells[static_cast<size_t>(scr.cursorCol + 2)] = makeBlankCell();
+    if (cb) {
+        for (const auto &r : pendingReplies) {
+            cb(r);
         }
-        TermCell cont = cell;
-        cont.codepoint = U' ';
-        cont.width = 0;
-        rowCells[static_cast<size_t>(scr.cursorCol + 1)] = cont;
-    }
-
-    m_lastPrinted = cp;
-    if (scr.cursorCol + w >= m_cols) {
-        scr.cursorCol = m_cols - 1;
-        scr.wrapPending = true;
-    } else {
-        scr.cursorCol += w;
     }
 }
 
-void TerminalBuffer::lineFeed()
+void TerminalBuffer::clearScreenAndScrollback()
 {
-    Screen &scr = activeScreen();
-    scr.wrapPending = false;
-    if (scr.cursorRow == scr.scrollBottom) {
-        const bool pushHist = !m_altScreen && scr.scrollTop == 0 && scr.scrollBottom == m_rows - 1;
-        scrollUpRegion(scr.scrollTop, scr.scrollBottom, 1, pushHist);
-    } else if (scr.cursorRow < m_rows - 1) {
-        scr.cursorRow++;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_impl->term) {
+        static constexpr uint8_t kClearSeq[] = "\x1b[2J\x1b[3J\x1b[H";
+        ghostty_terminal_vt_write(m_impl->term, kClearSeq, sizeof(kClearSeq) - 1);
+        GhosttyTerminalScrollViewport bottom{};
+        bottom.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+        ghostty_terminal_scroll_viewport(m_impl->term, bottom);
     }
+    m_hasFrozenSnapshot = false;
+    m_cacheDirty = true;
 }
 
-void TerminalBuffer::reverseIndex()
+void TerminalBuffer::populateRowLocked(int rowIndex) const
 {
-    Screen &scr = activeScreen();
-    scr.wrapPending = false;
-    if (scr.cursorRow == scr.scrollTop) {
-        scrollDownRegion(scr.scrollTop, scr.scrollBottom, 1);
-    } else if (scr.cursorRow > 0) {
-        scr.cursorRow--;
+    if (rowIndex < 0 || rowIndex >= static_cast<int>(m_cachedSnapshot.visibleLines.size())) {
+        return;
     }
-}
 
-void TerminalBuffer::scrollUpRegion(int top, int bottom, int count, bool pushScrollback)
-{
-    Screen &scr = activeScreen();
-    top = std::clamp(top, 0, m_rows - 1);
-    bottom = std::clamp(bottom, top, m_rows - 1);
-    count = std::clamp(count, 1, bottom - top + 1);
+    TermLine &dstLine = m_cachedSnapshot.visibleLines[static_cast<size_t>(rowIndex)];
+    dstLine.cells.assign(static_cast<size_t>(m_cols), TermCell::blank());
+    dstLine.wrapped = false;
 
-    for (int i = 0; i < count; ++i) {
-        if (pushScrollback) {
-            scr.scrollback.push_back(std::move(scr.grid[static_cast<size_t>(top)]));
-            if (scr.scrollback.size() > kMaxScrollback) scr.scrollback.pop_front();
-            if (m_scrollOffset > 0) {
-                m_scrollOffset = std::min(m_scrollOffset + 1, static_cast<int>(scr.scrollback.size()));
+    GhosttyRow rawRow = 0;
+    if (ghostty_render_state_row_get(m_impl->rowIter, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &rawRow) == GHOSTTY_SUCCESS) {
+        bool wrapped = false;
+        if (ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_WRAP, &wrapped) == GHOSTTY_SUCCESS) {
+            dstLine.wrapped = wrapped;
+        }
+    }
+
+    if (ghostty_render_state_row_get(m_impl->rowIter, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_impl->rowCells) !=
+        GHOSTTY_SUCCESS) {
+        return;
+    }
+
+    int col = 0;
+    while (ghostty_render_state_row_cells_next(m_impl->rowCells) && col < m_cols) {
+        TermCell &cell = dstLine.cells[static_cast<size_t>(col)];
+
+        GhosttyCell rawCell = 0;
+        GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+        if (ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &rawCell) ==
+            GHOSTTY_SUCCESS) {
+            ghostty_cell_get(rawCell, GHOSTTY_CELL_DATA_WIDE, &wide);
+        }
+
+        uint16_t attrs = TermCell::AttrDefaultFg | TermCell::AttrDefaultBg;
+
+        GhosttyColorRgb fgRgb{};
+        if (ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
+                                               &fgRgb) == GHOSTTY_SUCCESS) {
+            cell.fg = argbFromRgb(fgRgb);
+            attrs &= ~TermCell::AttrDefaultFg;
+        } else {
+            cell.fg = 0;
+        }
+
+        GhosttyColorRgb bgRgb{};
+        if (ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+                                               &bgRgb) == GHOSTTY_SUCCESS) {
+            cell.bg = argbFromRgb(bgRgb);
+            attrs &= ~TermCell::AttrDefaultBg;
+        } else {
+            cell.bg = 0;
+        }
+
+        bool hasStyling = false;
+        ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING,
+                                           &hasStyling);
+        if (hasStyling) {
+            GhosttyStyle style{};
+            if (ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
+                                                   &style) == GHOSTTY_SUCCESS) {
+                if (style.flags & GHOSTTY_STYLE_FLAG_BOLD) attrs |= TermCell::AttrBold;
+                if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) attrs |= TermCell::AttrDim;
+                if (style.flags & GHOSTTY_STYLE_FLAG_ITALIC) attrs |= TermCell::AttrItalic;
+                if (GHOSTTY_STYLE_UNDERLINE(style) != 0) attrs |= TermCell::AttrUnderline;
+                if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) attrs |= TermCell::AttrInverse;
+                if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) attrs |= TermCell::AttrHidden;
+                if (style.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) attrs |= TermCell::AttrStrikethrough;
             }
         }
-        for (int r = top; r < bottom; ++r) {
-            scr.grid[static_cast<size_t>(r)] = std::move(scr.grid[static_cast<size_t>(r + 1)]);
+        cell.attrs = attrs;
+
+        if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+            cell.codepoint = U' ';
+            cell.width = 0;
+            cell.grapheme.clear();
+        } else {
+            cell.width = (wide == GHOSTTY_CELL_WIDE_WIDE) ? 2 : 1;
+            uint32_t gLen = 0;
+            ghostty_render_state_row_cells_get(m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN,
+                                               &gLen);
+            if (gLen == 0) {
+                cell.codepoint = U' ';
+                cell.grapheme.clear();
+            } else if (gLen == 1) {
+                uint32_t cp = 0;
+                ghostty_cell_get(rawCell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+                cell.codepoint = (cp == 0) ? U' ' : static_cast<char32_t>(cp);
+                cell.grapheme.clear();
+            } else {
+                uint32_t stackBuf[16];
+                std::vector<uint32_t> heapBuf;
+                uint32_t *ptr = stackBuf;
+                size_t cap = std::size(stackBuf);
+                if (gLen > cap) {
+                    heapBuf.resize(gLen);
+                    ptr = heapBuf.data();
+                    cap = heapBuf.size();
+                }
+                GhosttyCodepointBuffer cpBuf{ptr, cap, 0};
+                ghostty_render_state_row_cells_get(
+                    m_impl->rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &cpBuf);
+                const size_t actualLen = std::min(cpBuf.len, cap);
+                if (actualLen > 0) {
+                    cell.codepoint = static_cast<char32_t>(ptr[0]);
+                    cell.grapheme = QString::fromUcs4(
+                        reinterpret_cast<const char32_t *>(ptr),
+                        static_cast<qsizetype>(actualLen));
+                } else {
+                    cell.codepoint = U' ';
+                    cell.grapheme.clear();
+                }
+            }
         }
-        scr.grid[static_cast<size_t>(bottom)] = TermLine{
-            std::vector<TermCell>(static_cast<size_t>(m_cols), makeBlankCell()), false};
+        ++col;
     }
 }
 
-void TerminalBuffer::scrollDownRegion(int top, int bottom, int count)
+void TerminalBuffer::updateMetadataLocked(TermRenderSnapshot &snap) const
 {
-    Screen &scr = activeScreen();
-    top = std::clamp(top, 0, m_rows - 1);
-    bottom = std::clamp(bottom, top, m_rows - 1);
-    count = std::clamp(count, 1, bottom - top + 1);
+    snap.cols = m_cols;
+    snap.rows = m_rows;
+    snap.title = m_title;
 
-    for (int i = 0; i < count; ++i) {
-        for (int r = bottom; r > top; --r) {
-            scr.grid[static_cast<size_t>(r)] = std::move(scr.grid[static_cast<size_t>(r - 1)]);
+    GhosttyTerminalScreen scr = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &scr) == GHOSTTY_SUCCESS) {
+        snap.altScreen = (scr == GHOSTTY_TERMINAL_SCREEN_ALTERNATE);
+    } else {
+        snap.altScreen = false;
+    }
+
+    GhosttyTerminalScrollbar sb{};
+    if (!snap.altScreen &&
+        ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb) == GHOSTTY_SUCCESS &&
+        sb.total > sb.len) {
+        const uint64_t maxOff = sb.total - sb.len;
+        snap.maxScrollOffset = static_cast<int>(std::min<uint64_t>(maxOff, 1000000));
+        const uint64_t distFromBottom = (sb.offset <= maxOff) ? (maxOff - sb.offset) : 0;
+        snap.scrollOffset = static_cast<int>(std::min<uint64_t>(distFromBottom, maxOff));
+    } else {
+        snap.maxScrollOffset = 0;
+        snap.scrollOffset = 0;
+    }
+
+    GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+    if (ghostty_render_state_get(m_impl->renderState, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor) == GHOSTTY_SUCCESS) {
+        snap.cursorVisible = cursor.visible && cursor.viewport_has_value;
+        if (cursor.viewport_has_value) {
+            snap.cursorCol = std::clamp<int>(cursor.viewport_x, 0, std::max(0, m_cols - 1));
+            snap.cursorRow = std::clamp<int>(cursor.viewport_y, 0, std::max(0, m_rows - 1));
         }
-        scr.grid[static_cast<size_t>(top)] = TermLine{
-            std::vector<TermCell>(static_cast<size_t>(m_cols), makeBlankCell()), false};
-    }
-}
-
-void TerminalBuffer::clearCells(TermLine &line, int fromCol, int toColExclusive)
-{
-    fromCol = std::clamp(fromCol, 0, m_cols);
-    toColExclusive = std::clamp(toColExclusive, fromCol, m_cols);
-    const TermCell blank = makeBlankCell();
-    for (int c = fromCol; c < toColExclusive; ++c) {
-        line.cells[static_cast<size_t>(c)] = blank;
-    }
-}
-
-void TerminalBuffer::eraseDisplay(int mode)
-{
-    Screen &scr = activeScreen();
-    if (mode == 0) {
-        clearCells(scr.grid[static_cast<size_t>(scr.cursorRow)], scr.cursorCol, m_cols);
-        for (int r = scr.cursorRow + 1; r < m_rows; ++r) {
-            clearCells(scr.grid[static_cast<size_t>(r)], 0, m_cols);
-            scr.grid[static_cast<size_t>(r)].wrapped = false;
+        snap.cursorBlink = cursor.blinking;
+        switch (cursor.visual_style) {
+        case GHOSTTY_CURSOR_STYLE_BLOCK:
+            snap.cursorStyle = TermCursorStyle::Block;
+            break;
+        case GHOSTTY_CURSOR_STYLE_UNDERLINE:
+            snap.cursorStyle = TermCursorStyle::Underline;
+            break;
+        case GHOSTTY_CURSOR_STYLE_BAR:
+            snap.cursorStyle = TermCursorStyle::Bar;
+            break;
+        case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
+            snap.cursorStyle = m_impl->usesHollowDefaultSentinel ? TermCursorStyle::Default : TermCursorStyle::Block;
+            break;
+        default:
+            snap.cursorStyle = TermCursorStyle::Default;
+            break;
         }
-    } else if (mode == 1) {
-        for (int r = 0; r < scr.cursorRow; ++r) {
-            clearCells(scr.grid[static_cast<size_t>(r)], 0, m_cols);
-            scr.grid[static_cast<size_t>(r)].wrapped = false;
+    } else {
+        snap.cursorVisible = false;
+        snap.cursorStyle = TermCursorStyle::Default;
+        snap.cursorBlink = true;
+    }
+}
+
+void TerminalBuffer::syncCacheLocked() const
+{
+    if (!m_impl->term || !m_impl->renderState || !m_impl->rowIter || !m_impl->rowCells) {
+        return;
+    }
+
+    if (ghostty_render_state_update(m_impl->renderState, m_impl->term) != GHOSTTY_SUCCESS) {
+        return;
+    }
+
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    ghostty_render_state_get(m_impl->renderState, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+
+    const bool dimsChanged =
+        (m_cachedSnapshot.cols != m_cols) ||
+        (m_cachedSnapshot.rows != m_rows) ||
+        (static_cast<int>(m_cachedSnapshot.visibleLines.size()) != m_rows);
+
+    if (dimsChanged) {
+        m_cachedSnapshot.visibleLines.assign(
+            static_cast<size_t>(m_rows),
+            TermLine{std::vector<TermCell>(static_cast<size_t>(m_cols), TermCell::blank()), false});
+        dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    }
+
+    if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) {
+        if (ghostty_render_state_get(m_impl->renderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_impl->rowIter) ==
+            GHOSTTY_SUCCESS) {
+            int rowY = 0;
+            while (ghostty_render_state_row_iterator_next(m_impl->rowIter) && rowY < m_rows) {
+                populateRowLocked(rowY);
+                ++rowY;
+            }
         }
-        clearCells(scr.grid[static_cast<size_t>(scr.cursorRow)], 0, scr.cursorCol + 1);
-    } else if (mode == 2) {
-        for (int r = 0; r < m_rows; ++r) {
-            clearCells(scr.grid[static_cast<size_t>(r)], 0, m_cols);
-            scr.grid[static_cast<size_t>(r)].wrapped = false;
+    } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL) {
+        if (ghostty_render_state_get(m_impl->renderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_impl->rowIter) ==
+            GHOSTTY_SUCCESS) {
+            uint16_t rowY = 0;
+            while (ghostty_render_state_row_iterator_next_dirty(m_impl->rowIter, &rowY)) {
+                if (rowY < static_cast<uint16_t>(m_rows)) {
+                    populateRowLocked(static_cast<int>(rowY));
+                }
+            }
         }
-    } else if (mode == 3) {
-        scr.scrollback.clear();
-        m_scrollOffset = 0;
     }
-}
 
-void TerminalBuffer::eraseLine(int mode)
-{
-    Screen &scr = activeScreen();
-    auto &line = scr.grid[static_cast<size_t>(scr.cursorRow)];
-    if (mode == 0) clearCells(line, scr.cursorCol, m_cols);
-    else if (mode == 1) clearCells(line, 0, scr.cursorCol + 1);
-    else if (mode == 2) clearCells(line, 0, m_cols);
-}
-
-void TerminalBuffer::insertChars(int count)
-{
-    Screen &scr = activeScreen();
-    auto &line = scr.grid[static_cast<size_t>(scr.cursorRow)];
-    const int n = std::min(count, m_cols - scr.cursorCol);
-    for (int c = m_cols - 1; c >= scr.cursorCol + n; --c) {
-        line.cells[static_cast<size_t>(c)] = line.cells[static_cast<size_t>(c - n)];
-    }
-    clearCells(line, scr.cursorCol, scr.cursorCol + n);
-}
-
-void TerminalBuffer::deleteChars(int count)
-{
-    Screen &scr = activeScreen();
-    auto &line = scr.grid[static_cast<size_t>(scr.cursorRow)];
-    const int n = std::min(count, m_cols - scr.cursorCol);
-    for (int c = scr.cursorCol; c < m_cols - n; ++c) {
-        line.cells[static_cast<size_t>(c)] = line.cells[static_cast<size_t>(c + n)];
-    }
-    clearCells(line, m_cols - n, m_cols);
-}
-
-void TerminalBuffer::setScrollRegion(int top, int bottom)
-{
-    Screen &scr = activeScreen();
-    top = std::clamp(top, 0, m_rows - 1);
-    bottom = std::clamp(bottom, 0, m_rows - 1);
-    if (top < bottom) {
-        scr.scrollTop = top;
-        scr.scrollBottom = bottom;
-        scr.cursorCol = 0;
-        scr.cursorRow = 0;
-        scr.wrapPending = false;
-    }
-}
-
-void TerminalBuffer::fullReset()
-{
-    m_altScreen = false;
-    m_curFg = m_curBg = 0;
-    m_curAttrs = TermCell::AttrDefaultFg | TermCell::AttrDefaultBg;
-    m_autoWrap = m_cursorVisible = true;
-    m_appCursorKeys = m_bracketedPaste = m_mouseTracking = m_mouseSgr = false;
-    m_syncOutput = m_hasFrozenSnapshot = false;
-    m_scrollOffset = 0;
-    resetScreen(m_main, m_cols, m_rows);
-    resetScreen(m_alt, m_cols, m_rows);
-}
-
-void TerminalBuffer::setPrivateMode(int mode, bool enable)
-{
-    switch (mode) {
-    case 1: m_appCursorKeys = enable; break;
-    case 7: m_autoWrap = enable; break;
-    case 25: m_cursorVisible = enable; break;
-    case 47:
-    case 1047: switchAltScreen(enable, false, true); break;
-    case 1049: switchAltScreen(enable, true, true); break;
-    case 1000:
-    case 1002:
-    case 1003: m_mouseTracking = enable; break;
-    case 1006: m_mouseSgr = enable; break;
-    case 2004: m_bracketedPaste = enable; break;
-    case 2026: // Synchronized Output (BSU / ESU)
-        if (enable && !m_syncOutput) {
-            const Screen &scr = activeScreen();
-            m_frozenSnapshot.cols = m_cols;
-            m_frozenSnapshot.rows = m_rows;
-            m_frozenSnapshot.cursorCol = scr.cursorCol;
-            m_frozenSnapshot.cursorRow = scr.cursorRow;
-            m_frozenSnapshot.cursorVisible = m_cursorVisible;
-            m_frozenSnapshot.altScreen = m_altScreen;
-            m_frozenSnapshot.visibleLines = scr.grid;
-            m_hasFrozenSnapshot = true;
-        } else if (!enable) {
-            m_hasFrozenSnapshot = false;
-        }
-        m_syncOutput = enable;
-        break;
-    default: break;
-    }
-}
-
-void TerminalBuffer::saveCursor(Screen &scr)
-{
-    scr.savedCol = scr.cursorCol;
-    scr.savedRow = scr.cursorRow;
-    scr.savedFg = m_curFg;
-    scr.savedBg = m_curBg;
-    scr.savedAttrs = m_curAttrs;
-    scr.savedWrap = scr.wrapPending;
-}
-
-void TerminalBuffer::restoreCursor(Screen &scr)
-{
-    scr.cursorCol = std::clamp(scr.savedCol, 0, m_cols - 1);
-    scr.cursorRow = std::clamp(scr.savedRow, 0, m_rows - 1);
-    m_curFg = scr.savedFg;
-    m_curBg = scr.savedBg;
-    m_curAttrs = scr.savedAttrs;
-    scr.wrapPending = scr.savedWrap;
-}
-
-void TerminalBuffer::switchAltScreen(bool enable, bool saveRestoreCursor, bool clearAlt)
-{
-    if (enable && !m_altScreen) {
-        if (saveRestoreCursor) saveCursor(m_main);
-        m_altScreen = true;
-        if (clearAlt) resetScreen(m_alt, m_cols, m_rows);
-        m_scrollOffset = 0;
-    } else if (!enable && m_altScreen) {
-        m_altScreen = false;
-        if (saveRestoreCursor) restoreCursor(m_main);
-        m_scrollOffset = 0;
-    }
-}
-
-const TermLine *TerminalBuffer::lineAtViewportRow(const Screen &scr, int row) const
-{
-    if (row < 0 || row >= m_rows) return nullptr;
-    const int histSize = m_altScreen ? 0 : static_cast<int>(scr.scrollback.size());
-    const int offset = m_altScreen ? 0 : std::clamp(m_scrollOffset, 0, histSize);
-    const int virtualIdx = histSize - offset + row;
-    if (!m_altScreen && virtualIdx >= 0 && virtualIdx < histSize) {
-        return &scr.scrollback[static_cast<size_t>(virtualIdx)];
-    }
-    const int gridIdx = virtualIdx - histSize;
-    if (gridIdx >= 0 && gridIdx < static_cast<int>(scr.grid.size())) {
-        return &scr.grid[static_cast<size_t>(gridIdx)];
-    }
-    return nullptr;
+    updateMetadataLocked(m_cachedSnapshot);
+    ghostty_render_state_clean(m_impl->renderState);
+    m_cacheDirty = false;
 }
 
 void TerminalBuffer::copyRenderSnapshot(TermRenderSnapshot &out)
@@ -514,91 +572,146 @@ void TerminalBuffer::copyRenderSnapshot(TermRenderSnapshot &out)
         return;
     }
 
-    const Screen &scr = activeScreen();
-    out.cols = m_cols;
-    out.rows = m_rows;
-    out.cursorCol = scr.cursorCol;
-    out.cursorRow = scr.cursorRow;
-    out.cursorVisible = m_cursorVisible && (m_scrollOffset == 0);
-    out.altScreen = m_altScreen;
-    out.title = m_title;
-
-    if (m_altScreen || m_scrollOffset <= 0 || scr.scrollback.empty()) {
-        out.scrollOffset = 0;
-        out.maxScrollOffset = m_altScreen ? 0 : static_cast<int>(scr.scrollback.size());
-        out.visibleLines = scr.grid;
-        return;
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    } else {
+        updateMetadataLocked(m_cachedSnapshot);
     }
-
-    const int histSize = static_cast<int>(scr.scrollback.size());
-    const int offset = std::clamp(m_scrollOffset, 0, histSize);
-    out.scrollOffset = offset;
-    out.maxScrollOffset = histSize;
-    out.visibleLines.clear();
-    out.visibleLines.reserve(static_cast<size_t>(m_rows));
-
-    for (int r = 0; r < m_rows; ++r) {
-        if (const TermLine *srcLine = lineAtViewportRow(scr, r)) {
-            TermLine line = *srcLine;
-            if (static_cast<int>(line.cells.size()) != m_cols) {
-                line.cells.resize(static_cast<size_t>(m_cols), TermCell::blank());
-            }
-            out.visibleLines.push_back(std::move(line));
-        } else {
-            out.visibleLines.push_back(
-                TermLine{std::vector<TermCell>(static_cast<size_t>(m_cols), TermCell::blank()), false});
-        }
-    }
+    out = m_cachedSnapshot;
 }
 
 void TerminalBuffer::scrollLines(int delta)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_altScreen) return;
-    m_scrollOffset = std::clamp(m_scrollOffset + delta, 0, static_cast<int>(m_main.scrollback.size()));
-    ++m_dirtyGeneration;
+    if (!m_impl->term || delta == 0) return;
+
+    GhosttyTerminalScreen scr = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &scr) == GHOSTTY_SUCCESS &&
+        scr == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+        return;
+    }
+
+    // Castor uses positive delta to scroll up into history; libghostty-vt uses negative delta for up.
+    GhosttyTerminalScrollViewport behavior{};
+    behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+    behavior.value.delta = -static_cast<intptr_t>(delta);
+    ghostty_terminal_scroll_viewport(m_impl->term, behavior);
+    m_cacheDirty = true;
 }
 
 void TerminalBuffer::resetScrollOffset()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_scrollOffset = 0;
-    ++m_dirtyGeneration;
+    if (!m_impl->term) return;
+
+    GhosttyTerminalScrollViewport behavior{};
+    behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+    ghostty_terminal_scroll_viewport(m_impl->term, behavior);
+    m_cacheDirty = true;
 }
 
-int TerminalBuffer::scrollOffset() const { std::lock_guard<std::mutex> lock(m_mutex); return m_scrollOffset; }
-bool TerminalBuffer::appCursorKeys() const { std::lock_guard<std::mutex> lock(m_mutex); return m_appCursorKeys; }
-bool TerminalBuffer::bracketedPaste() const { std::lock_guard<std::mutex> lock(m_mutex); return m_bracketedPaste; }
-bool TerminalBuffer::altScreenActive() const { std::lock_guard<std::mutex> lock(m_mutex); return m_altScreen; }
-bool TerminalBuffer::mouseTrackingEnabled() const { std::lock_guard<std::mutex> lock(m_mutex); return m_mouseTracking; }
-bool TerminalBuffer::mouseSgrMode() const { std::lock_guard<std::mutex> lock(m_mutex); return m_mouseSgr; }
+int TerminalBuffer::scrollOffset() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_impl->term) return 0;
+
+    GhosttyTerminalScreen scr = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &scr) == GHOSTTY_SUCCESS &&
+        scr == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+        return 0;
+    }
+
+    GhosttyTerminalScrollbar sb{};
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb) == GHOSTTY_SUCCESS &&
+        sb.total > sb.len) {
+        const uint64_t maxOff = sb.total - sb.len;
+        const uint64_t dist = (sb.offset <= maxOff) ? (maxOff - sb.offset) : 0;
+        return static_cast<int>(std::min<uint64_t>(dist, maxOff));
+    }
+    return 0;
+}
+
+bool TerminalBuffer::appCursorKeys() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return queryMode(m_impl->term, GHOSTTY_MODE_CURSOR_KEYS);
+}
+
+bool TerminalBuffer::bracketedPaste() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return queryMode(m_impl->term, GHOSTTY_MODE_BRACKETED_PASTE);
+}
+
+bool TerminalBuffer::altScreenActive() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_impl->term) return false;
+    GhosttyTerminalScreen scr = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &scr) == GHOSTTY_SUCCESS) {
+        return scr == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+    }
+    return false;
+}
+
+bool TerminalBuffer::mouseTrackingEnabled() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_impl->term) return false;
+    bool tracked = false;
+    if (ghostty_terminal_get(m_impl->term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &tracked) == GHOSTTY_SUCCESS) {
+        return tracked;
+    }
+    return false;
+}
+
+bool TerminalBuffer::mouseMotionTracking() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return queryMode(m_impl->term, GHOSTTY_MODE_MOUSE_EVENT_BUTTON) ||
+           queryMode(m_impl->term, GHOSTTY_MODE_MOUSE_EVENT_ANY);
+}
+
+bool TerminalBuffer::mouseSgrMode() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return queryMode(m_impl->term, GHOSTTY_MODE_MOUSE_FORMAT_SGR);
+}
 
 QString TerminalBuffer::extractText(int startCol, int startRow, int endCol, int endRow) const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    }
+
     if (startRow > endRow || (startRow == endRow && startCol > endCol)) {
         std::swap(startRow, endRow);
         std::swap(startCol, endCol);
     }
 
-    const Screen &scr = activeScreen();
-
+    const auto &lines = m_cachedSnapshot.visibleLines;
+    const int rowCount = static_cast<int>(lines.size());
     QString out;
-    for (int r = std::max(0, startRow); r <= std::min(m_rows - 1, endRow); ++r) {
-        const TermLine *line = lineAtViewportRow(scr, r);
-        if (!line) continue;
+    for (int r = std::max(0, startRow); r <= std::min(rowCount - 1, endRow); ++r) {
+        const TermLine &line = lines[static_cast<size_t>(r)];
+        if (line.cells.empty()) continue;
         const int c0 = (r == startRow) ? std::max(0, startCol) : 0;
-        const int c1 = (r == endRow) ? std::min(static_cast<int>(line->cells.size()) - 1, endCol)
-                                     : static_cast<int>(line->cells.size()) - 1;
+        const int c1 = (r == endRow) ? std::min(static_cast<int>(line.cells.size()) - 1, endCol)
+                                     : static_cast<int>(line.cells.size()) - 1;
         QString rowStr;
         for (int c = c0; c <= c1; ++c) {
-            const TermCell &cell = line->cells[static_cast<size_t>(c)];
+            const TermCell &cell = line.cells[static_cast<size_t>(c)];
             if (cell.width == 0) continue;
-            rowStr.append(QString::fromUcs4(&cell.codepoint, 1));
+            if (!cell.grapheme.isEmpty()) {
+                rowStr.append(cell.grapheme);
+            } else {
+                rowStr.append(QString::fromUcs4(&cell.codepoint, 1));
+            }
         }
         while (rowStr.endsWith(QLatin1Char(' '))) rowStr.chop(1);
         out.append(rowStr);
-        if (r < endRow && !line->wrapped) out.append(QLatin1Char('\n'));
+        if (r < endRow && !line.wrapped) out.append(QLatin1Char('\n'));
     }
     return out;
 }
@@ -606,12 +719,16 @@ QString TerminalBuffer::extractText(int startCol, int startRow, int endCol, int 
 void TerminalBuffer::wordBoundsAt(int col, int row, int &outStartCol, int &outEndCol) const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    }
+
     outStartCol = col;
     outEndCol = col;
-    const TermLine *line = lineAtViewportRow(activeScreen(), row);
-    if (!line) return;
+    const auto &lines = m_cachedSnapshot.visibleLines;
+    if (row < 0 || row >= static_cast<int>(lines.size())) return;
 
-    const auto &cells = line->cells;
+    const auto &cells = lines[static_cast<size_t>(row)].cells;
     const int lineCols = std::min(m_cols, static_cast<int>(cells.size()));
     if (col < 0 || col >= lineCols) return;
 

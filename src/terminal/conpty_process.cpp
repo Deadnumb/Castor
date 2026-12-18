@@ -21,22 +21,49 @@ namespace {
 
 using CreatePseudoConsoleFn = HRESULT(WINAPI *)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
 using ResizePseudoConsoleFn = HRESULT(WINAPI *)(HPCON, COORD);
+using ReleasePseudoConsoleFn = HRESULT(WINAPI *)(HPCON);
 using ClosePseudoConsoleFn = void(WINAPI *)(HPCON);
 
 struct ConPtyApi {
     CreatePseudoConsoleFn create = nullptr;
     ResizePseudoConsoleFn resize = nullptr;
+    ReleasePseudoConsoleFn release = nullptr;
     ClosePseudoConsoleFn close = nullptr;
     HMODULE module = nullptr;
-    bool usesConptyRelease = false;
+    bool bundled = false;
 };
+
+QString resolveExecutableDir()
+{
+    std::vector<wchar_t> buf(MAX_PATH);
+    while (true) {
+        const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) {
+            break;
+        }
+        if (len < buf.size() - 1) {
+            const QString exePath = QString::fromWCharArray(buf.data(), static_cast<qsizetype>(len));
+            return QFileInfo(exePath).absolutePath();
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return QCoreApplication::applicationDirPath();
+}
 
 ConPtyApi loadConPtyApi()
 {
     ConPtyApi api{};
-    const QString bundledPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("conpty.dll"));
-    if (QFileInfo::exists(bundledPath)) {
-        HMODULE mod = LoadLibraryW(reinterpret_cast<LPCWSTR>(bundledPath.utf16()));
+    const QString exeDir = resolveExecutableDir();
+    const QString bundledPath = QDir(exeDir).filePath(QStringLiteral("conpty.dll"));
+    if (!exeDir.isEmpty() && QFileInfo::exists(bundledPath)) {
+        // Load bundled conpty.dll from the executable directory so OpenConsole.exe resolves alongside it.
+        HMODULE mod = LoadLibraryExW(
+            reinterpret_cast<LPCWSTR>(bundledPath.utf16()),
+            nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!mod) {
+            mod = LoadLibraryW(reinterpret_cast<LPCWSTR>(bundledPath.utf16()));
+        }
         if (mod) {
             api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "ConptyCreatePseudoConsole"));
             if (!api.create) {
@@ -46,14 +73,17 @@ ConPtyApi loadConPtyApi()
             if (!api.resize) {
                 api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
             }
-            api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
-            if (api.close) {
-                api.usesConptyRelease = true;
-            } else {
+            api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
+            if (!api.release) {
+                api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(mod, "ReleasePseudoConsole"));
+            }
+            api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyClosePseudoConsole"));
+            if (!api.close) {
                 api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
             }
             if (api.create && api.resize && api.close) {
                 api.module = mod;
+                api.bundled = true;
                 return api;
             }
             FreeLibrary(mod);
@@ -64,6 +94,7 @@ ConPtyApi loadConPtyApi()
     if (k32) {
         api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(k32, "CreatePseudoConsole"));
         api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(k32, "ResizePseudoConsole"));
+        api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(k32, "ReleasePseudoConsole"));
         api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(k32, "ClosePseudoConsole"));
     }
     return api;
@@ -153,10 +184,12 @@ std::vector<wchar_t> buildChildEnvironmentBlock(const QMap<QString, QString> &ex
 } // namespace
 #endif
 
+#ifdef Q_OS_WIN
 std::unique_ptr<PtyProcess> createPlatformPty()
 {
     return std::make_unique<ConPtyProcess>();
 }
+#endif
 
 ConPtyProcess::ConPtyProcess() = default;
 
@@ -181,7 +214,10 @@ bool ConPtyProcess::start(const QString &command,
         return false;
     }
     m_conptyModule = api.module;
-    m_usesConptyRelease = api.usesConptyRelease;
+    m_resizeFn = reinterpret_cast<void *>(api.resize);
+    m_releaseFn = reinterpret_cast<void *>(api.release);
+    m_closeFn = reinterpret_cast<void *>(api.close);
+    m_usingBundledConpty = api.bundled;
 
     m_cols = qMax(2, cols);
     m_rows = qMax(1, rows);
@@ -391,11 +427,7 @@ void ConPtyProcess::resize(int cols, int rows)
     m_cols = cols;
     m_rows = rows;
 
-    HMODULE mod = m_conptyModule ? static_cast<HMODULE>(m_conptyModule) : GetModuleHandleW(L"kernel32.dll");
-    auto resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ConptyResizePseudoConsole"));
-    if (!resizeFn) {
-        resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
-    }
+    auto resizeFn = reinterpret_cast<ResizePseudoConsoleFn>(m_resizeFn);
     if (resizeFn) {
         COORD sz{static_cast<SHORT>(cols), static_cast<SHORT>(rows)};
         resizeFn(static_cast<HPCON>(m_hpc), sz);
@@ -461,13 +493,10 @@ void ConPtyProcess::stop()
         m_hpc = nullptr;
     }
     if (hpcToClose) {
-        HMODULE mod = m_conptyModule ? static_cast<HMODULE>(m_conptyModule) : GetModuleHandleW(L"kernel32.dll");
-        ClosePseudoConsoleFn closeFn = nullptr;
-        if (m_usesConptyRelease) {
-            closeFn = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
-        }
-        if (!closeFn) {
-            closeFn = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+        auto releaseFn = reinterpret_cast<ReleasePseudoConsoleFn>(m_releaseFn);
+        auto closeFn = reinterpret_cast<ClosePseudoConsoleFn>(m_closeFn);
+        if (releaseFn) {
+            releaseFn(hpcToClose);
         }
         if (closeFn) {
             closeFn(hpcToClose);
@@ -506,7 +535,10 @@ void ConPtyProcess::stop()
     if (m_conptyModule) {
         FreeLibrary(static_cast<HMODULE>(m_conptyModule));
         m_conptyModule = nullptr;
-        m_usesConptyRelease = false;
     }
+    m_resizeFn = nullptr;
+    m_releaseFn = nullptr;
+    m_closeFn = nullptr;
+    m_usingBundledConpty = false;
 #endif
 }

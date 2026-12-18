@@ -12,7 +12,9 @@ target("castor")
 
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtTest")
     add_packages("md4c")
-    add_includedirs("src")
+    add_includedirs("src", "build/deps/libghostty-vt/include")
+    add_linkdirs("build/deps/libghostty-vt/lib")
+    add_links("ghostty-vt")
 
     add_files("src/main.cpp")
     add_files("src/core/syntax_highlighter.h", "src/core/syntax_highlighter.cpp")
@@ -29,8 +31,12 @@ target("castor")
         add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
         add_files("resources/castor.rc")
         add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32", "ole32")
+    else
+        add_files("src/terminal/posix_pty_process.cpp")
+        if is_plat("linux") then
+            add_syslinks("util")
+        end
     end
-    add_files("src/terminal/vt_parser.h", "src/terminal/vt_parser.cpp")
     add_files("src/terminal/terminal_buffer.h", "src/terminal/terminal_buffer.cpp")
     add_files("src/terminal/terminal_profile.h", "src/terminal/terminal_profile.cpp")
     add_files("src/terminal/terminal_sg_node.h", "src/terminal/terminal_sg_node.cpp")
@@ -45,9 +51,17 @@ target("castor")
 
     before_build(function (target)
         import("core.project.config")
+        import("lib.detect.find_tool")
+
+        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_terminal_deps.py")
+        local py = find_tool("python") or find_tool("python3")
+        assert(py, "Python 3 not found on PATH; required to fetch terminal dependencies")
+        os.execv(py.program, {fetch_script})
+
         local qt_dir = config.get("qt") or os.getenv("QT_DIR")
         assert(qt_dir and os.isdir(qt_dir), "Qt SDK not found: pass --qt=<Qt6Dir> to `xmake f` or set QT_DIR")
-        local qsb = path.join(qt_dir, "bin", "qsb.exe")
+        local exe_ext = is_host("windows") and ".exe" or ""
+        local qsb = path.join(qt_dir, "bin", "qsb" .. exe_ext)
         local outdir = path.join(os.projectdir(), "build", "shaders")
         os.mkdir(outdir)
         local shaders = {"glyph.vert", "glyph.frag"}
@@ -65,20 +79,40 @@ target("castor")
         local qt_dir = config.get("qt") or os.getenv("QT_DIR")
         if not qt_dir then return end
         local targetfile = target:targetfile()
-        local windeployqt = path.join(qt_dir, "bin", "windeployqt6.exe")
         local targetdir = path.directory(targetfile)
-        if not os.isfile(path.join(targetdir, "Qt6Quick.dll")) then
-            os.execv(windeployqt, {
-                "--qmldir", path.join(os.projectdir(), "resources", "qml"),
-                "--no-translations",
-                "--no-opengl-sw",
-                "--release",
-                targetfile
-            })
-        end
-        local qttest_dll = path.join(qt_dir, "bin", "Qt6Test.dll")
-        if os.isfile(qttest_dll) and not os.isfile(path.join(targetdir, "Qt6Test.dll")) then
-            os.cp(qttest_dll, targetdir)
+        local proj_dir = os.projectdir()
+
+        if is_plat("windows") then
+            local windeployqt = path.join(qt_dir, "bin", "windeployqt6.exe")
+            if os.isfile(windeployqt) and not os.isfile(path.join(targetdir, "Qt6Quick.dll")) then
+                os.execv(windeployqt, {
+                    "--qmldir", path.join(proj_dir, "resources", "qml"),
+                    "--no-translations",
+                    "--no-opengl-sw",
+                    "--release",
+                    targetfile
+                })
+            end
+            local qttest_dll = path.join(qt_dir, "bin", "Qt6Test.dll")
+            if os.isfile(qttest_dll) and not os.isfile(path.join(targetdir, "Qt6Test.dll")) then
+                os.cp(qttest_dll, targetdir)
+            end
+
+            -- Copy bundled official ConPTY runtime and libghostty-vt DLL beside castor.exe.
+            local runtime_bins = {
+                path.join(proj_dir, "build", "deps", "conpty", "conpty.dll"),
+                path.join(proj_dir, "build", "deps", "conpty", "OpenConsole.exe"),
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "bin", "ghostty-vt.dll"),
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "lib", "ghostty-vt.dll"),
+            }
+            for _, bin in ipairs(runtime_bins) do
+                if os.isfile(bin) then
+                    local dst = path.join(targetdir, path.filename(bin))
+                    if not os.isfile(dst) or os.mtime(bin) > os.mtime(dst) then
+                        os.cp(bin, dst)
+                    end
+                end
+            end
         end
 
         -- Generate Qt QML type metadata and .qmlls.ini for IDE QML language servers.
@@ -86,7 +120,6 @@ target("castor")
         local moc = path.join(qt_dir, "bin", "moc" .. exe_ext)
         local registrar = path.join(qt_dir, "bin", "qmltyperegistrar" .. exe_ext)
         if os.isfile(moc) and os.isfile(registrar) then
-            local proj_dir = os.projectdir()
             local qml_build_dir = path.join(proj_dir, "build", "qml")
             local mod_dir = path.join(qml_build_dir, "Castor")
             os.mkdir(mod_dir)
