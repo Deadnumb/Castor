@@ -1,13 +1,60 @@
 #include "icon_provider.h"
 
+#include <QByteArray>
 #include <QColor>
+#include <QFile>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSvgRenderer>
 #include <QUrlQuery>
 #include <cmath>
 
+namespace {
+
+bool renderBundledVendorSvg(const QString &name, const QColor &tintColor, QImage &outImg)
+{
+    QString qrcPath;
+    bool tintCurrentColor = false;
+    if (name == QLatin1String("openai")) {
+        qrcPath = QStringLiteral(":/icons/vendors/openai.svg");
+        tintCurrentColor = true;
+    } else if (name == QLatin1String("claude")) {
+        qrcPath = QStringLiteral(":/icons/vendors/claude.svg");
+    } else if (name == QLatin1String("gemini")) {
+        qrcPath = QStringLiteral(":/icons/vendors/gemini.svg");
+    } else {
+        return false;
+    }
+
+    QFile f(qrcPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QByteArray svgData = f.readAll();
+    if (tintCurrentColor) {
+        svgData.replace("currentColor", tintColor.name(QColor::HexRgb).toUtf8());
+    }
+
+    QSvgRenderer renderer(svgData);
+    if (!renderer.isValid()) {
+        return false;
+    }
+
+    QPainter p(&outImg);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    const qreal margin = outImg.width() * 0.06;
+    renderer.render(&p, QRectF(margin, margin, outImg.width() - 2.0 * margin, outImg.height() - 2.0 * margin));
+    p.end();
+    return true;
+}
+
+} // namespace
+
 CastorIconProvider::CastorIconProvider()
     : QQuickImageProvider(QQuickImageProvider::Image)
+    , m_cache(256)
 {
 }
 
@@ -32,14 +79,32 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         if (ok && sw > 0.2 && sw < 5.0) strokeW = sw;
     }
 
-    const int w = (requestedSize.width() > 0) ? requestedSize.width() : 32;
-    const int h = (requestedSize.height() > 0) ? requestedSize.height() : 32;
+    const int w = (requestedSize.width() > 0) ? requestedSize.width() : 48;
+    const int h = (requestedSize.height() > 0) ? requestedSize.height() : 48;
     if (size) {
         *size = QSize(w, h);
     }
 
+    const QString cacheKey = QStringLiteral("%1|%2|%3|%4x%5")
+        .arg(name, color.name(QColor::HexArgb))
+        .arg(strokeW, 0, 'f', 2)
+        .arg(w)
+        .arg(h);
+    {
+        QMutexLocker lock(&m_cacheMutex);
+        if (const QImage *cached = m_cache.object(cacheKey)) {
+            return *cached;
+        }
+    }
+
     QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
+
+    if (renderBundledVendorSvg(name, color, img)) {
+        QMutexLocker lock(&m_cacheMutex);
+        m_cache.insert(cacheKey, new QImage(img));
+        return img;
+    }
 
     // All icon paths are defined in a normalized 16x16 logical viewBox.
     QPainter p(&img);
@@ -456,61 +521,6 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
         arr.lineTo(12.8, 5.4);
         arr.lineTo(9.8, 5.8);
         p.drawPath(arr);
-    } else if (name == QLatin1String("openai")) {
-        // Geometric 6-petal interlocking rosette around a central hexagon.
-        p.save();
-        p.translate(8.0, 8.0);
-        QPen knotPen = pen;
-        knotPen.setWidthF(qMin(strokeW, 1.30));
-        p.setPen(knotPen);
-        constexpr qreal kSqrt3 = 1.7320508075688772;
-        constexpr qreal a = 1.25;
-        constexpr qreal R = 1.72;
-        constexpr qreal L = (a + 3.0 * R) / kSqrt3;
-        constexpr qreal startY = a / kSqrt3;
-        const QRectF arcRect(-a, -L - R, 2.0 * R, 2.0 * R);
-        for (int i = 0; i < 6; ++i) {
-            p.save();
-            p.rotate(i * 60.0);
-            QPainterPath petal;
-            petal.moveTo(-a, startY);
-            petal.lineTo(-a, -L);
-            petal.arcTo(arcRect, 180.0, -240.0);
-            p.drawPath(petal);
-            p.restore();
-        }
-        p.restore();
-    } else if (name == QLatin1String("claude")) {
-        // 8-point radial starburst with alternating primary and diagonal ray lengths.
-        p.save();
-        QPen rayPen = pen;
-        rayPen.setWidthF(qMin(strokeW, 1.50));
-        p.setPen(rayPen);
-        constexpr double kPi = 3.14159265358979323846;
-        for (int i = 0; i < 8; ++i) {
-            const double rad = i * (kPi / 4.0);
-            const qreal outerR = (i % 2 == 0) ? 5.8 : 4.9;
-            p.drawLine(QPointF(8.0, 8.0),
-                       QPointF(8.0 + std::cos(rad) * outerR, 8.0 + std::sin(rad) * outerR));
-        }
-        p.setPen(Qt::NoPen);
-        p.setBrush(color);
-        p.drawEllipse(QPointF(8.0, 8.0), 1.85, 1.85);
-        p.restore();
-    } else if (name == QLatin1String("gemini")) {
-        // Crisp 4-point filled concave star.
-        p.save();
-        p.setPen(Qt::NoPen);
-        p.setBrush(color);
-        QPainterPath star;
-        star.moveTo(8.0, 1.8);
-        star.cubicTo(8.0, 5.6, 10.4, 8.0, 14.2, 8.0);
-        star.cubicTo(10.4, 8.0, 8.0, 10.4, 8.0, 14.2);
-        star.cubicTo(8.0, 10.4, 5.6, 8.0, 1.8, 8.0);
-        star.cubicTo(5.6, 8.0, 8.0, 5.6, 8.0, 1.8);
-        star.closeSubpath();
-        p.drawPath(star);
-        p.restore();
     } else if (name == QLatin1String("search")) {
         p.drawEllipse(QPointF(7.0, 7.0), 4.3, 4.3);
         p.drawLine(QPointF(10.2, 10.2), QPointF(13.6, 13.6));
@@ -565,5 +575,9 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size, const QS
     }
 
     p.end();
+    {
+        QMutexLocker lock(&m_cacheMutex);
+        m_cache.insert(cacheKey, new QImage(img));
+    }
     return img;
 }

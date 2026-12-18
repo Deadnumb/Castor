@@ -10,7 +10,7 @@ target("castor")
     add_rules("qt.quickapp")
     set_kind("binary")
 
-    add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtTest")
+    add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtSvg", "QtTest")
     add_packages("md4c")
     add_includedirs("src", "build/deps/libghostty-vt/include")
     add_linkdirs("build/deps/libghostty-vt/lib")
@@ -96,9 +96,12 @@ target("castor")
                     targetfile
                 })
             end
-            local qttest_dll = path.join(qt_dir, "bin", "Qt6Test.dll")
-            if os.isfile(qttest_dll) and not os.isfile(path.join(targetdir, "Qt6Test.dll")) then
-                os.cp(qttest_dll, targetdir)
+            for _, qt_dll in ipairs({"Qt6Test.dll", "Qt6Svg.dll"}) do
+                local src_dll = path.join(qt_dir, "bin", qt_dll)
+                local dst_dll = path.join(targetdir, qt_dll)
+                if os.isfile(src_dll) and (not os.isfile(dst_dll) or os.mtime(src_dll) > os.mtime(dst_dll)) then
+                    os.cp(src_dll, dst_dll)
+                end
             end
 
             -- Copy bundled official ConPTY runtime and libghostty-vt DLL beside castor.exe.

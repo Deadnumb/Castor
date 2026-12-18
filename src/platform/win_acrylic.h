@@ -72,5 +72,7 @@ private:
     double m_privateWsMb = 0.0;
     double m_privateBytesMb = 0.0;
     QTimer m_memTimer;
+    QTimer m_zoomCoalesceTimer;
+    int m_pendingZoomSteps = 0;
     QList<QRectF> m_interactiveRects;
 };

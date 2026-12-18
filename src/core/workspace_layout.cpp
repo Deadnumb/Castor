@@ -119,7 +119,23 @@ WorkspaceLayoutStore::WorkspaceLayoutStore(const QString &dataDir, QObject *pare
     , m_defaultUiFont(detectPlatformDefaultUiFont())
     , m_availableUiFonts(collectAvailableUiFonts())
 {
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(350);
+    connect(&m_saveTimer, &QTimer::timeout, this, &WorkspaceLayoutStore::saveNow);
     loadOrInit();
+}
+
+WorkspaceLayoutStore::~WorkspaceLayoutStore()
+{
+    if (m_saveTimer.isActive()) {
+        m_saveTimer.stop();
+        saveNow();
+    }
+}
+
+void WorkspaceLayoutStore::scheduleSave()
+{
+    m_saveTimer.start();
 }
 
 QString WorkspaceLayoutStore::storagePath() const
@@ -149,7 +165,9 @@ void WorkspaceLayoutStore::loadOrInit()
             m_uiFont = obj.value(QStringLiteral("uiFont")).toString().trimmed();
             m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
             m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
+            m_sidebarWidth = std::clamp(obj.value(QStringLiteral("sidebarWidth")).toInt(252), 190, 420);
             m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(true);
+            m_rightSidebarWidth = std::clamp(obj.value(QStringLiteral("rightSidebarWidth")).toInt(272), 228, 480);
             m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
 
             // Layout v2 persists the recursive tab-group split tree and flat allTabs metadata pool.
@@ -173,6 +191,7 @@ void WorkspaceLayoutStore::loadOrInit()
 
 void WorkspaceLayoutStore::saveNow()
 {
+    m_saveTimer.stop();
     const QString path = storagePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
 
@@ -183,7 +202,9 @@ void WorkspaceLayoutStore::saveNow()
     obj.insert(QStringLiteral("uiFont"), m_uiFont);
     obj.insert(QStringLiteral("uiScale"), m_uiScale);
     obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
+    obj.insert(QStringLiteral("sidebarWidth"), m_sidebarWidth);
     obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
+    obj.insert(QStringLiteral("rightSidebarWidth"), m_rightSidebarWidth);
     obj.insert(QStringLiteral("worktreesEnabled"), m_worktreesEnabled);
     obj.insert(QStringLiteral("activeGroupId"), m_activeGroupId);
     obj.insert(QStringLiteral("nextId"), m_nextId);
@@ -250,7 +271,7 @@ void WorkspaceLayoutStore::setUiScale(double scale)
     const double next = clampScale(scale);
     if (std::abs(m_uiScale - next) < 0.001) return;
     m_uiScale = next;
-    saveNow();
+    scheduleSave();
     emit uiScaleChanged();
 }
 
@@ -267,11 +288,29 @@ void WorkspaceLayoutStore::setSidebarCollapsed(bool collapsed)
     emit sidebarChanged();
 }
 
+void WorkspaceLayoutStore::setSidebarWidth(int width)
+{
+    const int clamped = std::clamp(width, 190, 420);
+    if (m_sidebarWidth == clamped) return;
+    m_sidebarWidth = clamped;
+    scheduleSave();
+    emit sidebarChanged();
+}
+
 void WorkspaceLayoutStore::setRightSidebarOpen(bool open)
 {
     if (m_rightSidebarOpen == open) return;
     m_rightSidebarOpen = open;
     saveNow();
+    emit sidebarChanged();
+}
+
+void WorkspaceLayoutStore::setRightSidebarWidth(int width)
+{
+    const int clamped = std::clamp(width, 228, 480);
+    if (m_rightSidebarWidth == clamped) return;
+    m_rightSidebarWidth = clamped;
+    scheduleSave();
     emit sidebarChanged();
 }
 
@@ -748,7 +787,7 @@ void WorkspaceLayoutStore::setSplitRatio(const QString &splitId, double ratio)
 {
     if (splitId.isEmpty()) return;
     m_rootNode = updateSplitRatioRec(m_rootNode, splitId, ratio);
-    saveNow();
+    scheduleSave();
 }
 
 void WorkspaceLayoutStore::updateTabTitle(const QString &tabId, const QString &title)

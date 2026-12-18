@@ -210,7 +210,7 @@ void TerminalItem::recomputeCellMetrics()
     m_padY = std::round(8.0 * dpr) / dpr;
 }
 
-void TerminalItem::applyFontMetricsChange() { recomputeCellMetrics(); updateGridDimensions(true); update(); }
+void TerminalItem::applyFontMetricsChange() { recomputeCellMetrics(); updateGridDimensions(false); update(); }
 
 void TerminalItem::setFontSize(int px)
 {

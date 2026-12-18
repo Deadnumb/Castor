@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -18,7 +19,9 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(QStringList availableUiFonts READ availableUiFonts CONSTANT)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarChanged)
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarChanged)
     Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
+    Q_PROPERTY(int rightSidebarWidth READ rightSidebarWidth WRITE setRightSidebarWidth NOTIFY sidebarChanged)
     Q_PROPERTY(bool worktreesEnabled READ worktreesEnabled WRITE setWorktreesEnabled NOTIFY sidebarChanged)
     Q_PROPERTY(QVariantMap rootNode READ rootNode NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList allTabs READ allTabs NOTIFY allTabsChanged)
@@ -29,6 +32,7 @@ class WorkspaceLayoutStore : public QObject {
 
 public:
     explicit WorkspaceLayoutStore(const QString &dataDir = QString(), QObject *parent = nullptr);
+    ~WorkspaceLayoutStore() override;
 
     QString skin() const { return m_skin; }
     void setSkin(const QString &skin);
@@ -47,8 +51,14 @@ public:
     bool sidebarCollapsed() const { return m_sidebarCollapsed; }
     void setSidebarCollapsed(bool collapsed);
 
+    int sidebarWidth() const { return m_sidebarWidth; }
+    void setSidebarWidth(int width);
+
     bool rightSidebarOpen() const { return m_rightSidebarOpen; }
     void setRightSidebarOpen(bool open);
+
+    int rightSidebarWidth() const { return m_rightSidebarWidth; }
+    void setRightSidebarWidth(int width);
 
     bool worktreesEnabled() const { return m_worktreesEnabled; }
     void setWorktreesEnabled(bool enabled);
@@ -98,6 +108,7 @@ signals:
 
 private:
     QString storagePath() const;
+    void scheduleSave();
     void loadOrInit();
     void initEmptyLayout();
     int countGroups(const QVariantMap &node) const;
@@ -124,8 +135,11 @@ private:
     QStringList m_availableUiFonts;
     double m_uiScale = 1.0;
     bool m_sidebarCollapsed = false;
+    int m_sidebarWidth = 252;
     bool m_rightSidebarOpen = true;
+    int m_rightSidebarWidth = 272;
     bool m_worktreesEnabled = false;
+    QTimer m_saveTimer;
     QVariantMap m_rootNode;
     QVariantList m_allTabs;
     QString m_activeGroupId = QStringLiteral("grp-1");

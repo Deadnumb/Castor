@@ -5,7 +5,7 @@ import Castor 1.0
 // Reusable top-right LayoutControls and WindowControls cluster (zoom pill, left/right sidebar toggles, Win11 captions).
 RowLayout {
     id: captionsRoot
-    spacing: Math.round(3 * Theme.uiScale)
+    spacing: 2
 
     CastorButton {
         visible: Math.abs(layoutStore.uiScale - 1.0) > 0.01
@@ -13,7 +13,8 @@ RowLayout {
         accessibleName: "Reset Zoom"
         text: Math.round(layoutStore.uiScale * 100) + "%"
         variant: "ghost"
-        implicitHeight: Math.round(24 * Theme.uiScale)
+        implicitHeight: 24
+        implicitWidth: 44
         onClicked: layoutStore.resetZoom()
     }
 
@@ -21,6 +22,9 @@ RowLayout {
         objectName: "btn_toggle_left_sidebar"
         accessibleName: "Toggle Left Sidebar"
         iconName: "panelLeft"
+        iconSize: 14
+        implicitWidth: 26
+        implicitHeight: 26
         active: !layoutStore.sidebarCollapsed
         onClicked: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
     }
@@ -29,15 +33,18 @@ RowLayout {
         objectName: "btn_toggle_right_sidebar"
         accessibleName: "Toggle Right Sidebar"
         iconName: "panelRight"
+        iconSize: 14
+        implicitWidth: 26
+        implicitHeight: 26
         active: layoutStore.rightSidebarOpen
         onClicked: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
     }
 
     CastorDivider {
         vertical: true
-        Layout.preferredHeight: Math.round(16 * Theme.uiScale)
+        Layout.preferredHeight: 16
         Layout.alignment: Qt.AlignVCenter
-        Layout.leftMargin: 3
+        Layout.leftMargin: 2
         Layout.rightMargin: 2
     }
 

@@ -66,6 +66,17 @@ WinAcrylicController::WinAcrylicController(QObject *parent)
     connect(&m_memTimer, &QTimer::timeout, this, &WinAcrylicController::updateMemoryStats);
     m_memTimer.start();
     updateMemoryStats();
+
+    // Coalesce high-frequency Ctrl+Wheel zoom notches into one layout update per frame.
+    m_zoomCoalesceTimer.setSingleShot(true);
+    m_zoomCoalesceTimer.setInterval(16);
+    connect(&m_zoomCoalesceTimer, &QTimer::timeout, this, [this]() {
+        const int steps = m_pendingZoomSteps;
+        m_pendingZoomSteps = 0;
+        if (steps != 0) {
+            emit zoomRequested(steps);
+        }
+    });
 }
 
 WinAcrylicController::~WinAcrylicController()
@@ -293,7 +304,10 @@ bool WinAcrylicController::eventFilter(QObject *watched, QEvent *event)
         if (we->modifiers() & Qt::ControlModifier) {
             const int dy = we->angleDelta().y();
             if (dy != 0) {
-                emit zoomRequested(dy > 0 ? 1 : -1);
+                m_pendingZoomSteps += (dy > 0 ? 1 : -1);
+                if (!m_zoomCoalesceTimer.isActive()) {
+                    m_zoomCoalesceTimer.start();
+                }
                 we->accept();
                 return true;
             }

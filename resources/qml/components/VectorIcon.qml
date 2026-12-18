@@ -13,9 +13,10 @@ Item {
     Image {
         anchors.fill: parent
         smooth: true
-        mipmap: false
+        mipmap: true
         fillMode: Image.PreserveAspectFit
-        sourceSize: Qt.size(Math.max(16, Math.round(root.width * 2)), Math.max(16, Math.round(root.height * 2)))
+        // Fixed raster target decouples icon texture uploads from live uiScale zoom ticks.
+        sourceSize: Qt.size(48, 48)
         source: root.name.length > 0
                 ? ("image://castor-icon/" + root.name + "?c=" + encodeURIComponent(root.color.toString()) + "&s=" + root.strokeWidth)
                 : ""

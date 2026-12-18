@@ -337,6 +337,10 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertValid(schema, dict(empty_layout, uiFont=""))
         self.assertValid(schema, dict(nested_layout, uiFont="Segoe UI"))
 
+        # Optional persisted sidebar widths validate within bounds
+        self.assertValid(schema, dict(empty_layout, sidebarWidth=252, rightSidebarWidth=272))
+        self.assertValid(schema, dict(nested_layout, sidebarWidth=190, rightSidebarWidth=480))
+
     def test_workspace_layout_rejects_v1_and_invalid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")
 
@@ -404,6 +408,12 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=123))
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=None))
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=["Segoe UI"]))
+
+        # Out-of-range or non-integer sidebar widths must fail validation
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, sidebarWidth=100))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, sidebarWidth=900))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, rightSidebarWidth=120))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, rightSidebarWidth="272"))
 
     def test_projects_schema_valid_and_invalid_payloads(self) -> None:
         schema = load_schema("projects.schema.json")

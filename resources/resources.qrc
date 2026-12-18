@@ -4,6 +4,7 @@
         <file>qml/Theme.qml</file>
         <file>qml/Main.qml</file>
         <file>qml/components/VectorIcon.qml</file>
+        <file>qml/components/MarkdownBlockView.qml</file>
         <file>qml/components/MarkdownBlockList.qml</file>
         <file>qml/ui/CastorIconButton.qml</file>
         <file>qml/ui/CastorButton.qml</file>
@@ -19,6 +20,9 @@
         <file>qml/panels/AgentChatPane.qml</file>
         <file>qml/panels/TerminalPane.qml</file>
         <file>icons/castor.png</file>
+        <file>icons/vendors/openai.svg</file>
+        <file>icons/vendors/claude.svg</file>
+        <file>icons/vendors/gemini.svg</file>
         <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
         <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>
     </qresource>
