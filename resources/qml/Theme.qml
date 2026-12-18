@@ -192,6 +192,9 @@ QtObject {
     readonly property color popoverBg: pure
         ? Qt.rgba(0.04, 0.058, 0.092, 0.94)
         : (dark ? "#171A23" : "#FFFFFF")
+    readonly property color modalScrim: dark
+        ? Qt.rgba(0.0, 0.0, 0.0, 0.42)
+        : Qt.rgba(0.06, 0.08, 0.12, 0.20)
 
     // Vendor Brand Icon Tints
     readonly property color vendorOpenAI: dark ? "#E6EAF2" : "#18181B"

@@ -155,192 +155,212 @@ Rectangle {
                     }
                 }
 
-                Flickable {
-                    id: tabStripFlick
+                // Tab strip hugs its tabs on the left so trailing empty titlebar space drags the window cleanly.
+                Item {
+                    id: tabsAndDragArea
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    contentWidth: tabRow.implicitWidth + Math.round(4 * Theme.uiScale)
-                    contentHeight: height
-                    flickableDirection: Flickable.HorizontalFlick
-                    boundsBehavior: Flickable.StopAtBounds
 
                     MouseArea {
+                        objectName: "title_drag_area_" + groupRoot.groupId
                         visible: groupRoot.isTopEdge
                         anchors.fill: parent
-                        z: -1
                         onPressed: acrylic.startSystemMove()
                         onDoubleClicked: acrylic.toggleMaximizeWindow()
                     }
 
-                    Row {
-                        id: tabRow
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Math.round(3 * Theme.uiScale)
+                    MouseArea {
+                        visible: !groupRoot.isTopEdge
+                        anchors.fill: parent
+                        onPressed: {
+                            if (groupRoot.groupId.length > 0) {
+                                layoutStore.activeGroupId = groupRoot.groupId
+                            }
+                        }
+                    }
 
-                        Repeater {
-                            model: groupRoot.tabIds
-                            delegate: Rectangle {
-                                id: tabPill
-                                required property string modelData
-                                readonly property var meta: {
-                                    const _rev = layoutStore.allTabs.length
-                                    return layoutStore.tabInfo(modelData)
-                                }
-                                readonly property bool isActive: modelData === groupRoot.activeTabId
-                                readonly property string tabKind: (meta && meta.kind) ? meta.kind : ""
-                                readonly property string tabTitle: (meta && meta.title) ? meta.title : modelData
-                                readonly property string tabVendor: {
-                                    if (meta && meta.vendor && meta.vendor.length > 0) return meta.vendor
-                                    if (tabKind === "chat" && meta && meta.sessionId) {
-                                        const _pLen = agentBridge.projects.length
-                                        return groupRoot.lookupSessionVendor(meta.sessionId)
+                    Flickable {
+                        id: tabStripFlick
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.min(parent.width, contentWidth)
+                        clip: true
+                        interactive: contentWidth > parent.width
+                        contentWidth: tabRow.implicitWidth + Math.round(4 * Theme.uiScale)
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        Row {
+                            id: tabRow
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Math.round(3 * Theme.uiScale)
+
+                            Repeater {
+                                model: groupRoot.tabIds
+                                delegate: Rectangle {
+                                    id: tabPill
+                                    required property string modelData
+                                    readonly property var meta: {
+                                        const _rev = layoutStore.allTabs.length
+                                        return layoutStore.tabInfo(modelData)
                                     }
-                                    return ""
-                                }
-                                readonly property string tabIcon: {
-                                    if (tabKind === "chat") {
-                                        const v = tabVendor.toLowerCase()
-                                        if (v === "claude" || v === "anthropic") return "claude"
-                                        if (v === "gemini" || v === "google") return "gemini"
-                                        return "openai"
+                                    readonly property bool isActive: modelData === groupRoot.activeTabId
+                                    readonly property string tabKind: (meta && meta.kind) ? meta.kind : ""
+                                    readonly property string tabTitle: (meta && meta.title) ? meta.title : modelData
+                                    readonly property string tabVendor: {
+                                        if (meta && meta.vendor && meta.vendor.length > 0) return meta.vendor
+                                        if (tabKind === "chat" && meta && meta.sessionId) {
+                                            const _pLen = agentBridge.projects.length
+                                            return groupRoot.lookupSessionVendor(meta.sessionId)
+                                        }
+                                        return ""
                                     }
-                                    if (tabKind === "terminal") return "terminal"
-                                    return (meta && meta.icon) ? meta.icon : "doc"
-                                }
-                                readonly property color tabIconColor: {
-                                    if (tabKind === "chat") {
-                                        const v = tabVendor.toLowerCase()
-                                        if (v === "claude" || v === "anthropic") return Theme.vendorClaude
-                                        if (v === "gemini" || v === "google") return Theme.vendorGemini
-                                        return tabPill.isActive ? Theme.vendorOpenAI : Theme.textSecondary
+                                    readonly property string tabIcon: {
+                                        if (tabKind === "chat") {
+                                            const v = tabVendor.toLowerCase()
+                                            if (v === "claude" || v === "anthropic") return "claude"
+                                            if (v === "gemini" || v === "google") return "gemini"
+                                            return "openai"
+                                        }
+                                        if (tabKind === "terminal") return "terminal"
+                                        return (meta && meta.icon) ? meta.icon : "doc"
                                     }
-                                    return tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
-                                }
-
-                                objectName: "tab_" + modelData
-                                Accessible.role: Accessible.PageTab
-                                Accessible.name: tabTitle
-
-                                height: Math.round(28 * Theme.uiScale)
-                                readonly property real perTabBudget: Math.max(
-                                    Math.round(88 * Theme.uiScale),
-                                    Math.floor((tabStripFlick.width - Math.round(32 * Theme.uiScale) - Math.max(0, groupRoot.tabIds.length) * tabRow.spacing)
-                                               / Math.max(1, groupRoot.tabIds.length))
-                                )
-                                width: Math.min(Math.round(188 * Theme.uiScale),
-                                                Math.min(perTabBudget, pillContent.implicitWidth + Math.round(14 * Theme.uiScale)))
-                                radius: Theme.radiusTab
-                                color: isActive ? Theme.tabActiveBg
-                                                : (pillHover.hovered ? Theme.btnHover : "transparent")
-                                border.width: 0
-
-                                HoverHandler {
-                                    id: pillHover
-                                }
-
-                                RowLayout {
-                                    id: pillContent
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                                    anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                                    spacing: Math.round(6 * Theme.uiScale)
-
-                                    VectorIcon {
-                                        width: Math.round(13 * Theme.uiScale)
-                                        height: Math.round(13 * Theme.uiScale)
-                                        name: tabPill.tabIcon
-                                        color: tabPill.tabIconColor
+                                    readonly property color tabIconColor: {
+                                        if (tabKind === "chat") {
+                                            const v = tabVendor.toLowerCase()
+                                            if (v === "claude" || v === "anthropic") return Theme.vendorClaude
+                                            if (v === "gemini" || v === "google") return Theme.vendorGemini
+                                            return tabPill.isActive ? Theme.vendorOpenAI : Theme.textSecondary
+                                        }
+                                        return tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
                                     }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: tabPill.tabTitle
-                                        font.family: Theme.uiFont
-                                        font.pixelSize: Theme.fontSm
-                                        font.weight: tabPill.isActive ? Font.Medium : Font.Normal
-                                        color: tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
+                                    objectName: "tab_" + modelData
+                                    Accessible.role: Accessible.PageTab
+                                    Accessible.name: tabTitle
+
+                                    height: Math.round(28 * Theme.uiScale)
+                                    readonly property real perTabBudget: Math.max(
+                                        Math.round(88 * Theme.uiScale),
+                                        Math.floor((tabsAndDragArea.width - Math.round(32 * Theme.uiScale) - Math.max(0, groupRoot.tabIds.length) * tabRow.spacing)
+                                                   / Math.max(1, groupRoot.tabIds.length))
+                                    )
+                                    width: Math.min(Math.round(188 * Theme.uiScale),
+                                                    Math.min(perTabBudget, pillContent.implicitWidth + Math.round(14 * Theme.uiScale)))
+                                    radius: Theme.radiusTab
+                                    color: isActive ? Theme.tabActiveBg
+                                                    : (pillHover.hovered ? Theme.btnHover : "transparent")
+                                    border.width: 0
+
+                                    HoverHandler {
+                                        id: pillHover
                                     }
 
-                                    CastorIconButton {
-                                        objectName: "btn_close_tab_" + tabPill.modelData
-                                        accessibleName: "Close Tab " + tabPill.tabTitle
-                                        iconName: "close"
-                                        iconSize: Math.round(10 * Theme.uiScale)
-                                        implicitWidth: Math.round(18 * Theme.uiScale)
-                                        implicitHeight: Math.round(18 * Theme.uiScale)
-                                        opacity: (tabPill.isActive || pillHover.hovered) ? 1.0 : 0.45
-                                        Behavior on opacity { NumberAnimation { duration: 120 } }
-                                        onClicked: Qt.callLater(function() { layoutStore.closeTab(tabPill.modelData) })
-                                    }
-                                }
+                                    RowLayout {
+                                        id: pillContent
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Math.round(8 * Theme.uiScale)
+                                        anchors.rightMargin: Math.round(4 * Theme.uiScale)
+                                        spacing: Math.round(6 * Theme.uiScale)
 
-                                MouseArea {
-                                    id: tabMa
-                                    anchors.fill: parent
-                                    z: -1
-                                    preventStealing: true
-                                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                        VectorIcon {
+                                            width: Math.round(13 * Theme.uiScale)
+                                            height: Math.round(13 * Theme.uiScale)
+                                            name: tabPill.tabIcon
+                                            color: tabPill.tabIconColor
+                                        }
 
-                                    property real pressX: 0
-                                    property real pressY: 0
-                                    property bool dragging: false
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: tabPill.tabTitle
+                                            font.family: Theme.uiFont
+                                            font.pixelSize: Theme.fontSm
+                                            font.weight: tabPill.isActive ? Font.Medium : Font.Normal
+                                            color: tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
+                                            elide: Text.ElideRight
+                                            renderType: Text.NativeRendering
+                                        }
 
-                                    onPressed: function(mouse) {
-                                        pressX = mouse.x
-                                        pressY = mouse.y
-                                        dragging = false
-                                        layoutStore.activateTab(groupRoot.groupId, tabPill.modelData)
-                                        if (tabPill.tabKind === "chat" && tabPill.tabMeta
-                                            && tabPill.tabMeta.sessionId && tabPill.tabMeta.sessionId.length > 0
-                                            && tabPill.tabMeta.sessionId !== agentBridge.activeSessionId) {
-                                            agentBridge.selectSession(tabPill.tabMeta.sessionId)
+                                        CastorIconButton {
+                                            objectName: "btn_close_tab_" + tabPill.modelData
+                                            accessibleName: "Close Tab " + tabPill.tabTitle
+                                            iconName: "close"
+                                            iconSize: Math.round(10 * Theme.uiScale)
+                                            implicitWidth: Math.round(18 * Theme.uiScale)
+                                            implicitHeight: Math.round(18 * Theme.uiScale)
+                                            opacity: (tabPill.isActive || pillHover.hovered) ? 1.0 : 0.45
+                                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                                            onClicked: Qt.callLater(function() { layoutStore.closeTab(tabPill.modelData) })
                                         }
                                     }
 
-                                    onPositionChanged: function(mouse) {
-                                        if (!(mouse.buttons & Qt.LeftButton) || !groupRoot.dragHost) return
-                                        const dx = mouse.x - pressX
-                                        const dy = mouse.y - pressY
-                                        const winPt = tabMa.mapToItem(groupRoot.dragHost.overlayRoot, mouse.x, mouse.y)
-                                        if (!dragging && (dx * dx + dy * dy) >= 36) {
-                                            dragging = true
-                                            groupRoot.dragHost.beginTabDrag(tabPill.modelData, tabPill.tabTitle, tabPill.tabIcon, winPt.x, winPt.y)
-                                        }
-                                        if (dragging) {
-                                            groupRoot.dragHost.updateTabDrag(winPt.x, winPt.y)
-                                        }
-                                    }
+                                    MouseArea {
+                                        id: tabMa
+                                        anchors.fill: parent
+                                        z: -1
+                                        preventStealing: true
+                                        cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
-                                    onReleased: {
-                                        if (dragging && groupRoot.dragHost) {
+                                        property real pressX: 0
+                                        property real pressY: 0
+                                        property bool dragging: false
+
+                                        onPressed: function(mouse) {
+                                            pressX = mouse.x
+                                            pressY = mouse.y
                                             dragging = false
-                                            groupRoot.dragHost.endTabDrag()
+                                            layoutStore.activateTab(groupRoot.groupId, tabPill.modelData)
+                                            if (tabPill.tabKind === "chat" && tabPill.meta
+                                                && tabPill.meta.sessionId && tabPill.meta.sessionId.length > 0
+                                                && tabPill.meta.sessionId !== agentBridge.activeSessionId) {
+                                                agentBridge.selectSession(tabPill.meta.sessionId)
+                                            }
                                         }
-                                    }
 
-                                    onCanceled: {
-                                        if (dragging && groupRoot.dragHost) {
-                                            dragging = false
-                                            groupRoot.dragHost.cancelTabDrag()
+                                        onPositionChanged: function(mouse) {
+                                            if (!(mouse.buttons & Qt.LeftButton) || !groupRoot.dragHost) return
+                                            const dx = mouse.x - pressX
+                                            const dy = mouse.y - pressY
+                                            const winPt = tabMa.mapToItem(groupRoot.dragHost.overlayRoot, mouse.x, mouse.y)
+                                            if (!dragging && (dx * dx + dy * dy) >= 36) {
+                                                dragging = true
+                                                groupRoot.dragHost.beginTabDrag(tabPill.modelData, tabPill.tabTitle, tabPill.tabIcon, winPt.x, winPt.y)
+                                            }
+                                            if (dragging) {
+                                                groupRoot.dragHost.updateTabDrag(winPt.x, winPt.y)
+                                            }
+                                        }
+
+                                        onReleased: {
+                                            if (dragging && groupRoot.dragHost) {
+                                                dragging = false
+                                                groupRoot.dragHost.endTabDrag()
+                                            }
+                                        }
+
+                                        onCanceled: {
+                                            if (dragging && groupRoot.dragHost) {
+                                                dragging = false
+                                                groupRoot.dragHost.cancelTabDrag()
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Adjacent browser-style '+' button right after the last tab
-                        CastorIconButton {
-                            anchors.verticalCenter: parent.verticalCenter
-                            objectName: "btn_add_term_" + groupRoot.groupId
-                            accessibleName: "New Terminal Tab"
-                            iconName: "plus"
-                            iconSize: Math.round(13 * Theme.uiScale)
-                            implicitWidth: Math.round(24 * Theme.uiScale)
-                            implicitHeight: Math.round(24 * Theme.uiScale)
-                            onClicked: layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                            // Adjacent browser-style '+' button right after the last tab
+                            CastorIconButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                objectName: "btn_add_term_" + groupRoot.groupId
+                                accessibleName: "New Terminal Tab"
+                                iconName: "plus"
+                                iconSize: Math.round(13 * Theme.uiScale)
+                                implicitWidth: Math.round(24 * Theme.uiScale)
+                                implicitHeight: Math.round(24 * Theme.uiScale)
+                                onClicked: layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                            }
                         }
                     }
                 }
@@ -359,11 +379,8 @@ Rectangle {
                         implicitWidth: Math.round(24 * Theme.uiScale)
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: {
-                            const sid = agentBridge.startNewTask()
-                            if (sid && sid.length > 0) {
-                                layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
-                            } else if (groupRoot.dragHost) {
-                                groupRoot.dragHost.openFolderAction()
+                            if (groupRoot.dragHost) {
+                                groupRoot.dragHost.openAgentPicker("", groupRoot.groupId)
                             }
                         }
                     }
@@ -445,11 +462,8 @@ Rectangle {
                         iconName: "messageSquare"
                         variant: agentBridge.projects.length > 0 ? "accent" : "surface"
                         onClicked: {
-                            const sid = agentBridge.startNewTask()
-                            if (sid && sid.length > 0) {
-                                layoutStore.openTab("chat", agentBridge.activeSessionTitle || "Codex", "", sid, agentBridge.workspacePath, groupRoot.groupId)
-                            } else if (groupRoot.dragHost) {
-                                groupRoot.dragHost.openFolderAction()
+                            if (groupRoot.dragHost) {
+                                groupRoot.dragHost.openAgentPicker("", groupRoot.groupId)
                             }
                         }
                     }

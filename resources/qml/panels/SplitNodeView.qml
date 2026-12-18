@@ -15,6 +15,8 @@ Item {
     readonly property bool isHorizontal: Boolean(nodeData && nodeData.orientation === "horizontal")
     readonly property string splitId: (nodeData && nodeData.id) ? nodeData.id : ""
     property real liveRatio: (nodeData && nodeData.ratio > 0.12 && nodeData.ratio < 0.88) ? nodeData.ratio : 0.5
+    property bool splitterHovered: false
+    property bool splitterPressed: false
 
     onNodeDataChanged: {
         if (nodeData && nodeData.ratio > 0.12 && nodeData.ratio < 0.88) {
@@ -46,6 +48,22 @@ Item {
                 const avail = Math.max(200, (nodeRoot.isHorizontal ? width : height) - 1)
                 const minSz = Math.min(180, Math.round(avail * 0.35))
                 return Math.max(minSz, Math.min(avail - minSz, Math.round(avail * nodeRoot.liveRatio)))
+            }
+
+            function registerSelf() {
+                if (nodeRoot.dragHost && nodeRoot.splitId.length > 0) {
+                    nodeRoot.dragHost.registerSplitter(nodeRoot.splitId, splitBox, nodeRoot)
+                }
+            }
+
+            Component.onCompleted: registerSelf()
+            onFirstSizeChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+            onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+            onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+            Component.onDestruction: {
+                if (nodeRoot.dragHost && nodeRoot.splitId.length > 0) {
+                    nodeRoot.dragHost.unregisterSplitter(nodeRoot.splitId, splitBox)
+                }
             }
 
             // First branch
@@ -96,40 +114,15 @@ Item {
                 }
             }
 
-            // Crisp 1px visible hairline + comfortable 7px invisible drag grab zone
+            // Crisp 1px visible hairline; unobstructed 10px drag grab lives on Main.qml's splitterOverlay (z: 12).
             Rectangle {
                 z: 20
                 x: nodeRoot.isHorizontal ? splitBox.firstSize : 0
                 y: nodeRoot.isHorizontal ? 0 : splitBox.firstSize
                 width: nodeRoot.isHorizontal ? 1 : splitBox.width
                 height: nodeRoot.isHorizontal ? splitBox.height : 1
-                color: handleMa.pressed ? Theme.accent
-                                        : (handleMa.containsMouse ? Theme.borderStrong : Theme.splitterHairline)
-
-                MouseArea {
-                    id: handleMa
-                    x: nodeRoot.isHorizontal ? -3 : 0
-                    y: nodeRoot.isHorizontal ? 0 : -3
-                    width: nodeRoot.isHorizontal ? 7 : parent.width
-                    height: nodeRoot.isHorizontal ? parent.height : 7
-                    hoverEnabled: true
-                    cursorShape: nodeRoot.isHorizontal ? Qt.SplitHCursor : Qt.SplitVCursor
-
-                    onPositionChanged: function(mouse) {
-                        if (!(mouse.buttons & Qt.LeftButton)) return
-                        const pt = handleMa.mapToItem(splitBox, mouse.x, mouse.y)
-                        const total = Math.max(1, (nodeRoot.isHorizontal ? splitBox.width : splitBox.height) - 1)
-                        const next = (nodeRoot.isHorizontal ? pt.x : pt.y) / total
-                        nodeRoot.liveRatio = Math.max(0.15, Math.min(0.85, next))
-                        if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-                    }
-
-                    onReleased: {
-                        if (nodeRoot.splitId.length > 0) {
-                            layoutStore.setSplitRatio(nodeRoot.splitId, nodeRoot.liveRatio)
-                        }
-                    }
-                }
+                color: nodeRoot.splitterPressed ? Theme.accent
+                                                : (nodeRoot.splitterHovered ? Theme.borderStrong : Theme.splitterHairline)
             }
         }
     }

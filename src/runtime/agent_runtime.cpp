@@ -6,6 +6,33 @@
 
 #include <QDir>
 
+namespace {
+
+QString normalizeProviderName(const QString &raw)
+{
+    const QString s = raw.trimmed().toLower();
+    if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
+        return QStringLiteral("claude");
+    }
+    if (s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
+        return QStringLiteral("gemini");
+    }
+    return QStringLiteral("codex");
+}
+
+QString defaultModelForProvider(const QString &provider)
+{
+    if (provider == QLatin1String("claude")) {
+        return QStringLiteral("claude code");
+    }
+    if (provider == QLatin1String("gemini")) {
+        return QStringLiteral("gemini cli");
+    }
+    return QStringLiteral("codex app-server");
+}
+
+} // namespace
+
 AgentRuntime::AgentRuntime(ProjectStore *projectStore,
                            SessionStore *sessionStore,
                            QObject *parent)
@@ -86,21 +113,30 @@ bool AgentRuntime::selectSession(const QString &sessionId)
     // never inherits the thread ID of another conversation.
     m_activeThreadId.clear();
     m_messages.clear();
+    QString resolvedProvider = normalizeProviderName(info.vendor);
     if (m_sessionStore) {
         const SessionTranscript transcript = m_sessionStore->loadTranscript(sessionId);
         m_messages = transcript.messages;
         m_activeThreadId = transcript.threadId;
         if (!transcript.provider.isEmpty()) {
-            m_activeProvider = transcript.provider;
+            resolvedProvider = normalizeProviderName(transcript.provider);
         }
     }
 
+    const QString nextModel = defaultModelForProvider(resolvedProvider);
+    const bool modelMutated = (m_activeModel != nextModel);
+    m_activeProvider = resolvedProvider;
+    m_activeModel = nextModel;
+
+    if (modelMutated) {
+        emit modelChanged();
+    }
     emit messagesChanged();
     emit sessionChanged();
     return true;
 }
 
-QString AgentRuntime::startNewTask(const QString &projectId)
+QString AgentRuntime::startNewTask(const QString &projectId, const QString &provider)
 {
     if (!m_projectStore) return QString();
 
@@ -114,7 +150,8 @@ QString AgentRuntime::startNewTask(const QString &projectId)
     ++m_turnGeneration;
     m_activeThreadId.clear();
 
-    const ProjectSessionInfo info = m_projectStore->createSession(projectId);
+    const QString normProvider = normalizeProviderName(provider);
+    const ProjectSessionInfo info = m_projectStore->createSession(projectId, normProvider);
     if (!info.found) {
         if (wasStreaming && m_sessionLive) {
             m_sessionLive = false;
@@ -125,9 +162,12 @@ QString AgentRuntime::startNewTask(const QString &projectId)
 
     m_activeSessionId = info.sessionId;
     m_activeSessionTitle = info.title;
+    m_activeProvider = normProvider;
+    m_activeModel = defaultModelForProvider(normProvider);
     m_sessionLive = false;
     m_messages.clear();
 
+    emit modelChanged();
     emit sessionChanged();
     emit messagesChanged();
     return info.sessionId;
@@ -166,6 +206,32 @@ void AgentRuntime::sendUserMessage(const QString &prompt)
     }
     m_messages.append(userMsg);
     persistEvent(m_activeSessionId, userMsg);
+
+    if (m_activeProvider != QLatin1String("codex")) {
+        const QString displayName = (m_activeProvider == QLatin1String("claude"))
+            ? QStringLiteral("Claude Code")
+            : QStringLiteral("Gemini CLI");
+        const QVariantMap noticeMsg{
+            {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
+            {QStringLiteral("role"), QStringLiteral("assistant")},
+            {QStringLiteral("traceIcon"), QStringLiteral("zap")},
+            {QStringLiteral("traceText"), defaultModelForProvider(m_activeProvider)},
+            {QStringLiteral("traceMs"), QStringLiteral("0 ms")},
+            {QStringLiteral("projectPath"), cwd},
+            {QStringLiteral("provider"), m_activeProvider},
+            {QStringLiteral("text"),
+             QStringLiteral("%1 驱动正在接入中。当前可切换 OpenAI Codex 会话，或在终端页签直接运行 CLI。").arg(displayName)},
+        };
+        m_messages.append(noticeMsg);
+        persistEvent(m_activeSessionId, noticeMsg);
+        m_sessionLive = false;
+        if (m_projectStore && !m_activeSessionId.isEmpty()) {
+            m_projectStore->updateSessionMetadata(m_activeSessionId, false);
+        }
+        emit sessionChanged();
+        emit messagesChanged();
+        return;
+    }
 
     const QVariantMap replyMsg{
         {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},

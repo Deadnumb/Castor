@@ -114,13 +114,13 @@ void AgentBridge::setProjectAppearance(const QString &projectId, const QString &
 }
 void AgentBridge::selectProject(const QString &projectId) { m_projectStore->selectProject(projectId); }
 void AgentBridge::selectSession(const QString &sessionId) { m_runtime->selectSession(sessionId); }
-QString AgentBridge::startNewTask(const QString &projectId)
+QString AgentBridge::startNewTask(const QString &projectId, const QString &provider)
 {
-    const QString sid = m_runtime->startNewTask(projectId);
+    const QString sid = m_runtime->startNewTask(projectId, provider);
     if (!sid.isEmpty()) {
-        const QString hint = !m_runtime->activeModel().isEmpty()
-            ? m_runtime->activeModel()
-            : m_runtime->activeProvider();
+        const QString hint = !provider.trimmed().isEmpty()
+            ? provider
+            : (!m_runtime->activeProvider().isEmpty() ? m_runtime->activeProvider() : m_runtime->activeModel());
         m_projectStore->setSessionVendor(sid, hint);
     }
     return sid;

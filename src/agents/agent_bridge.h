@@ -81,7 +81,7 @@ public:
     Q_INVOKABLE void setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex);
     Q_INVOKABLE void selectProject(const QString &projectId);
     Q_INVOKABLE void selectSession(const QString &sessionId);
-    Q_INVOKABLE QString startNewTask(const QString &projectId = QString());
+    Q_INVOKABLE QString startNewTask(const QString &projectId = QString(), const QString &provider = QString());
     Q_INVOKABLE void setSessionStatus(const QString &sessionId, const QString &status);
     Q_INVOKABLE void setSessionVendor(const QString &sessionId, const QString &vendor);
 

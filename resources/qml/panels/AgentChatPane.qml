@@ -257,8 +257,8 @@ Rectangle {
                             width: inputFlick.width
                             height: Math.max(inputFlick.height, implicitHeight)
                             Accessible.role: Accessible.EditableText
-                            Accessible.name: "Message Codex"
-                            placeholderText: "Message Codex..."
+                            Accessible.name: "Chat Input"
+                            placeholderText: ""
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
                             font.family: Theme.uiFont
@@ -304,6 +304,18 @@ Rectangle {
                                 anchors.leftMargin: Math.round(7 * Theme.uiScale)
                                 anchors.rightMargin: Math.round(7 * Theme.uiScale)
                                 spacing: Math.round(6 * Theme.uiScale)
+
+                                VectorIcon {
+                                    objectName: "chat_provider_icon"
+                                    width: Math.round(13 * Theme.uiScale)
+                                    height: Math.round(13 * Theme.uiScale)
+                                    name: agentBridge.activeProvider === "claude"
+                                          ? "claude"
+                                          : (agentBridge.activeProvider === "gemini" ? "gemini" : "openai")
+                                    color: agentBridge.activeProvider === "claude"
+                                           ? Theme.vendorClaude
+                                           : (agentBridge.activeProvider === "gemini" ? Theme.vendorGemini : Theme.vendorOpenAI)
+                                }
 
                                 Rectangle {
                                     visible: agentBridge.sessionLive

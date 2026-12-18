@@ -50,7 +50,7 @@ public:
 
     void setActiveModel(const QString &model);
     bool selectSession(const QString &sessionId);
-    QString startNewTask(const QString &projectId = QString());
+    QString startNewTask(const QString &projectId = QString(), const QString &provider = QString());
     void sendUserMessage(const QString &prompt);
     void stopStreaming();
 

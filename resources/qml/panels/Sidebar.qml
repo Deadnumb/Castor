@@ -22,6 +22,7 @@ Rectangle {
     signal toggleCollapseRequested()
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
+    signal requestNewSession(string projectId)
 
     readonly property var iconChoices: ["", "code", "terminal", "layers", "cpu", "globe", "box", "spark"]
 
@@ -209,22 +210,10 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 CastorIconButton {
-                    objectName: "btn_open_folder"
-                    accessibleName: "Open Folder"
-                    iconName: "folderPlus"
-                    onClicked: sidebar.openFolderRequested()
-                }
-
-                CastorIconButton {
                     objectName: "btn_new_task"
                     accessibleName: "New Task"
                     iconName: "plus"
-                    onClicked: {
-                        const sid = agentBridge.startNewTask()
-                        if (sid.length > 0) {
-                            sidebar.openSessionRequested(sid, agentBridge.activeSessionTitle)
-                        }
-                    }
+                    onClicked: sidebar.requestNewSession("")
                 }
             }
         }
@@ -329,47 +318,67 @@ Rectangle {
                     width: parent.width - Math.round(12 * Theme.uiScale)
                     spacing: Math.round(6 * Theme.uiScale)
 
-                    // Collapsible "项目" section header
-                    Rectangle {
-                        objectName: "section_projects"
+                    // Collapsible "项目" section header with permanent '+' add-project action on right
+                    Item {
                         Layout.fillWidth: true
                         implicitHeight: Math.round(24 * Theme.uiScale)
-                        radius: Theme.radiusControl
-                        color: secMa.containsMouse ? Theme.sidebarHover : "transparent"
-
-                        Accessible.role: Accessible.Button
-                        Accessible.name: "Toggle Projects Section"
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                            spacing: Math.round(5 * Theme.uiScale)
+                            spacing: Math.round(4 * Theme.uiScale)
 
-                            VectorIcon {
-                                width: Math.round(10 * Theme.uiScale)
-                                height: Math.round(10 * Theme.uiScale)
-                                name: sidebar.projectsExpanded ? "chevronDown" : "chevronRight"
-                                color: Theme.textMuted
-                            }
-
-                            Text {
+                            Rectangle {
+                                objectName: "section_projects"
                                 Layout.fillWidth: true
-                                text: "项目"
-                                font.family: Theme.uiFont
-                                font.pixelSize: Theme.fontXs
-                                font.weight: Font.DemiBold
-                                color: Theme.textMuted
-                                renderType: Text.NativeRendering
-                            }
-                        }
+                                Layout.fillHeight: true
+                                radius: Theme.radiusControl
+                                color: secMa.containsMouse ? Theme.sidebarHover : "transparent"
 
-                        MouseArea {
-                            id: secMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: sidebar.projectsExpanded = !sidebar.projectsExpanded
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Toggle Projects Section"
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                    spacing: Math.round(5 * Theme.uiScale)
+
+                                    VectorIcon {
+                                        width: Math.round(10 * Theme.uiScale)
+                                        height: Math.round(10 * Theme.uiScale)
+                                        name: sidebar.projectsExpanded ? "chevronDown" : "chevronRight"
+                                        color: Theme.textMuted
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "项目"
+                                        font.family: Theme.uiFont
+                                        font.pixelSize: Theme.fontXs
+                                        font.weight: Font.DemiBold
+                                        color: Theme.textMuted
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: secMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: sidebar.projectsExpanded = !sidebar.projectsExpanded
+                                }
+                            }
+
+                            CastorIconButton {
+                                objectName: "btn_add_project"
+                                accessibleName: "Add Project Folder"
+                                iconName: "plus"
+                                iconSize: Math.round(12 * Theme.uiScale)
+                                implicitWidth: Math.round(22 * Theme.uiScale)
+                                implicitHeight: Math.round(22 * Theme.uiScale)
+                                onClicked: sidebar.openFolderRequested()
+                            }
                         }
                     }
 
@@ -489,12 +498,7 @@ Rectangle {
                                             implicitHeight: Math.round(20 * Theme.uiScale)
                                             opacity: projHover.hovered ? 1.0 : 0.0
                                             Behavior on opacity { NumberAnimation { duration: 130 } }
-                                            onClicked: {
-                                                const sid = agentBridge.startNewTask(projGroup.modelData.id)
-                                                if (sid.length > 0) {
-                                                    sidebar.openSessionRequested(sid, agentBridge.activeSessionTitle)
-                                                }
-                                            }
+                                            onClicked: sidebar.requestNewSession(projGroup.modelData.id)
                                         }
                                     }
 
