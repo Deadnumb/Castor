@@ -824,8 +824,11 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     QQuickWindow *win = window();
     if (!win) return root;
 
-    TermRenderSnapshot snap;
-    m_buffer->copyRenderSnapshot(snap);
+    const qreal dpr = std::max<qreal>(1.0, win->effectiveDevicePixelRatio());
+    m_buffer->setCellPixelSize(
+        static_cast<int>(std::lround(m_cellW * dpr)),
+        static_cast<int>(std::lround(m_cellH * dpr)));
+    m_buffer->copyRenderSnapshot(m_renderSnap);
 
     TerminalFrameState frame{
         m_fontFamily, m_fontSize, m_fontWeight,
@@ -834,13 +837,9 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         m_defaultFg, m_cursorColor, m_cursorShape,
         hasActiveFocus(), m_cursorBlinkOn,
         hasSelection(), m_selStart, m_selEnd,
-        m_preeditText
+        m_preeditText,
+        m_surfaceColor
     };
-    [this](auto &f) {
-        if constexpr (requires { f.defaultBg; }) {
-            f.defaultBg = m_surfaceColor;
-        }
-    }(frame);
-    root->syncFrame(win, snap, frame);
+    root->syncFrame(win, m_renderSnap, frame);
     return root;
 }

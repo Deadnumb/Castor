@@ -85,8 +85,6 @@ struct TerminalBuffer::Impl {
         std::string reply(reinterpret_cast<const char *>(data), len);
         if (self->m_pendingReplies) {
             self->m_pendingReplies->push_back(std::move(reply));
-        } else if (self->m_replyCb) {
-            self->m_replyCb(reply);
         }
     }
 
@@ -110,8 +108,8 @@ struct TerminalBuffer::Impl {
         if (!self || !outSize) return false;
         outSize->rows = static_cast<uint16_t>(std::clamp(self->m_rows, 1, 65535));
         outSize->columns = static_cast<uint16_t>(std::clamp(self->m_cols, 1, 65535));
-        outSize->cell_width = 8;
-        outSize->cell_height = 18;
+        outSize->cell_width = static_cast<uint32_t>(std::clamp(self->m_cellPxW, 1, 512));
+        outSize->cell_height = static_cast<uint32_t>(std::clamp(self->m_cellPxH, 1, 512));
         return true;
     }
 
@@ -290,6 +288,35 @@ void TerminalBuffer::feed(const char *data, size_t len)
     }
 }
 
+void TerminalBuffer::setCellPixelSize(int cellPxW, int cellPxH)
+{
+    cellPxW = std::clamp(cellPxW, 1, 512);
+    cellPxH = std::clamp(cellPxH, 1, 512);
+    std::vector<std::string> pendingReplies;
+    ReplyCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_cellPxW == cellPxW && m_cellPxH == cellPxH) return;
+        m_cellPxW = cellPxW;
+        m_cellPxH = cellPxH;
+        if (m_impl->term) {
+            m_pendingReplies = &pendingReplies;
+            ghostty_terminal_resize(m_impl->term,
+                                    static_cast<uint16_t>(m_cols),
+                                    static_cast<uint16_t>(m_rows),
+                                    static_cast<uint32_t>(m_cellPxW),
+                                    static_cast<uint32_t>(m_cellPxH));
+            m_pendingReplies = nullptr;
+        }
+        cb = m_replyCb;
+    }
+    if (cb) {
+        for (const auto &r : pendingReplies) {
+            cb(r);
+        }
+    }
+}
+
 void TerminalBuffer::resize(int cols, int rows)
 {
     cols = std::clamp(cols, 2, 1000);
@@ -307,7 +334,8 @@ void TerminalBuffer::resize(int cols, int rows)
             ghostty_terminal_resize(m_impl->term,
                                     static_cast<uint16_t>(cols),
                                     static_cast<uint16_t>(rows),
-                                    8, 18);
+                                    static_cast<uint32_t>(m_cellPxW),
+                                    static_cast<uint32_t>(m_cellPxH));
             m_pendingReplies = nullptr;
         }
         m_hasFrozenSnapshot = false;
@@ -324,16 +352,28 @@ void TerminalBuffer::resize(int cols, int rows)
 
 void TerminalBuffer::clearScreenAndScrollback()
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_impl->term) {
-        static constexpr uint8_t kClearSeq[] = "\x1b[2J\x1b[3J\x1b[H";
-        ghostty_terminal_vt_write(m_impl->term, kClearSeq, sizeof(kClearSeq) - 1);
-        GhosttyTerminalScrollViewport bottom{};
-        bottom.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
-        ghostty_terminal_scroll_viewport(m_impl->term, bottom);
+    std::vector<std::string> pendingReplies;
+    ReplyCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_impl->term) {
+            static constexpr uint8_t kClearSeq[] = "\x1b[2J\x1b[3J\x1b[H";
+            m_pendingReplies = &pendingReplies;
+            ghostty_terminal_vt_write(m_impl->term, kClearSeq, sizeof(kClearSeq) - 1);
+            m_pendingReplies = nullptr;
+            GhosttyTerminalScrollViewport bottom{};
+            bottom.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+            ghostty_terminal_scroll_viewport(m_impl->term, bottom);
+        }
+        m_hasFrozenSnapshot = false;
+        m_cacheDirty = true;
+        cb = m_replyCb;
     }
-    m_hasFrozenSnapshot = false;
-    m_cacheDirty = true;
+    if (cb) {
+        for (const auto &r : pendingReplies) {
+            cb(r);
+        }
+    }
 }
 
 void TerminalBuffer::populateRowLocked(int rowIndex) const

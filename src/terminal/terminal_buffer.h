@@ -93,6 +93,7 @@ public:
     }
 
     void setDefaultColors(uint32_t fgRgb, uint32_t bgRgb);
+    void setCellPixelSize(int cellPxW, int cellPxH);
 
     void feed(const char *data, size_t len);
     void resize(int cols, int rows);
@@ -132,6 +133,8 @@ private:
     std::unique_ptr<Impl> m_impl;
     int m_cols = 80;
     int m_rows = 24;
+    int m_cellPxW = 8;
+    int m_cellPxH = 18;
     QString m_title = QStringLiteral("pwsh");
 
     bool m_syncOutput = false;

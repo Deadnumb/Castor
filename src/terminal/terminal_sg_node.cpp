@@ -41,14 +41,6 @@ public:
 
 namespace {
 
-struct GlyphVertex {
-    float x, y;
-    float u, v;
-    float fgR, fgG, fgB, fgA;
-    float bgR, bgG, bgB, bgA;
-    float mode;
-};
-
 const QSGGeometry::AttributeSet &glyphAttributeSet()
 {
     static QSGGeometry::Attribute attrs[] = {
@@ -58,7 +50,7 @@ const QSGGeometry::AttributeSet &glyphAttributeSet()
         QSGGeometry::Attribute::createWithAttributeType(3, 4, QSGGeometry::FloatType, QSGGeometry::UnknownAttribute),
         QSGGeometry::Attribute::createWithAttributeType(4, 1, QSGGeometry::FloatType, QSGGeometry::UnknownAttribute),
     };
-    static QSGGeometry::AttributeSet set = {5, sizeof(GlyphVertex), attrs};
+    static QSGGeometry::AttributeSet set = {5, sizeof(TerminalSGNode::GlyphVertex), attrs};
     return set;
 }
 
@@ -115,40 +107,17 @@ enum class ResolvedCursorShape : uint8_t {
     Bar,
 };
 
-template <typename SnapT>
-ResolvedCursorShape resolveCursorShape(const SnapT &snap, const QString &fallbackShape)
+ResolvedCursorShape resolveCursorShape(const TermRenderSnapshot &snap, const QString &fallbackShape)
 {
-    if constexpr (requires(const SnapT &s) { s.cursorStyle; }) {
-        switch (static_cast<uint8_t>(snap.cursorStyle)) {
-        case 1: return ResolvedCursorShape::Block;
-        case 2: return ResolvedCursorShape::Underline;
-        case 3: return ResolvedCursorShape::Bar;
-        default: break; // TermCursorStyle::Default (0) defers to user profile shape
-        }
+    switch (snap.cursorStyle) {
+    case TermCursorStyle::Block: return ResolvedCursorShape::Block;
+    case TermCursorStyle::Underline: return ResolvedCursorShape::Underline;
+    case TermCursorStyle::Bar: return ResolvedCursorShape::Bar;
+    case TermCursorStyle::Default: break;
     }
     if (fallbackShape == QLatin1String("bar")) return ResolvedCursorShape::Bar;
     if (fallbackShape == QLatin1String("underline")) return ResolvedCursorShape::Underline;
     return ResolvedCursorShape::Block;
-}
-
-template <typename SnapT>
-bool resolveCursorBlinkEnabled(const SnapT &snap)
-{
-    if constexpr (requires(const SnapT &s) { s.cursorBlink; }) {
-        return snap.cursorBlink;
-    }
-    return true;
-}
-
-template <typename CellT>
-QString extractCellGrapheme(const CellT &cell)
-{
-    if constexpr (requires(const CellT &c) { c.grapheme; }) {
-        if (!cell.grapheme.isEmpty()) {
-            return cell.grapheme;
-        }
-    }
-    return {};
 }
 
 float srgbLuma(float r, float g, float b) noexcept
@@ -397,10 +366,10 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
         return true;
     };
 
-    std::vector<QSGGeometry::ColoredPoint2D> bgVerts;
-    std::vector<uint32_t> bgIndices;
-    std::vector<GlyphVertex> glyphVerts;
-    std::vector<uint32_t> glyphIndices;
+    auto &bgVerts = m_bgVerts;
+    auto &bgIndices = m_bgIndices;
+    auto &glyphVerts = m_glyphVerts;
+    auto &glyphIndices = m_glyphIndices;
 
     bgVerts.reserve(256);
     bgIndices.reserve(384);
@@ -469,7 +438,7 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
     const uint32_t blockCursorFgArgb = (srgbLuma(curRf, curGf, curBf) > 0.50f) ? 0xFF0F1116u : 0xFFF8FAFCu;
 
     const ResolvedCursorShape cursorShape = resolveCursorShape(snap, state.cursorShape);
-    const bool cursorBlinkVisible = !resolveCursorBlinkEnabled(snap) || state.cursorBlinkOn;
+    const bool cursorBlinkVisible = !snap.cursorBlink || state.cursorBlinkOn;
     const float barCursorW = std::max(2.0f * invDpr, snapPx(2.0));
     const float ulCursorH = std::max(2.0f * invDpr, snapPx(2.0));
 
@@ -578,7 +547,7 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
                                static_cast<uint8_t>(fg & 0xFF), 200);
                 }
 
-                const QString grapheme = extractCellGrapheme(cell);
+                const QString &grapheme = cell.grapheme;
                 const bool hasGlyph = !(cell.attrs & TermCell::AttrHidden) &&
                                       (!grapheme.isEmpty() || (cell.codepoint != U' ' && cell.codepoint != 0));
                 if (hasGlyph) {

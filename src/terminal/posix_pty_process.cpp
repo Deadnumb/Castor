@@ -12,7 +12,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <mutex>
+
+extern char **environ;
 #include <poll.h>
 #include <string>
 #include <sys/ioctl.h>
@@ -85,17 +88,36 @@ public:
             ? workingDir.toUtf8()
             : QByteArray();
 
-        std::vector<std::pair<std::string, std::string>> envPairs;
-        envPairs.reserve(static_cast<size_t>(extraEnv.size()) + 4);
-        envPairs.emplace_back("TERM", "xterm-256color");
-        envPairs.emplace_back("COLORTERM", "truecolor");
-        envPairs.emplace_back("TERM_PROGRAM", "Castor");
-        envPairs.emplace_back("FORCE_COLOR", "1");
-        for (auto it = extraEnv.cbegin(); it != extraEnv.cend(); ++it) {
-            if (!it.key().isEmpty()) {
-                envPairs.emplace_back(it.key().toStdString(), it.value().toStdString());
+        // Build the complete child envp array BEFORE forkpty() so the child calls only async-signal-safe APIs.
+        std::map<std::string, std::string> envMap;
+        if (environ) {
+            for (char **ep = environ; *ep; ++ep) {
+                const char *eq = std::strchr(*ep, '=');
+                if (!eq || eq == *ep) continue;
+                envMap.emplace(std::string(*ep, static_cast<size_t>(eq - *ep)), std::string(eq + 1));
             }
         }
+        envMap["TERM"] = "xterm-256color";
+        envMap["COLORTERM"] = "truecolor";
+        envMap["TERM_PROGRAM"] = "Castor";
+        envMap["FORCE_COLOR"] = "1";
+        for (auto it = extraEnv.cbegin(); it != extraEnv.cend(); ++it) {
+            if (!it.key().isEmpty()) {
+                envMap[it.key().toStdString()] = it.value().toStdString();
+            }
+        }
+
+        std::vector<std::string> envStorage;
+        envStorage.reserve(envMap.size());
+        for (const auto &kv : envMap) {
+            envStorage.push_back(kv.first + "=" + kv.second);
+        }
+        std::vector<char *> envp;
+        envp.reserve(envStorage.size() + 1);
+        for (auto &entry : envStorage) {
+            envp.push_back(entry.data());
+        }
+        envp.push_back(nullptr);
 
         int masterFd = -1;
         const pid_t pid = ::forkpty(&masterFd, nullptr, nullptr, &ws);
@@ -109,15 +131,12 @@ public:
                     // Continue in inherited directory if chdir fails.
                 }
             }
-            for (const auto &kv : envPairs) {
-                ::setenv(kv.first.c_str(), kv.second.c_str(), 1);
-            }
             if (hasArgs) {
                 const char *argv[] = {"/bin/sh", "-lc", shellUtf8.constData(), nullptr};
-                ::execv("/bin/sh", const_cast<char *const *>(argv));
+                ::execve("/bin/sh", const_cast<char *const *>(argv), envp.data());
             } else {
                 const char *argv[] = {shellUtf8.constData(), "-l", nullptr};
-                ::execv(shellUtf8.constData(), const_cast<char *const *>(argv));
+                ::execve(shellUtf8.constData(), const_cast<char *const *>(argv), envp.data());
             }
             ::_exit(127);
         }
@@ -129,7 +148,7 @@ public:
         ::fcntl(masterFd, F_SETFD, FD_CLOEXEC);
 
         m_masterFd = masterFd;
-        m_childPid = pid;
+        m_childPid.store(pid, std::memory_order_release);
         m_running.store(true, std::memory_order_release);
         m_readerThread = std::thread(&PosixPtyProcess::readerLoop, this);
         return true;
@@ -192,9 +211,11 @@ public:
         m_stopping.store(true, std::memory_order_release);
         m_running.store(false, std::memory_order_release);
 
-        if (m_childPid > 0) {
-            ::kill(-m_childPid, SIGHUP);
-            ::kill(-m_childPid, SIGTERM);
+        // Join reader thread before signaling/reaping so m_childPid is never raced against PID recycling.
+        const pid_t livePid = m_childPid.load(std::memory_order_acquire);
+        if (livePid > 0) {
+            ::kill(-livePid, SIGHUP);
+            ::kill(-livePid, SIGTERM);
         }
 
         if (m_readerThread.joinable()) {
@@ -209,13 +230,13 @@ public:
             }
         }
 
-        if (m_childPid > 0) {
+        const pid_t remainingPid = m_childPid.exchange(-1, std::memory_order_acq_rel);
+        if (remainingPid > 0) {
             int status = 0;
-            if (::waitpid(m_childPid, &status, WNOHANG) == 0) {
-                ::kill(-m_childPid, SIGKILL);
-                ::waitpid(m_childPid, &status, 0);
+            if (::waitpid(remainingPid, &status, WNOHANG) == 0) {
+                ::kill(-remainingPid, SIGKILL);
+                ::waitpid(remainingPid, &status, 0);
             }
-            m_childPid = -1;
         }
     }
 
@@ -252,15 +273,15 @@ private:
         }
 
         int exitCode = 0;
-        if (m_childPid > 0) {
+        const pid_t reapPid = m_childPid.exchange(-1, std::memory_order_acq_rel);
+        if (reapPid > 0) {
             int status = 0;
-            if (::waitpid(m_childPid, &status, 0) > 0) {
+            if (::waitpid(reapPid, &status, 0) > 0) {
                 if (WIFEXITED(status)) {
                     exitCode = WEXITSTATUS(status);
                 } else if (WIFSIGNALED(status)) {
                     exitCode = 128 + WTERMSIG(status);
                 }
-                m_childPid = -1;
             }
         }
         m_running.store(false, std::memory_order_release);
@@ -270,7 +291,7 @@ private:
     }
 
     int m_masterFd = -1;
-    pid_t m_childPid = -1;
+    std::atomic<pid_t> m_childPid{-1};
     int m_cols = 80;
     int m_rows = 24;
     std::atomic<bool> m_running{false};

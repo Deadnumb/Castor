@@ -190,4 +190,5 @@ private:
     QTimer m_cursorTimer;
     QTimer m_startSettleTimer;
     bool m_ptyResizePending = false;
+    TermRenderSnapshot m_renderSnap;
 };

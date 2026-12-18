@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QUuid>
 #include <algorithm>
 #include <cwctype>
 #include <map>
@@ -157,6 +158,10 @@ std::vector<wchar_t> buildChildEnvironmentBlock(const QMap<QString, QString> &ex
     setVar(L"COLORTERM", L"truecolor");
     setVar(L"TERM_PROGRAM", L"Castor");
     setVar(L"FORCE_COLOR", L"1");
+    if (merged.find(L"WT_SESSION") == merged.end()) {
+        // Advertise modern ConPTY + OSC 10/11 capability to Windows CLI/TUI ecosystems (e.g. Codex, ratatui).
+        setVar(L"WT_SESSION", QUuid::createUuid().toString(QUuid::WithoutBraces).toStdWString());
+    }
 
     for (auto it = extraEnv.cbegin(); it != extraEnv.cend(); ++it) {
         if (!it.key().isEmpty()) {
@@ -241,6 +246,7 @@ bool ConPtyProcess::start(const QString &command,
         if (pipeInWrite != INVALID_HANDLE_VALUE) CloseHandle(pipeInWrite);
         if (pipeOutRead != INVALID_HANDLE_VALUE) CloseHandle(pipeOutRead);
         if (pipeOutWrite != INVALID_HANDLE_VALUE) CloseHandle(pipeOutWrite);
+        stop();
         return false;
     }
 
@@ -256,6 +262,7 @@ bool ConPtyProcess::start(const QString &command,
     if (FAILED(hr) || !hpc) {
         CloseHandle(pipeInWrite);
         CloseHandle(pipeOutRead);
+        stop();
         return false;
     }
 
@@ -270,6 +277,7 @@ bool ConPtyProcess::start(const QString &command,
         api.close(hpc);
         CloseHandle(pipeInWrite);
         CloseHandle(pipeOutRead);
+        stop();
         return false;
     }
 
@@ -280,8 +288,6 @@ bool ConPtyProcess::start(const QString &command,
     si.StartupInfo.hStdOutput = nullptr;
     si.StartupInfo.hStdError = nullptr;
     si.lpAttributeList = attrList;
-
-    SetConsoleCtrlHandler(nullptr, FALSE);
 
     std::vector<wchar_t> envBlock = buildChildEnvironmentBlock(extraEnv);
     const QString cmdLine = resolveDefaultShell(command);

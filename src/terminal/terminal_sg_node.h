@@ -7,11 +7,13 @@
 #include <QFont>
 #include <QImage>
 #include <QPoint>
+#include <QSGGeometry>
 #include <QSGNode>
 #include <QString>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 class GlyphAtlasMaterial;
 class QQuickWindow;
@@ -63,6 +65,14 @@ class TerminalSGNode final : public QSGNode {
 public:
     static constexpr int kInitialAtlasSize = 512;
     static constexpr int kMaxAtlasSize = 2048;
+
+    struct GlyphVertex {
+        float x, y;
+        float u, v;
+        float fgR, fgG, fgB, fgA;
+        float bgR, bgG, bgB, bgA;
+        float mode;
+    };
 
     TerminalSGNode();
     ~TerminalSGNode() override;
@@ -139,4 +149,10 @@ private:
     int m_shelfH = 0;
     bool m_atlasDirty = true;
     quint64 m_atlasGeneration = 0;
+
+    // Reused render-thread geometry buffers to avoid per-frame heap allocations at 120 Hz.
+    std::vector<QSGGeometry::ColoredPoint2D> m_bgVerts;
+    std::vector<uint32_t> m_bgIndices;
+    std::vector<GlyphVertex> m_glyphVerts;
+    std::vector<uint32_t> m_glyphIndices;
 };

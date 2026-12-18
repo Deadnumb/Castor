@@ -187,50 +187,22 @@ public:
                         continue;
                     }
                     const FLOAT layerY = std::round(colorRun->baselineOriginY + m_baselineDeltaY);
-                    ComPtr<IDWriteGlyphRunAnalysis> layerAnalysis;
-                    HRESULT lhr = m_factory->CreateGlyphRunAnalysis(
-                        &colorRun->glyphRun,
-                        1.0f,
-                        nullptr,
-                        DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                        colorRun->baselineOriginX,
-                        layerY,
-                        layerAnalysis.put());
-                    if (FAILED(lhr) || !layerAnalysis) {
-                        hasError = true;
-                        return S_OK;
-                    }
                     RECT lBounds{};
-                    lhr = layerAnalysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &lBounds);
-                    if (FAILED(lhr)) {
+                    std::vector<uint8_t> lRgb;
+                    bool lEmpty = false;
+                    if (!extractClearType3x1(&colorRun->glyphRun, colorRun->baselineOriginX, layerY, lBounds, lRgb, lEmpty)) {
                         hasError = true;
                         return S_OK;
                     }
-                    const int lw = lBounds.right - lBounds.left;
-                    const int lh = lBounds.bottom - lBounds.top;
-                    if (lw <= 0 || lh <= 0) {
+                    if (lEmpty) {
                         continue;
-                    }
-                    if (lw > 512 || lh > 512) {
-                        hasError = true;
-                        return S_OK;
                     }
                     ColorLayerBitmap layer;
                     layer.bounds = lBounds;
                     layer.color = (colorRun->paletteIndex == 0xFFFF)
                         ? DWRITE_COLOR_F{1.0f, 1.0f, 1.0f, 1.0f}
                         : colorRun->runColor;
-                    layer.rgb.resize(static_cast<size_t>(lw) * static_cast<size_t>(lh) * 3u);
-                    lhr = layerAnalysis->CreateAlphaTexture(
-                        DWRITE_TEXTURE_CLEARTYPE_3x1,
-                        &lBounds,
-                        layer.rgb.data(),
-                        static_cast<UINT32>(layer.rgb.size()));
-                    if (FAILED(lhr)) {
-                        hasError = true;
-                        return S_OK;
-                    }
+                    layer.rgb = std::move(lRgb);
                     colorLayers.push_back(std::move(layer));
                 }
                 if (colorLayers.empty()) {
@@ -245,6 +217,32 @@ public:
         }
 
         const FLOAT snappedY = std::round(baselineOriginY + m_baselineDeltaY);
+        RECT bounds{};
+        std::vector<uint8_t> rgb;
+        bool empty = false;
+        if (!extractClearType3x1(glyphRun, baselineOriginX, snappedY, bounds, rgb, empty)) {
+            hasError = true;
+            return S_OK;
+        }
+        if (empty) {
+            return S_OK;
+        }
+
+        ClearTypeRunBitmap bmp;
+        bmp.bounds = bounds;
+        bmp.rgb = std::move(rgb);
+        runs.push_back(std::move(bmp));
+        return S_OK;
+    }
+
+    bool extractClearType3x1(DWRITE_GLYPH_RUN const *glyphRun,
+                             FLOAT originX,
+                             FLOAT originY,
+                             RECT &outBounds,
+                             std::vector<uint8_t> &outRgb,
+                             bool &outEmpty) const
+    {
+        outEmpty = false;
         ComPtr<IDWriteGlyphRunAnalysis> analysis;
         HRESULT hr = m_factory->CreateGlyphRunAnalysis(
             glyphRun,
@@ -252,50 +250,33 @@ public:
             nullptr,
             DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC,
             DWRITE_MEASURING_MODE_NATURAL,
-            baselineOriginX,
-            snappedY,
+            originX,
+            originY,
             analysis.put());
         if (FAILED(hr) || !analysis) {
-            hasError = true;
-            return S_OK;
+            return false;
         }
-
-        RECT bounds{};
-        hr = analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
+        hr = analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &outBounds);
         if (FAILED(hr)) {
-            hasError = true;
-            return S_OK;
+            return false;
         }
-
-        const int w = bounds.right - bounds.left;
-        const int h = bounds.bottom - bounds.top;
+        const int w = outBounds.right - outBounds.left;
+        const int h = outBounds.bottom - outBounds.top;
         if (w <= 0 || h <= 0) {
-            return S_OK;
+            outEmpty = true;
+            return true;
         }
-
         // Guard against pathological giant bounds from corrupted fonts.
         if (w > 512 || h > 512) {
-            hasError = true;
-            return S_OK;
+            return false;
         }
-
-        const size_t bufBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 3u;
-        ClearTypeRunBitmap bmp;
-        bmp.bounds = bounds;
-        bmp.rgb.resize(bufBytes);
-
+        outRgb.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3u);
         hr = analysis->CreateAlphaTexture(
             DWRITE_TEXTURE_CLEARTYPE_3x1,
-            &bounds,
-            bmp.rgb.data(),
-            static_cast<UINT32>(bufBytes));
-        if (FAILED(hr)) {
-            hasError = true;
-            return S_OK;
-        }
-
-        runs.push_back(std::move(bmp));
-        return S_OK;
+            &outBounds,
+            outRgb.data(),
+            static_cast<UINT32>(outRgb.size()));
+        return SUCCEEDED(hr);
     }
 
     HRESULT STDMETHODCALLTYPE DrawUnderline(void *, FLOAT, FLOAT, DWRITE_UNDERLINE const *, IUnknown *) override
