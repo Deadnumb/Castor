@@ -1,14 +1,14 @@
 ## Summary
 
-<!-- Briefly describe the scope and motivation. Link related issues, e.g. Closes #1. -->
+<!-- Describe what changed and why. Link related issues with `Closes #<number>`. -->
 
-## Checks
+## Verification
 
 - [ ] `xmake lint` passes with 0 violations
 - [ ] `python -m unittest discover -s tests -p "test_*.py"` passes
-- [ ] Built and verified locally on Windows
+- [ ] Built and verified locally
 
 ## AI Assistance
 
 - [ ] No AI tools used
-- [ ] AI-assisted — I reviewed the diff and verified the changes locally
+- [ ] AI-assisted — I reviewed the full diff, kept scope focused, and verified the behavior locally

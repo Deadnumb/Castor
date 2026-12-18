@@ -1,0 +1,38 @@
+name: Feature Request
+description: Propose a concrete capability or UX improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Describe the current limitation or workflow gap objectively.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: List concrete, observable behaviors that define completion.
+      placeholder: |
+        - ...
+        - ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of Scope
+      description: Optional boundaries to keep the change focused.
+    validations:
+      required: false
+
+  - type: textarea
+    id: areas
+    attributes:
+      label: Relevant Areas
+      description: Optional pointers to related modules, schemas, or UI panels.
+    validations:
+      required: false

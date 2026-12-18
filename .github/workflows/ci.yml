@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    name: Lint & Schema Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run repository guardrails
+        run: python tests/lint_repo.py
+
+      - name: Run schema and linter unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  pr-title:
+    name: Conventional PR Title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          title = os.environ.get("PR_TITLE", "").strip()
+          pattern = re.compile(
+              r"^(feat|fix|refactor|docs|chore|test|perf|ci|build|style)"
+              r"(\([a-z0-9._/-]+\))?!?: .+"
+          )
+          if not pattern.match(title):
+              print(f"Invalid pull request title: {title!r}")
+              print("Use Conventional Commits format, e.g. 'feat(git): add diff tab' or 'fix(terminal): preserve selection'.")
+              sys.exit(1)
+          print(f"Valid Conventional Commits title: {title}")
+          PY
