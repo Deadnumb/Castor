@@ -80,6 +80,72 @@ target("castor")
         if os.isfile(qttest_dll) and not os.isfile(path.join(targetdir, "Qt6Test.dll")) then
             os.cp(qttest_dll, targetdir)
         end
+
+        -- Generate Qt QML type metadata and .qmlls.ini for IDE QML language servers.
+        local exe_ext = is_host("windows") and ".exe" or ""
+        local moc = path.join(qt_dir, "bin", "moc" .. exe_ext)
+        local registrar = path.join(qt_dir, "bin", "qmltyperegistrar" .. exe_ext)
+        if os.isfile(moc) and os.isfile(registrar) then
+            local proj_dir = os.projectdir()
+            local qml_build_dir = path.join(proj_dir, "build", "qml")
+            local mod_dir = path.join(qml_build_dir, "Castor")
+            os.mkdir(mod_dir)
+
+            local term_hdr = path.join(proj_dir, "src", "terminal", "terminal_item.h")
+            local moc_cpp = path.join(mod_dir, "moc_terminal_item.cpp")
+            local moc_json = moc_cpp .. ".json"
+            local qmltypes = path.join(mod_dir, "castor.qmltypes")
+            local reg_cpp = path.join(mod_dir, "castor_qmltyperegistrations.cpp")
+
+            if not os.isfile(qmltypes) or os.mtime(term_hdr) > os.mtime(qmltypes) then
+                os.execv(moc, {
+                    "--output-json",
+                    "-I", path.join(qt_dir, "include"),
+                    "-I", path.join(qt_dir, "include", "QtCore"),
+                    "-I", path.join(qt_dir, "include", "QtGui"),
+                    "-I", path.join(qt_dir, "include", "QtQml"),
+                    "-I", path.join(qt_dir, "include", "QtQuick"),
+                    "-I", path.join(proj_dir, "src"),
+                    "-o", moc_cpp,
+                    term_hdr
+                })
+                local reg_args = {
+                    "--generate-qmltypes=" .. qmltypes,
+                    "--import-name=Castor",
+                    "--major-version=1",
+                    "--minor-version=0",
+                    "-o", reg_cpp
+                }
+                local foreign = {}
+                for _, meta_name in ipairs({"qt6quick_metatypes.json", "qt6core_metatypes.json"}) do
+                    local mp = path.join(qt_dir, "metatypes", meta_name)
+                    if os.isfile(mp) then
+                        table.insert(foreign, mp)
+                    end
+                end
+                if #foreign > 0 then
+                    table.insert(reg_args, "--foreign-types=" .. table.concat(foreign, ","))
+                end
+                table.insert(reg_args, moc_json)
+                os.execv(registrar, reg_args)
+            end
+
+            io.writefile(path.join(mod_dir, "qmldir"),
+                "module Castor\n" ..
+                "typeinfo castor.qmltypes\n" ..
+                "singleton Theme 1.0 ../../../resources/qml/Theme.qml\n")
+
+            local sep = is_host("windows") and ";" or ":"
+            local qt_qml = path.join(qt_dir, "qml"):gsub("\\", "/")
+            local build_qml_slash = qml_build_dir:gsub("\\", "/")
+            local doc_dir = path.join(qt_dir, "doc"):gsub("\\", "/")
+            io.writefile(path.join(proj_dir, ".qmlls.ini"),
+                "[General]\n" ..
+                "buildDir=" .. build_qml_slash .. "\n" ..
+                "importPaths=" .. qt_qml .. sep .. build_qml_slash .. "\n" ..
+                "docDir=" .. doc_dir .. "\n" ..
+                "no-cmake-calls=true\n")
+        end
     end)
 target_end()
 

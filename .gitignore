@@ -2,6 +2,7 @@
 /build/
 /.xmake/
 compile_commands.json
+**/.qmlls.ini
 tests/flaui-probe/bin/
 tests/flaui-probe/obj/
 *.obj

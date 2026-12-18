@@ -7,6 +7,7 @@
 #include <QFont>
 #include <QQuickItem>
 #include <QTimer>
+#include <QtQml/qqmlregistration.h>
 #include <atomic>
 #include <memory>
 
@@ -25,6 +26,7 @@
  */
 class TerminalItem : public QQuickItem {
     Q_OBJECT
+    QML_NAMED_ELEMENT(CastorTerminal)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(int rows READ rows NOTIFY gridSizeChanged)
