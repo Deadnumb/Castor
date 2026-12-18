@@ -26,11 +26,14 @@ target("castor")
     add_files("src/core/workspace_layout.h", "src/core/workspace_layout.cpp")
     add_files("src/runtime/agent_runtime.h", "src/runtime/agent_runtime.cpp")
     add_files("src/platform/win_acrylic.h", "src/platform/win_acrylic.cpp")
+    add_files("src/platform/qt_glyph_rasterizer.h", "src/platform/qt_glyph_rasterizer.cpp")
     add_files("src/terminal/pty_process.h")
+    add_files("src/terminal/glyph_rasterizer.h")
     if is_plat("windows") then
+        add_files("src/platform/win_dwrite_rasterizer.h", "src/platform/win_dwrite_rasterizer.cpp")
         add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
         add_files("resources/castor.rc")
-        add_syslinks("dwmapi", "psapi", "user32", "gdi32", "kernel32", "ole32")
+        add_syslinks("dwmapi", "dwrite", "psapi", "user32", "gdi32", "kernel32", "ole32")
     else
         add_files("src/terminal/posix_pty_process.cpp")
         if is_plat("linux") then
