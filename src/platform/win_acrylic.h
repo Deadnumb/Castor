@@ -56,6 +56,8 @@ signals:
 
 private:
     void applyDwmAttributes();
+    void updateDwmBorderColor();
+    void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
     bool isPointInInteractiveControl(int logicalX, int logicalY) const;

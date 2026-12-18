@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -70,11 +72,52 @@ QString iconForTab(const QString &kind, const QString &filePath)
     return QStringLiteral("code");
 }
 
+QString detectPlatformDefaultUiFont()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("Microsoft YaHei UI");
+#else
+    const QString fam = QGuiApplication::font().family().trimmed();
+    return fam.isEmpty() ? QStringLiteral("Sans Serif") : fam;
+#endif
+}
+
+QStringList collectAvailableUiFonts()
+{
+    QStringList result;
+    result.append(QString()); // Empty string represents the system default font.
+
+    const QStringList candidates = {
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Segoe UI Variable Text"),
+        QStringLiteral("Segoe UI"),
+        QStringLiteral("PingFang SC"),
+        QStringLiteral("Noto Sans CJK SC"),
+        QStringLiteral("Sarasa UI SC"),
+        QStringLiteral("MiSans"),
+        QStringLiteral("HarmonyOS Sans SC"),
+        QStringLiteral("DengXian"),
+        QStringLiteral("SimHei"),
+    };
+    const QStringList installed = QFontDatabase::families();
+    for (const QString &cand : candidates) {
+        for (const QString &fam : installed) {
+            if (fam.compare(cand, Qt::CaseInsensitive) == 0 && !result.contains(fam)) {
+                result.append(fam);
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 WorkspaceLayoutStore::WorkspaceLayoutStore(const QString &dataDir, QObject *parent)
     : QObject(parent)
     , m_dataDir(dataDir)
+    , m_defaultUiFont(detectPlatformDefaultUiFont())
+    , m_availableUiFonts(collectAvailableUiFonts())
 {
     loadOrInit();
 }
@@ -103,6 +146,7 @@ void WorkspaceLayoutStore::loadOrInit()
             const QJsonObject obj = doc.object();
             m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString(QStringLiteral("light")));
             m_terminalTheme = normalizeTerminalTheme(obj.value(QStringLiteral("terminalTheme")).toString(QStringLiteral("dark")));
+            m_uiFont = obj.value(QStringLiteral("uiFont")).toString().trimmed();
             m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
             m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
             m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(true);
@@ -136,6 +180,7 @@ void WorkspaceLayoutStore::saveNow()
     obj.insert(QStringLiteral("version"), 2);
     obj.insert(QStringLiteral("skin"), m_skin);
     obj.insert(QStringLiteral("terminalTheme"), m_terminalTheme);
+    obj.insert(QStringLiteral("uiFont"), m_uiFont);
     obj.insert(QStringLiteral("uiScale"), m_uiScale);
     obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
     obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
@@ -168,6 +213,29 @@ void WorkspaceLayoutStore::setTerminalTheme(const QString &theme)
     m_terminalTheme = norm;
     saveNow();
     emit terminalThemeChanged();
+}
+
+void WorkspaceLayoutStore::setUiFont(const QString &font)
+{
+    const QString trimmed = font.trimmed();
+    if (m_uiFont == trimmed) return;
+    m_uiFont = trimmed;
+    saveNow();
+    emit uiFontChanged();
+}
+
+QString WorkspaceLayoutStore::resolvedUiFont() const
+{
+    const QString wanted = m_uiFont.trimmed();
+    if (!wanted.isEmpty()) {
+        const QStringList installed = QFontDatabase::families();
+        for (const QString &fam : installed) {
+            if (fam.compare(wanted, Qt::CaseInsensitive) == 0) {
+                return fam;
+            }
+        }
+    }
+    return m_defaultUiFont;
 }
 
 void WorkspaceLayoutStore::cycleSkin()

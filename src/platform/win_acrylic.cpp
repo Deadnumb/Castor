@@ -104,11 +104,7 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
     connect(window, &QWindow::windowStateChanged, this, &WinAcrylicController::syncMaximizedState);
     connect(window, &QWindow::activeChanged, this, [this]() {
         if (!m_window) return;
-        const bool active = m_window->isActive();
-        if (m_windowActive != active) {
-            m_windowActive = active;
-            emit windowActiveChanged();
-        }
+        setWindowActiveState(m_window->isActive());
     });
 
 #ifdef Q_OS_WIN
@@ -150,10 +146,30 @@ void WinAcrylicController::applyDwmAttributes()
     const DWORD backdropType = DWMSBT_TRANSIENTWINDOW;
     DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
 
-    // Native Win11 DWM rounded border color
-    const COLORREF borderColor = m_darkMode ? RGB(0x28, 0x2E, 0x3A) : RGB(0xD4, 0xD9, 0xE2);
+    updateDwmBorderColor();
+#endif
+}
+
+void WinAcrylicController::updateDwmBorderColor()
+{
+#ifdef Q_OS_WIN
+    HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
+    if (!hwnd) return;
+
+    // Subtle border contrast adjustment between focused and inactive window states.
+    const COLORREF borderColor = m_darkMode
+        ? (m_windowActive ? RGB(0x36, 0x3F, 0x50) : RGB(0x1E, 0x23, 0x2D))
+        : (m_windowActive ? RGB(0xC6, 0xCC, 0xD8) : RGB(0xDC, 0xE0, 0xE8));
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 #endif
+}
+
+void WinAcrylicController::setWindowActiveState(bool active)
+{
+    if (m_windowActive == active) return;
+    m_windowActive = active;
+    updateDwmBorderColor();
+    emit windowActiveChanged();
 }
 
 void WinAcrylicController::setDarkMode(bool dark)
@@ -422,6 +438,12 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
         }
 
         // Let QML handle titlebar buttons and drag cleanly via startSystemMove()
+        break;
+    }
+
+    case WM_ACTIVATE: {
+        const bool active = LOWORD(msg->wParam) != WA_INACTIVE;
+        setWindowActiveState(active);
         break;
     }
 

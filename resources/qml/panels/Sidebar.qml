@@ -769,7 +769,35 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
-                        text: "字体"
+                        text: "界面字体"
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
+                        color: Theme.textSecondary
+                        renderType: Text.NativeRendering
+                    }
+                    Item { Layout.fillWidth: true }
+                    CastorButton {
+                        objectName: "btn_cycle_ui_font"
+                        accessibleName: "Cycle UI Font"
+                        text: layoutStore.uiFont.length === 0
+                              ? "默认"
+                              : (layoutStore.uiFont.length > 14 ? layoutStore.uiFont.slice(0, 13) + "…" : layoutStore.uiFont)
+                        variant: "surface"
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        onClicked: {
+                            const list = layoutStore.availableUiFonts
+                            if (list.length > 0) {
+                                const idx = list.indexOf(layoutStore.uiFont)
+                                layoutStore.uiFont = list[(idx + 1) % list.length]
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: "终端字体"
                         font.family: Theme.uiFont
                         font.pixelSize: Theme.fontXs
                         color: Theme.textSecondary
@@ -778,6 +806,7 @@ Rectangle {
                     Item { Layout.fillWidth: true }
                     CastorButton {
                         objectName: "btn_cycle_font"
+                        accessibleName: "Cycle Terminal Font"
                         text: terminalPrefs.fontFamily.slice(0, 14)
                         variant: "surface"
                         implicitHeight: Math.round(24 * Theme.uiScale)

@@ -333,6 +333,10 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertValid(schema, dict(empty_layout, skin="light", rightSidebarOpen=True, terminalTheme="dark"))
         self.assertValid(schema, dict(nested_layout, terminalTheme="follow"))
 
+        # Optional uiFont property validates for both system default ("") and named font families
+        self.assertValid(schema, dict(empty_layout, uiFont=""))
+        self.assertValid(schema, dict(nested_layout, uiFont="Segoe UI"))
+
     def test_workspace_layout_rejects_v1_and_invalid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")
 
@@ -395,6 +399,11 @@ class TestCastorSchemas(unittest.TestCase):
         # Unknown terminalTheme
         bad_term_theme = dict(bad_scale, uiScale=1.0, terminalTheme="light")
         self.assertInvalid(schema, bad_term_theme)
+
+        # Non-string uiFont values must fail validation
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=123))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=None))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, uiFont=["Segoe UI"]))
 
     def test_projects_schema_valid_and_invalid_payloads(self) -> None:
         schema = load_schema("projects.schema.json")

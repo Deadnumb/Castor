@@ -152,8 +152,10 @@ int main(int argc, char *argv[])
         qputenv("CASTOR_DATA_DIR", dataDir.toUtf8());
     }
 
+#ifdef Q_OS_WIN
     // Configure GPU Scene Graph on D3D11 with 8-bit alpha channel for Win11 DWM Acrylic
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#endif
 
     QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
     fmt.setAlphaBufferSize(8);
@@ -171,12 +173,6 @@ int main(int argc, char *argv[])
     app.setOrganizationName(QStringLiteral("Castor"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/castor.png")));
 
-    QFont uiFont(QStringLiteral("Microsoft YaHei UI"));
-    uiFont.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Segoe UI")});
-    uiFont.setPixelSize(14);
-    uiFont.setHintingPreference(QFont::PreferFullHinting);
-    app.setFont(uiFont);
-
     qmlRegisterType<TerminalItem>("Castor", 1, 0, "CastorTerminal");
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/Theme.qml")), "Castor", 1, 0, "Theme");
 
@@ -184,6 +180,30 @@ int main(int argc, char *argv[])
     AgentBridge agentBridge(dataDir);
     TerminalProfile terminalPrefs(dataDir);
     WorkspaceLayoutStore layoutStore(dataDir);
+
+    auto applyAppUiFont = [&app, &layoutStore]() {
+        const QString primary = layoutStore.resolvedUiFont();
+        QFont uiFont(primary);
+        QStringList families{primary};
+#ifdef Q_OS_WIN
+        const QStringList fallbacks = {
+            QStringLiteral("Microsoft YaHei UI"),
+            QStringLiteral("Segoe UI Variable Text"),
+            QStringLiteral("Segoe UI"),
+        };
+        for (const QString &fb : fallbacks) {
+            if (!families.contains(fb, Qt::CaseInsensitive)) {
+                families.append(fb);
+            }
+        }
+#endif
+        uiFont.setFamilies(families);
+        uiFont.setPixelSize(14);
+        uiFont.setHintingPreference(QFont::PreferFullHinting);
+        app.setFont(uiFont);
+    };
+    applyAppUiFont();
+    QObject::connect(&layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app, applyAppUiFont);
     QObject::connect(&acrylic, &WinAcrylicController::zoomRequested, &layoutStore, &WorkspaceLayoutStore::adjustZoom);
 
     if (!openDir.isEmpty() && QDir(openDir).exists()) {

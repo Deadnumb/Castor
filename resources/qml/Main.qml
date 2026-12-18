@@ -47,6 +47,8 @@ Window {
         Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
                               ? layoutStore.terminalTheme : "dark"
         Theme.uiScale = layoutStore.uiScale
+        Theme.uiFont = layoutStore.resolvedUiFont
+        Theme.windowActive = acrylic.windowActive
         acrylic.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
     }
@@ -265,6 +267,7 @@ Window {
     Connections {
         target: layoutStore
         function onSkinChanged() { mainWindow.syncSkinState() }
+        function onUiFontChanged() { Theme.uiFont = layoutStore.resolvedUiFont }
         function onUiScaleChanged() {
             Theme.uiScale = layoutStore.uiScale
             mainWindow.schedulePaneSync()
@@ -272,6 +275,11 @@ Window {
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
+    }
+
+    Connections {
+        target: acrylic
+        function onWindowActiveChanged() { Theme.windowActive = acrylic.windowActive }
     }
 
     Connections {

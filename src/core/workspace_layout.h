@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -12,6 +13,9 @@ class WorkspaceLayoutStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString skin READ skin WRITE setSkin NOTIFY skinChanged)
     Q_PROPERTY(QString terminalTheme READ terminalTheme WRITE setTerminalTheme NOTIFY terminalThemeChanged)
+    Q_PROPERTY(QString uiFont READ uiFont WRITE setUiFont NOTIFY uiFontChanged)
+    Q_PROPERTY(QString resolvedUiFont READ resolvedUiFont NOTIFY uiFontChanged)
+    Q_PROPERTY(QStringList availableUiFonts READ availableUiFonts CONSTANT)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarChanged)
     Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
@@ -31,6 +35,11 @@ public:
 
     QString terminalTheme() const { return m_terminalTheme; }
     void setTerminalTheme(const QString &theme);
+
+    QString uiFont() const { return m_uiFont; }
+    void setUiFont(const QString &font);
+    QString resolvedUiFont() const;
+    QStringList availableUiFonts() const { return m_availableUiFonts; }
 
     double uiScale() const { return m_uiScale; }
     void setUiScale(double scale);
@@ -81,6 +90,7 @@ public:
 signals:
     void skinChanged();
     void terminalThemeChanged();
+    void uiFontChanged();
     void uiScaleChanged();
     void sidebarChanged();
     void allTabsChanged();
@@ -109,6 +119,9 @@ private:
     QString m_dataDir;
     QString m_skin = QStringLiteral("light");
     QString m_terminalTheme = QStringLiteral("dark");
+    QString m_uiFont;
+    QString m_defaultUiFont;
+    QStringList m_availableUiFonts;
     double m_uiScale = 1.0;
     bool m_sidebarCollapsed = false;
     bool m_rightSidebarOpen = true;
