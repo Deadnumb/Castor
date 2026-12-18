@@ -1,11 +1,7 @@
 #include "terminal_sg_node.h"
 
 #include <QByteArray>
-#include <QFontMetricsF>
 #include <QMatrix4x4>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPen>
 #include <QQuickWindow>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
@@ -48,7 +44,9 @@ namespace {
 struct GlyphVertex {
     float x, y;
     float u, v;
-    float r, g, b, a;
+    float fgR, fgG, fgB, fgA;
+    float bgR, bgG, bgB, bgA;
+    float mode;
 };
 
 const QSGGeometry::AttributeSet &glyphAttributeSet()
@@ -57,13 +55,16 @@ const QSGGeometry::AttributeSet &glyphAttributeSet()
         QSGGeometry::Attribute::createWithAttributeType(0, 2, QSGGeometry::FloatType, QSGGeometry::PositionAttribute),
         QSGGeometry::Attribute::createWithAttributeType(1, 2, QSGGeometry::FloatType, QSGGeometry::TexCoordAttribute),
         QSGGeometry::Attribute::createWithAttributeType(2, 4, QSGGeometry::FloatType, QSGGeometry::ColorAttribute),
+        QSGGeometry::Attribute::createWithAttributeType(3, 4, QSGGeometry::FloatType, QSGGeometry::UnknownAttribute),
+        QSGGeometry::Attribute::createWithAttributeType(4, 1, QSGGeometry::FloatType, QSGGeometry::UnknownAttribute),
     };
-    static QSGGeometry::AttributeSet set = {3, sizeof(GlyphVertex), attrs};
+    static QSGGeometry::AttributeSet set = {5, sizeof(GlyphVertex), attrs};
     return set;
 }
 
 /**
- * Custom RHI shader for alpha-tinted terminal glyph quads.
+ * Custom RHI shader for terminal glyph quads supporting grayscale masks,
+ * ClearType 3x1 RGB LCD subpixel blending, and full-color emoji glyphs.
  *
  * Uniform block layout (std140):
  *   offset  0 (64 B): combined model-view-projection matrix (mat4)
@@ -108,6 +109,53 @@ public:
     }
 };
 
+enum class ResolvedCursorShape : uint8_t {
+    Block,
+    Underline,
+    Bar,
+};
+
+template <typename SnapT>
+ResolvedCursorShape resolveCursorShape(const SnapT &snap, const QString &fallbackShape)
+{
+    if constexpr (requires(const SnapT &s) { s.cursorStyle; }) {
+        switch (static_cast<uint8_t>(snap.cursorStyle)) {
+        case 1: return ResolvedCursorShape::Block;
+        case 2: return ResolvedCursorShape::Underline;
+        case 3: return ResolvedCursorShape::Bar;
+        default: break; // TermCursorStyle::Default (0) defers to user profile shape
+        }
+    }
+    if (fallbackShape == QLatin1String("bar")) return ResolvedCursorShape::Bar;
+    if (fallbackShape == QLatin1String("underline")) return ResolvedCursorShape::Underline;
+    return ResolvedCursorShape::Block;
+}
+
+template <typename SnapT>
+bool resolveCursorBlinkEnabled(const SnapT &snap)
+{
+    if constexpr (requires(const SnapT &s) { s.cursorBlink; }) {
+        return snap.cursorBlink;
+    }
+    return true;
+}
+
+template <typename CellT>
+QString extractCellGrapheme(const CellT &cell)
+{
+    if constexpr (requires(const CellT &c) { c.grapheme; }) {
+        if (!cell.grapheme.isEmpty()) {
+            return cell.grapheme;
+        }
+    }
+    return {};
+}
+
+float srgbLuma(float r, float g, float b) noexcept
+{
+    return 0.299f * r + 0.587f * g + 0.114f * b;
+}
+
 } // namespace
 
 QSGMaterialShader *GlyphAtlasMaterial::createShader(QSGRendererInterface::RenderMode) const
@@ -116,6 +164,7 @@ QSGMaterialShader *GlyphAtlasMaterial::createShader(QSGRendererInterface::Render
 }
 
 TerminalSGNode::TerminalSGNode()
+    : m_rasterizer(GlyphRasterizer::createPlatformRasterizer())
 {
     m_bgNode = new QSGGeometryNode();
     auto *bgGeom = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0, 0, QSGGeometry::UnsignedIntType);
@@ -150,7 +199,7 @@ void TerminalSGNode::ensureAtlasParams(const QString &family, int fontPx, int fo
 {
     if (m_cachedFamily != family || m_cachedFontPx != fontPx || m_cachedFontWeight != fontWeight ||
         std::abs(m_cachedDpr - dpr) > 0.01 || std::abs(m_cachedCellW - cellW) > 0.01 ||
-        std::abs(m_cachedCellH - cellH) > 0.01) {
+        std::abs(m_cachedCellH - cellH) > 0.01 || std::abs(m_cachedBaseline - baseline) > 0.01) {
         resetAtlas(family, fontPx, fontWeight, dpr, cellW, cellH, baseline);
     }
 }
@@ -166,172 +215,138 @@ void TerminalSGNode::resetAtlas(const QString &family, int fontPx, int fontWeigh
     m_cachedCellH = cellH;
     m_cachedBaseline = baseline;
 
-    m_atlasImage = QImage(kAtlasSize, kAtlasSize, QImage::Format_RGBA8888_Premultiplied);
+    if (m_rasterizer) {
+        m_rasterizer->configure(m_cachedFamily, m_cachedFontPx, m_cachedFontWeight,
+                                m_cachedDpr, m_cachedCellW, m_cachedCellH, m_cachedBaseline);
+    }
+
+    m_atlasSize = kInitialAtlasSize;
+    m_atlasImage = QImage(m_atlasSize, m_atlasSize, QImage::Format_RGBA8888_Premultiplied);
     m_atlasImage.fill(Qt::transparent);
     m_entries.clear();
     m_penX = 1;
     m_penY = 1;
     m_shelfH = 0;
     m_atlasDirty = true;
+    ++m_atlasGeneration;
 }
 
-bool TerminalSGNode::isProceduralPowerline(char32_t cp) noexcept
+void TerminalSGNode::growAtlas(int targetSize)
 {
-    return cp >= 0xE0B0 && cp <= 0xE0B7;
-}
-
-bool TerminalSGNode::isNerdFontPua(char32_t cp) noexcept
-{
-    return (cp >= 0xE000 && cp <= 0xF8FF) || (cp >= 0xF0000 && cp <= 0xFFFFD);
-}
-
-void TerminalSGNode::drawProceduralPowerline(QPainter &painter, char32_t cp, qreal x, qreal y, qreal w, qreal h)
-{
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    const qreal midY = y + h * 0.5;
-    const qreal strokeW = std::max<qreal>(1.0, w * 0.12);
-
-    switch (cp) {
-    case 0xE0B0: // Right solid triangle
-        path.moveTo(x, y);
-        path.lineTo(x + w, midY);
-        path.lineTo(x, y + h);
-        path.closeSubpath();
-        painter.fillPath(path, Qt::white);
-        break;
-    case 0xE0B1: // Right thin chevron
-        path.moveTo(x + w * 0.12, y);
-        path.lineTo(x + w * 0.88, midY);
-        path.lineTo(x + w * 0.12, y + h);
-        painter.strokePath(path, QPen(Qt::white, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        break;
-    case 0xE0B2: // Left solid triangle
-        path.moveTo(x + w, y);
-        path.lineTo(x, midY);
-        path.lineTo(x + w, y + h);
-        path.closeSubpath();
-        painter.fillPath(path, Qt::white);
-        break;
-    case 0xE0B3: // Left thin chevron
-        path.moveTo(x + w * 0.88, y);
-        path.lineTo(x + w * 0.12, midY);
-        path.lineTo(x + w * 0.88, y + h);
-        painter.strokePath(path, QPen(Qt::white, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        break;
-    case 0xE0B4: // Right half circle (pill cap)
-        path.moveTo(x, y);
-        path.arcTo(QRectF(x - w, y, w * 2.0, h), 90.0, -180.0);
-        path.closeSubpath();
-        painter.fillPath(path, Qt::white);
-        break;
-    case 0xE0B5: // Right half circle outline
-        path.arcMoveTo(QRectF(x - w + strokeW, y + strokeW * 0.5, (w - strokeW) * 2.0, h - strokeW), 90.0);
-        path.arcTo(QRectF(x - w + strokeW, y + strokeW * 0.5, (w - strokeW) * 2.0, h - strokeW), 90.0, -180.0);
-        painter.strokePath(path, QPen(Qt::white, strokeW));
-        break;
-    case 0xE0B6: // Left half circle (pill start)
-        path.moveTo(x + w, y);
-        path.arcTo(QRectF(x, y, w * 2.0, h), 90.0, 180.0);
-        path.closeSubpath();
-        painter.fillPath(path, Qt::white);
-        break;
-    case 0xE0B7: // Left half circle outline
-        path.arcMoveTo(QRectF(x + strokeW * 0.5, y + strokeW * 0.5, (w - strokeW * 0.5) * 2.0, h - strokeW), 90.0);
-        path.arcTo(QRectF(x + strokeW * 0.5, y + strokeW * 0.5, (w - strokeW * 0.5) * 2.0, h - strokeW), 90.0, 180.0);
-        painter.strokePath(path, QPen(Qt::white, strokeW));
-        break;
-    default:
-        break;
+    const int clampedSize = std::min(kMaxAtlasSize, std::max(m_atlasSize, targetSize));
+    if (clampedSize <= m_atlasSize) {
+        return;
     }
-    painter.restore();
+
+    QImage grown(clampedSize, clampedSize, QImage::Format_RGBA8888_Premultiplied);
+    grown.fill(Qt::transparent);
+
+    const size_t rowBytes = static_cast<size_t>(m_atlasSize) * 4u;
+    for (int y = 0; y < m_atlasSize; ++y) {
+        std::memcpy(grown.scanLine(y), m_atlasImage.constScanLine(y), rowBytes);
+    }
+
+    const float uvScale = static_cast<float>(m_atlasSize) / static_cast<float>(clampedSize);
+    for (auto &kv : m_entries) {
+        kv.second.u0 *= uvScale;
+        kv.second.v0 *= uvScale;
+        kv.second.u1 *= uvScale;
+        kv.second.v1 *= uvScale;
+    }
+
+    m_atlasImage = std::move(grown);
+    m_atlasSize = clampedSize;
+    m_atlasDirty = true;
+    ++m_atlasGeneration;
 }
 
-const TerminalSGNode::GlyphEntry &TerminalSGNode::getOrRasterize(char32_t cp, bool bold, bool italic, int cellSpan)
+void TerminalSGNode::blitToAtlas(const QImage &src, int dstX, int dstY)
+{
+    QImage aligned = src;
+    if (aligned.format() != QImage::Format_RGBA8888_Premultiplied &&
+        aligned.format() != QImage::Format_RGBA8888) {
+        aligned = aligned.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    }
+
+    const int copyW = std::min(aligned.width(), m_atlasSize - dstX);
+    const int copyH = std::min(aligned.height(), m_atlasSize - dstY);
+    if (copyW <= 0 || copyH <= 0) {
+        return;
+    }
+
+    const size_t rowBytes = static_cast<size_t>(copyW) * 4u;
+    for (int y = 0; y < copyH; ++y) {
+        std::memcpy(m_atlasImage.scanLine(dstY + y) + static_cast<size_t>(dstX) * 4u,
+                    aligned.constScanLine(y),
+                    rowBytes);
+    }
+}
+
+const TerminalSGNode::GlyphEntry &TerminalSGNode::getOrRasterize(
+    const QString &grapheme, char32_t cp, bool bold, bool italic, int cellSpan)
 {
     const uint8_t style = (bold ? 1u : 0u) | (italic ? 2u : 0u) | (cellSpan == 2 ? 4u : 0u);
-    const GlyphKey key{cp, style};
+    const GlyphKey key{cp, style, grapheme};
     const auto it = m_entries.find(key);
     if (it != m_entries.end()) {
         return it->second;
     }
 
-    const bool procedural = isProceduralPowerline(cp);
-    const bool nerdPua = !procedural && isNerdFontPua(cp);
-    const qreal cellPhysW = m_cachedCellW * cellSpan * m_cachedDpr;
-    const qreal cellPhysH = m_cachedCellH * m_cachedDpr;
+    const QString text = grapheme.isEmpty() ? QString::fromUcs4(&cp, 1) : grapheme;
+    const GlyphRasterResult res = m_rasterizer
+        ? m_rasterizer->rasterize(text, cp, bold, italic, cellSpan)
+        : GlyphRasterResult{};
 
-    const int gw = procedural
-        ? std::max(1, static_cast<int>(std::lround(cellPhysW)))
-        : std::max(1, static_cast<int>(std::ceil(cellPhysW)) + 2);
-    const int gh = procedural
-        ? std::max(1, static_cast<int>(std::lround(cellPhysH)))
-        : std::max(1, static_cast<int>(std::ceil(cellPhysH)) + 2);
+    if (res.width <= 0 || res.height <= 0 || res.image.isNull()) {
+        GlyphEntry emptyEntry;
+        emptyEntry.empty = true;
+        return m_entries.emplace(key, emptyEntry).first->second;
+    }
 
-    if (m_penX + gw + 1 >= kAtlasSize) {
+    const int gw = std::min(res.width, kMaxAtlasSize - 2);
+    const int gh = std::min(res.height, kMaxAtlasSize - 2);
+
+    if (m_penX + gw + 1 >= m_atlasSize) {
         m_penX = 1;
         m_penY += m_shelfH + 1;
         m_shelfH = 0;
     }
-    if (m_penY + gh + 1 >= kAtlasSize) {
-        // Evict the atlas on shelf exhaustion; subsequent misses re-pack on demand.
+
+    while ((m_penY + gh + 1 >= m_atlasSize || m_penX + gw + 1 >= m_atlasSize) &&
+           m_atlasSize < kMaxAtlasSize) {
+        growAtlas(std::min(kMaxAtlasSize, m_atlasSize * 2));
+        if (m_penX + gw + 1 >= m_atlasSize) {
+            m_penX = 1;
+            m_penY += m_shelfH + 1;
+            m_shelfH = 0;
+        }
+    }
+
+    if (m_penY + gh + 1 >= m_atlasSize) {
+        // Evict only after reaching kMaxAtlasSize (2048); syncFrame rebuilds live UVs automatically.
         m_atlasImage.fill(Qt::transparent);
         m_entries.clear();
         m_penX = 1;
         m_penY = 1;
         m_shelfH = 0;
-        ++m_evictionCount;
+        m_atlasDirty = true;
+        ++m_atlasGeneration;
     }
 
-    QPainter painter(&m_atlasImage);
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(m_penX, m_penY, gw, gh, Qt::transparent);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    blitToAtlas(res.image, m_penX, m_penY);
 
-    if (procedural) {
-        drawProceduralPowerline(painter, cp, m_penX, m_penY, static_cast<qreal>(gw), static_cast<qreal>(gh));
-    } else {
-        QFont font(m_cachedFamily);
-        const int targetPx = std::max(8, static_cast<int>(std::lround(m_cachedFontPx * m_cachedDpr)));
-        font.setPixelSize(targetPx);
-        const QFont::Weight baseWeight = static_cast<QFont::Weight>(m_cachedFontWeight);
-        font.setWeight(bold ? std::max(baseWeight, QFont::Bold) : baseWeight);
-        font.setItalic(italic);
-        font.setHintingPreference(QFont::PreferFullHinting);
-        font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
-            QFont::PreferAntialias | QFont::NoSubpixelAntialias));
-
-        painter.setRenderHint(QPainter::TextAntialiasing, true);
-        const QString text = QString::fromUcs4(&cp, 1);
-        if (nerdPua) {
-            // Non-mono Nerd Font icons can exceed one cell; scale to fit and center cleanly.
-            QFontMetricsF nfm(font);
-            const QRectF br = nfm.tightBoundingRect(text);
-            if (br.width() > cellPhysW * 0.94 && br.width() > 1.0) {
-                const qreal scale = (cellPhysW * 0.92) / br.width();
-                font.setPixelSize(std::max(8, static_cast<int>(std::floor(targetPx * scale))));
-            }
-            painter.setFont(font);
-            painter.setPen(Qt::white);
-            painter.drawText(QRectF(m_penX + 1.0, m_penY, cellPhysW, cellPhysH), Qt::AlignCenter, text);
-        } else {
-            painter.setFont(font);
-            painter.setPen(Qt::white);
-            const qreal baseY = m_penY + std::round(m_cachedBaseline * m_cachedDpr);
-            painter.drawText(QPointF(m_penX + 1.0, baseY), text);
-        }
-    }
-    painter.end();
-
+    const float invAtlas = 1.0f / static_cast<float>(m_atlasSize);
     GlyphEntry entry;
-    entry.u0 = static_cast<float>(m_penX) / static_cast<float>(kAtlasSize);
-    entry.v0 = static_cast<float>(m_penY) / static_cast<float>(kAtlasSize);
-    entry.u1 = static_cast<float>(m_penX + gw) / static_cast<float>(kAtlasSize);
-    entry.v1 = static_cast<float>(m_penY + gh) / static_cast<float>(kAtlasSize);
+    entry.u0 = static_cast<float>(m_penX) * invAtlas;
+    entry.v0 = static_cast<float>(m_penY) * invAtlas;
+    entry.u1 = static_cast<float>(m_penX + gw) * invAtlas;
+    entry.v1 = static_cast<float>(m_penY + gh) * invAtlas;
     entry.drawW = static_cast<float>(gw / m_cachedDpr);
     entry.drawH = static_cast<float>(gh / m_cachedDpr);
-    entry.offsetX = procedural ? 0.0f : static_cast<float>(-1.0 / m_cachedDpr);
+    entry.offsetX = static_cast<float>(res.offsetX / m_cachedDpr);
+    entry.offsetY = static_cast<float>(res.offsetY / m_cachedDpr);
+    entry.mode = res.isColorBgra ? 2.0f : (res.isSubpixelRgb ? 1.0f : 0.0f);
+    entry.empty = false;
 
     m_penX += gw + 1;
     m_shelfH = std::max(m_shelfH, gh);
@@ -410,12 +425,14 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
         bgIndices.push_back(base + 3);
     };
 
-    auto pushGlyphQuad = [&](float x, float y, const GlyphEntry &ge, float r, float g, float b, float a) {
+    auto pushGlyphQuad = [&](float x, float y, const GlyphEntry &ge,
+                             float fgR, float fgG, float fgB, float fgA,
+                             float bgR, float bgG, float bgB, float bgA) {
         const uint32_t base = static_cast<uint32_t>(glyphVerts.size());
-        glyphVerts.push_back({x, y, ge.u0, ge.v0, r, g, b, a});
-        glyphVerts.push_back({x + ge.drawW, y, ge.u1, ge.v0, r, g, b, a});
-        glyphVerts.push_back({x + ge.drawW, y + ge.drawH, ge.u1, ge.v1, r, g, b, a});
-        glyphVerts.push_back({x, y + ge.drawH, ge.u0, ge.v1, r, g, b, a});
+        glyphVerts.push_back({x, y, ge.u0, ge.v0, fgR, fgG, fgB, fgA, bgR, bgG, bgB, bgA, ge.mode});
+        glyphVerts.push_back({x + ge.drawW, y, ge.u1, ge.v0, fgR, fgG, fgB, fgA, bgR, bgG, bgB, bgA, ge.mode});
+        glyphVerts.push_back({x + ge.drawW, y + ge.drawH, ge.u1, ge.v1, fgR, fgG, fgB, fgA, bgR, bgG, bgB, bgA, ge.mode});
+        glyphVerts.push_back({x, y + ge.drawH, ge.u0, ge.v1, fgR, fgG, fgB, fgA, bgR, bgG, bgB, bgA, ge.mode});
         glyphIndices.push_back(base + 0);
         glyphIndices.push_back(base + 1);
         glyphIndices.push_back(base + 2);
@@ -425,19 +442,45 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
     };
 
     const uint32_t defFgArgb = static_cast<uint32_t>(state.defaultFg.rgba());
-    const uint32_t defBgOpaqueArgb = 0xFF0F1116u;
+    const QColor defBgColor = state.defaultBg.isValid() ? state.defaultBg : QColor(0x13, 0x15, 0x1A);
+    const uint32_t defBgOpaqueArgb = 0xFF000000u | (static_cast<uint32_t>(defBgColor.rgb()) & 0x00FFFFFFu);
+    const float defBgR = static_cast<float>(defBgColor.redF());
+    const float defBgG = static_cast<float>(defBgColor.greenF());
+    const float defBgB = static_cast<float>(defBgColor.blueF());
+    const float defBgA = static_cast<float>(defBgColor.alphaF());
+    const bool lightThemeBg = srgbLuma(defBgR, defBgG, defBgB) > 0.55f;
+
+    // Bright cobalt selection (#3B82F6) tuned for immediate clarity on both dark and light surfaces.
+    static constexpr uint8_t kSelR = 0x3B;
+    static constexpr uint8_t kSelG = 0x82;
+    static constexpr uint8_t kSelB = 0xF6;
+    const uint8_t selAlphaByte = lightThemeBg ? static_cast<uint8_t>(96) : static_cast<uint8_t>(118);
+    const float selR = static_cast<float>(kSelR) / 255.0f;
+    const float selG = static_cast<float>(kSelG) / 255.0f;
+    const float selB = static_cast<float>(kSelB) / 255.0f;
+    const float selA = static_cast<float>(selAlphaByte) / 255.0f;
+
     const uint8_t curR = static_cast<uint8_t>(state.cursorColor.red());
     const uint8_t curG = static_cast<uint8_t>(state.cursorColor.green());
     const uint8_t curB = static_cast<uint8_t>(state.cursorColor.blue());
+    const float curRf = static_cast<float>(curR) / 255.0f;
+    const float curGf = static_cast<float>(curG) / 255.0f;
+    const float curBf = static_cast<float>(curB) / 255.0f;
+    const uint32_t blockCursorFgArgb = (srgbLuma(curRf, curGf, curBf) > 0.50f) ? 0xFF0F1116u : 0xFFF8FAFCu;
+
+    const ResolvedCursorShape cursorShape = resolveCursorShape(snap, state.cursorShape);
+    const bool cursorBlinkVisible = !resolveCursorBlinkEnabled(snap) || state.cursorBlinkOn;
+    const float barCursorW = std::max(2.0f * invDpr, snapPx(2.0));
+    const float ulCursorH = std::max(2.0f * invDpr, snapPx(2.0));
 
     const int rowCount = std::min(snap.rows, static_cast<int>(snap.visibleLines.size()));
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 4; ++pass) {
         bgVerts.clear();
         bgIndices.clear();
         glyphVerts.clear();
         glyphIndices.clear();
 
-        const quint64 evBefore = m_evictionCount;
+        const quint64 genBefore = m_atlasGeneration;
 
         for (int r = 0; r < rowCount; ++r) {
             const auto &cells = snap.visibleLines[static_cast<size_t>(r)].cells;
@@ -463,86 +506,128 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
                     hasCustomBg = true;
                 }
 
+                float cellBgR = defBgR;
+                float cellBgG = defBgG;
+                float cellBgB = defBgB;
+                float cellBgA = defBgA;
+
                 if (hasCustomBg) {
-                    pushBgQuad(x, y, cw, ch,
-                               static_cast<uint8_t>((bg >> 16) & 0xFF),
-                               static_cast<uint8_t>((bg >> 8) & 0xFF),
-                               static_cast<uint8_t>(bg & 0xFF), 255);
+                    const uint8_t br = static_cast<uint8_t>((bg >> 16) & 0xFF);
+                    const uint8_t bgC = static_cast<uint8_t>((bg >> 8) & 0xFF);
+                    const uint8_t bb = static_cast<uint8_t>(bg & 0xFF);
+                    pushBgQuad(x, y, cw, ch, br, bgC, bb, 255);
+                    cellBgR = static_cast<float>(br) / 255.0f;
+                    cellBgG = static_cast<float>(bgC) / 255.0f;
+                    cellBgB = static_cast<float>(bb) / 255.0f;
+                    cellBgA = 1.0f;
                 }
 
                 if (isSelected(c, r)) {
-                    pushBgQuad(x, y, cw, ch, 88, 166, 255, 86);
-                }
-
-                const bool isCursorCell = snap.cursorVisible && r == snap.cursorRow && c == snap.cursorCol;
-                if (isCursorCell && state.cursorBlinkOn) {
-                    const float singleW = static_cast<float>(state.cellW);
-                    if (state.hasFocus) {
-                        if (state.cursorShape == QLatin1String("bar")) {
-                            pushBgQuad(x, y + 1.0f, std::max(2.0f, 2.0f * invDpr), ch - 2.0f, curR, curG, curB, 240);
-                        } else if (state.cursorShape == QLatin1String("underline")) {
-                            pushBgQuad(x, y + ch - 3.0f, singleW, 2.0f, curR, curG, curB, 240);
-                        } else {
-                            pushBgQuad(x, y + 1.0f, singleW, ch - 2.0f, curR, curG, curB, 225);
-                            fg = defBgOpaqueArgb;
-                        }
-                    } else {
-                        const float t = 1.0f;
-                        pushBgQuad(x, y + 1.0f, singleW, t, 180, 188, 200, 170);
-                        pushBgQuad(x, y + ch - 2.0f, singleW, t, 180, 188, 200, 170);
-                        pushBgQuad(x, y + 1.0f, t, ch - 2.0f, 180, 188, 200, 170);
-                        pushBgQuad(x + singleW - t, y + 1.0f, t, ch - 2.0f, 180, 188, 200, 170);
+                    pushBgQuad(x, y, cw, ch, kSelR, kSelG, kSelB, selAlphaByte);
+                    if (cellBgA >= 0.98f) {
+                        cellBgR = cellBgR * (1.0f - selA) + selR * selA;
+                        cellBgG = cellBgG * (1.0f - selA) + selG * selA;
+                        cellBgB = cellBgB * (1.0f - selA) + selB * selA;
                     }
                 }
 
-                if (!(cell.attrs & TermCell::AttrHidden) && cell.codepoint != U' ' && cell.codepoint != 0) {
+                bool hasOverlayDecoration = (cell.attrs & (TermCell::AttrStrikethrough | TermCell::AttrUnderline)) != 0;
+                const bool isCursorCell = snap.cursorVisible && r == snap.cursorRow && c == snap.cursorCol;
+                if (isCursorCell && cursorBlinkVisible) {
+                    const float singleW = snapPx(state.cellW);
+                    if (state.hasFocus) {
+                        if (cursorShape == ResolvedCursorShape::Bar) {
+                            pushBgQuad(x, y + invDpr, barCursorW, ch - 2.0f * invDpr, curR, curG, curB, 250);
+                            hasOverlayDecoration = true;
+                        } else if (cursorShape == ResolvedCursorShape::Underline) {
+                            pushBgQuad(x, y + ch - ulCursorH, singleW, ulCursorH, curR, curG, curB, 250);
+                            hasOverlayDecoration = true;
+                        } else {
+                            pushBgQuad(x, y, singleW, ch, curR, curG, curB, 240);
+                            fg = blockCursorFgArgb;
+                            if (cellBgA >= 0.98f) {
+                                const float ca = 240.0f / 255.0f;
+                                cellBgR = cellBgR * (1.0f - ca) + curRf * ca;
+                                cellBgG = cellBgG * (1.0f - ca) + curGf * ca;
+                                cellBgB = cellBgB * (1.0f - ca) + curBf * ca;
+                            }
+                        }
+                    } else {
+                        const float t = invDpr;
+                        const uint8_t hr = lightThemeBg ? 88 : 180;
+                        const uint8_t hg = lightThemeBg ? 98 : 188;
+                        const uint8_t hb = lightThemeBg ? 116 : 200;
+                        pushBgQuad(x, y + t, singleW, t, hr, hg, hb, 175);
+                        pushBgQuad(x, y + ch - 2.0f * t, singleW, t, hr, hg, hb, 175);
+                        pushBgQuad(x, y + t, t, ch - 2.0f * t, hr, hg, hb, 175);
+                        pushBgQuad(x + singleW - t, y + t, t, ch - 2.0f * t, hr, hg, hb, 175);
+                        hasOverlayDecoration = true;
+                    }
+                }
+
+                if (cell.attrs & TermCell::AttrUnderline) {
+                    pushBgQuad(x, y + ch - std::max(1.0f, 2.0f * invDpr), cw, std::max(1.0f, invDpr),
+                               static_cast<uint8_t>((fg >> 16) & 0xFF),
+                               static_cast<uint8_t>((fg >> 8) & 0xFF),
+                               static_cast<uint8_t>(fg & 0xFF), 220);
+                }
+                if (cell.attrs & TermCell::AttrStrikethrough) {
+                    pushBgQuad(x, snapPx(y + ch * 0.5f), cw, std::max(1.0f, invDpr),
+                               static_cast<uint8_t>((fg >> 16) & 0xFF),
+                               static_cast<uint8_t>((fg >> 8) & 0xFF),
+                               static_cast<uint8_t>(fg & 0xFF), 200);
+                }
+
+                const QString grapheme = extractCellGrapheme(cell);
+                const bool hasGlyph = !(cell.attrs & TermCell::AttrHidden) &&
+                                      (!grapheme.isEmpty() || (cell.codepoint != U' ' && cell.codepoint != 0));
+                if (hasGlyph) {
                     const float fr = static_cast<float>((fg >> 16) & 0xFF) / 255.0f;
                     const float fgC = static_cast<float>((fg >> 8) & 0xFF) / 255.0f;
                     const float fb = static_cast<float>(fg & 0xFF) / 255.0f;
                     const float fa = (cell.attrs & TermCell::AttrDim) ? 0.58f : 1.0f;
 
                     const auto &ge = getOrRasterize(
+                        grapheme,
                         cell.codepoint,
                         (cell.attrs & TermCell::AttrBold) != 0,
                         (cell.attrs & TermCell::AttrItalic) != 0,
                         span);
-                    pushGlyphQuad(x + ge.offsetX, y, ge, fr, fgC, fb, fa);
-                }
-
-                if (cell.attrs & TermCell::AttrUnderline) {
-                    pushBgQuad(x, y + ch - 2.0f, cw, 1.0f,
-                               static_cast<uint8_t>((fg >> 16) & 0xFF),
-                               static_cast<uint8_t>((fg >> 8) & 0xFF),
-                               static_cast<uint8_t>(fg & 0xFF), 220);
-                }
-                if (cell.attrs & TermCell::AttrStrikethrough) {
-                    pushBgQuad(x, y + ch * 0.5f, cw, 1.0f,
-                               static_cast<uint8_t>((fg >> 16) & 0xFF),
-                               static_cast<uint8_t>((fg >> 8) & 0xFF),
-                               static_cast<uint8_t>(fg & 0xFF), 200);
+                    if (!ge.empty) {
+                        // Use translucent alpha blending when a bar/underline/strikethrough shares the cell
+                        // so subpixel opaque coverage never masks those decorations.
+                        const float glyphBgA = hasOverlayDecoration ? 0.0f : cellBgA;
+                        pushGlyphQuad(x + ge.offsetX, y + ge.offsetY, ge,
+                                      fr, fgC, fb, fa,
+                                      cellBgR, cellBgG, cellBgB, glyphBgA);
+                    }
                 }
             }
         }
 
         // Inline IME preedit overlay anchored at the active cursor position
         if (!state.preeditText.isEmpty()) {
-            float px = static_cast<float>(state.padX + snap.cursorCol * state.cellW);
-            const float py = static_cast<float>(state.padY + snap.cursorRow * state.cellH);
-            const float cellH = static_cast<float>(state.cellH);
+            float px = snapPx(state.padX + snap.cursorCol * state.cellW);
+            const float py = snapPx(state.padY + snap.cursorRow * state.cellH);
+            const float cellH = snapPx(state.cellH);
             for (uint cpRaw : state.preeditText.toUcs4()) {
                 const char32_t cp = static_cast<char32_t>(cpRaw);
                 const int span = std::max(1, TerminalBuffer::charWidth(cp));
-                const float cw = static_cast<float>(state.cellW * span);
-                pushBgQuad(px, py, cw, cellH, 34, 42, 56, 240);
-                pushBgQuad(px, py + cellH - 2.0f, cw, 2.0f, 96, 165, 250, 255);
-                const auto &ge = getOrRasterize(cp, false, false, span);
-                pushGlyphQuad(px + ge.offsetX, py, ge, 0.96f, 0.97f, 1.0f, 1.0f);
+                const float cw = snapPx(state.cellW * span);
+                pushBgQuad(px, py, cw, cellH, 34, 42, 56, 255);
+                pushBgQuad(px, py + cellH - ulCursorH, cw, ulCursorH, 96, 165, 250, 255);
+                const auto &ge = getOrRasterize(QString(), cp, false, false, span);
+                if (!ge.empty) {
+                    pushGlyphQuad(px + ge.offsetX, py + ge.offsetY, ge,
+                                  0.96f, 0.97f, 1.0f, 1.0f,
+                                  34.0f / 255.0f, 42.0f / 255.0f, 56.0f / 255.0f, 1.0f);
+                }
                 px += cw;
             }
         }
 
-        // If an atlas eviction occurred mid-frame, rebuild once so all glyph quads use live UVs.
-        if (m_evictionCount == evBefore) {
+        // If the atlas grew or evicted mid-frame, rebuild quads once so every vertex uses live UVs.
+        if (m_atlasGeneration == genBefore) {
             break;
         }
     }
@@ -558,7 +643,7 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
         pushBgQuad(static_cast<float>(state.itemWidth) - 6.0f, thumbY, 3.0f, thumbH, 160, 174, 192, 140);
     }
 
-    // Upload the glyph atlas only when new glyphs were rasterized this frame.
+    // Upload the glyph atlas only when new glyphs were rasterized or atlas resized.
     syncAtlasTexture(win);
 
     QSGGeometry *bgGeom = m_bgNode->geometry();
