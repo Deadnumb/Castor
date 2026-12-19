@@ -115,8 +115,8 @@ QString WindowHost::pickFolderDialog(const QString &initialDir) {
         if (!initialDir.isEmpty()) {
             const std::wstring wInit = QDir::toNativeSeparators(initialDir).toStdWString();
             IShellItem *initItem = nullptr;
-            if (SUCCEEDED(SHCreateItemFromParsingName(wInit.c_str(), nullptr,
-                                                      IID_PPV_ARGS(&initItem))) &&
+            if (SUCCEEDED(
+                    SHCreateItemFromParsingName(wInit.c_str(), nullptr, IID_PPV_ARGS(&initItem))) &&
                 initItem) {
                 dlg->SetFolder(initItem);
                 initItem->Release();

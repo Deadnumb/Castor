@@ -16,27 +16,25 @@ class WindowHost;
 class CastorDebugServer : public QObject {
     Q_OBJECT
 
-public:
-    CastorDebugServer(QQuickWindow *window,
-                      castor::platform::WindowHost *windowHost,
-                      AgentBridge *agentBridge,
-                      const QString &dataDir,
-                      const QString &workDir,
+  public:
+    CastorDebugServer(QQuickWindow *window, castor::platform::WindowHost *windowHost,
+                      AgentBridge *agentBridge, const QString &dataDir, const QString &workDir,
                       QObject *parent = nullptr);
     ~CastorDebugServer() override;
 
     bool listen(quint16 port);
     quint16 serverPort() const { return m_server.serverPort(); }
 
-private slots:
+  private slots:
     void onNewConnection();
 
-private:
+  private:
     QByteArray handleRequest(const QByteArray &line);
     QQuickItem *findItem(const QString &selector) const;
     QVariantList collectTree(QQuickItem *item) const;
     bool clickItem(QQuickItem *item, QString &err);
-    bool sendKeyToItem(QQuickItem *item, const QString &keyName, const QStringList &mods, QString &err);
+    bool sendKeyToItem(QQuickItem *item, const QString &keyName, const QStringList &mods,
+                       QString &err);
     bool typeTextToItem(QQuickItem *item, const QString &text, QString &err);
 
     QTcpServer m_server;

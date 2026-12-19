@@ -23,7 +23,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     Q_PROPERTY(double privateWsMb READ privateWsMb NOTIFY memoryTextChanged)
     Q_PROPERTY(double privateBytesMb READ privateBytesMb NOTIFY memoryTextChanged)
 
-public:
+  public:
     explicit WindowHost(QObject *parent = nullptr);
     ~WindowHost() override;
 
@@ -51,7 +51,7 @@ public:
     bool eventFilter(QObject *watched, QEvent *event) override;
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
-signals:
+  signals:
     void darkModeChanged();
     void maximizedChanged();
     void windowActiveChanged();
@@ -59,7 +59,7 @@ signals:
     void zoomRequested(int steps);
     void scopedWheelZoomRequested(int steps, qreal x, qreal y);
 
-private:
+  private:
     void attachNativeWindow();
     void setWindowActiveState(bool active);
     void updateMemoryStats();

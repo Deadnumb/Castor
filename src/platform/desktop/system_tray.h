@@ -12,7 +12,7 @@ namespace castor::platform {
 class SystemTray : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
 
-public:
+  public:
     explicit SystemTray(QObject *parent = nullptr);
     ~SystemTray() override;
 
@@ -22,11 +22,11 @@ public:
 
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
-signals:
+  signals:
     void restoreRequested();
     void quitRuntimeRequested();
 
-private:
+  private:
     void installTrayIcon();
     void removeTrayIcon();
     void restoreOwnerWindow();

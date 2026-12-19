@@ -1,8 +1,8 @@
 #include "debug_server.h"
 
 #include "app/bridge/agent_bridge.h"
-#include "platform/desktop/window_host.h"
 #include "app/terminal/terminal_item.h"
+#include "platform/desktop/window_host.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -23,26 +23,52 @@
 
 namespace {
 
-Qt::Key parseQtKey(const QString &keyName, QString &outText)
-{
+Qt::Key parseQtKey(const QString &keyName, QString &outText) {
     const QString k = keyName.trimmed();
     const QString kl = k.toLower();
-    if (kl == QLatin1String("enter") || kl == QLatin1String("return")) { outText = QStringLiteral("\r"); return Qt::Key_Return; }
-    if (kl == QLatin1String("backspace") || kl == QLatin1String("bs")) { outText = QStringLiteral("\b"); return Qt::Key_Backspace; }
-    if (kl == QLatin1String("tab")) { outText = QStringLiteral("\t"); return Qt::Key_Tab; }
-    if (kl == QLatin1String("backtab")) { return Qt::Key_Backtab; }
-    if (kl == QLatin1String("escape") || kl == QLatin1String("esc")) { outText = QStringLiteral("\x1b"); return Qt::Key_Escape; }
-    if (kl == QLatin1String("space")) { outText = QStringLiteral(" "); return Qt::Key_Space; }
-    if (kl == QLatin1String("up")) return Qt::Key_Up;
-    if (kl == QLatin1String("down")) return Qt::Key_Down;
-    if (kl == QLatin1String("left")) return Qt::Key_Left;
-    if (kl == QLatin1String("right")) return Qt::Key_Right;
-    if (kl == QLatin1String("home")) return Qt::Key_Home;
-    if (kl == QLatin1String("end")) return Qt::Key_End;
-    if (kl == QLatin1String("delete") || kl == QLatin1String("del")) return Qt::Key_Delete;
-    if (kl == QLatin1String("insert")) return Qt::Key_Insert;
-    if (kl == QLatin1String("pageup") || kl == QLatin1String("pgup")) return Qt::Key_PageUp;
-    if (kl == QLatin1String("pagedown") || kl == QLatin1String("pgdn")) return Qt::Key_PageDown;
+    if (kl == QLatin1String("enter") || kl == QLatin1String("return")) {
+        outText = QStringLiteral("\r");
+        return Qt::Key_Return;
+    }
+    if (kl == QLatin1String("backspace") || kl == QLatin1String("bs")) {
+        outText = QStringLiteral("\b");
+        return Qt::Key_Backspace;
+    }
+    if (kl == QLatin1String("tab")) {
+        outText = QStringLiteral("\t");
+        return Qt::Key_Tab;
+    }
+    if (kl == QLatin1String("backtab")) {
+        return Qt::Key_Backtab;
+    }
+    if (kl == QLatin1String("escape") || kl == QLatin1String("esc")) {
+        outText = QStringLiteral("\x1b");
+        return Qt::Key_Escape;
+    }
+    if (kl == QLatin1String("space")) {
+        outText = QStringLiteral(" ");
+        return Qt::Key_Space;
+    }
+    if (kl == QLatin1String("up"))
+        return Qt::Key_Up;
+    if (kl == QLatin1String("down"))
+        return Qt::Key_Down;
+    if (kl == QLatin1String("left"))
+        return Qt::Key_Left;
+    if (kl == QLatin1String("right"))
+        return Qt::Key_Right;
+    if (kl == QLatin1String("home"))
+        return Qt::Key_Home;
+    if (kl == QLatin1String("end"))
+        return Qt::Key_End;
+    if (kl == QLatin1String("delete") || kl == QLatin1String("del"))
+        return Qt::Key_Delete;
+    if (kl == QLatin1String("insert"))
+        return Qt::Key_Insert;
+    if (kl == QLatin1String("pageup") || kl == QLatin1String("pgup"))
+        return Qt::Key_PageUp;
+    if (kl == QLatin1String("pagedown") || kl == QLatin1String("pgdn"))
+        return Qt::Key_PageDown;
 
     if (k.size() == 1) {
         const QChar ch = k.at(0);
@@ -59,22 +85,25 @@ Qt::Key parseQtKey(const QString &keyName, QString &outText)
     return Qt::Key_unknown;
 }
 
-Qt::KeyboardModifiers parseMods(const QStringList &mods)
-{
+Qt::KeyboardModifiers parseMods(const QStringList &mods) {
     Qt::KeyboardModifiers m = Qt::NoModifier;
     for (const QString &s : mods) {
         const QString sl = s.trimmed().toLower();
-        if (sl == QLatin1String("ctrl") || sl == QLatin1String("control")) m |= Qt::ControlModifier;
-        else if (sl == QLatin1String("shift")) m |= Qt::ShiftModifier;
-        else if (sl == QLatin1String("alt")) m |= Qt::AltModifier;
-        else if (sl == QLatin1String("meta")) m |= Qt::MetaModifier;
+        if (sl == QLatin1String("ctrl") || sl == QLatin1String("control"))
+            m |= Qt::ControlModifier;
+        else if (sl == QLatin1String("shift"))
+            m |= Qt::ShiftModifier;
+        else if (sl == QLatin1String("alt"))
+            m |= Qt::AltModifier;
+        else if (sl == QLatin1String("meta"))
+            m |= Qt::MetaModifier;
     }
     return m;
 }
 
-int countTerminals(QQuickItem *item)
-{
-    if (!item) return 0;
+int countTerminals(QQuickItem *item) {
+    if (!item)
+        return 0;
     int n = qobject_cast<TerminalItem *>(item) ? 1 : 0;
     for (QQuickItem *c : item->childItems()) {
         n += countTerminals(c);
@@ -82,10 +111,11 @@ int countTerminals(QQuickItem *item)
     return n;
 }
 
-QQuickItem *findVisualByObjectName(QQuickItem *root, const QString &name)
-{
-    if (!root) return nullptr;
-    if (root->objectName() == name) return root;
+QQuickItem *findVisualByObjectName(QQuickItem *root, const QString &name) {
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
     for (QQuickItem *child : root->childItems()) {
         if (QQuickItem *hit = findVisualByObjectName(child, name)) {
             return hit;
@@ -95,9 +125,9 @@ QQuickItem *findVisualByObjectName(QQuickItem *root, const QString &name)
 }
 
 // Fallback selector by visible text ("text=New Task" or bare text match)
-QQuickItem *findVisualByText(QQuickItem *root, const QString &label)
-{
-    if (!root || !root->isVisible()) return nullptr;
+QQuickItem *findVisualByText(QQuickItem *root, const QString &label) {
+    if (!root || !root->isVisible())
+        return nullptr;
     const QVariant textProp = root->property("text");
     if (textProp.isValid() && textProp.toString().trimmed() == label) {
         return root;
@@ -112,40 +142,28 @@ QQuickItem *findVisualByText(QQuickItem *root, const QString &label)
 
 } // namespace
 
-CastorDebugServer::CastorDebugServer(QQuickWindow *window,
-                                     castor::platform::WindowHost *windowHost,
-                                     AgentBridge *agentBridge,
-                                     const QString &dataDir,
-                                     const QString &workDir,
-                                     QObject *parent)
-    : QObject(parent)
-    , m_window(window)
-    , m_windowHost(windowHost)
-    , m_agentBridge(agentBridge)
-    , m_dataDir(dataDir)
-    , m_workDir(workDir)
-{
+CastorDebugServer::CastorDebugServer(QQuickWindow *window, castor::platform::WindowHost *windowHost,
+                                     AgentBridge *agentBridge, const QString &dataDir,
+                                     const QString &workDir, QObject *parent)
+    : QObject(parent), m_window(window), m_windowHost(windowHost), m_agentBridge(agentBridge),
+      m_dataDir(dataDir), m_workDir(workDir) {
     connect(&m_server, &QTcpServer::newConnection, this, &CastorDebugServer::onNewConnection);
 }
 
-CastorDebugServer::~CastorDebugServer()
-{
-    m_server.close();
-}
+CastorDebugServer::~CastorDebugServer() { m_server.close(); }
 
-bool CastorDebugServer::listen(quint16 port)
-{
+bool CastorDebugServer::listen(quint16 port) {
     return m_server.listen(QHostAddress::LocalHost, port);
 }
 
-void CastorDebugServer::onNewConnection()
-{
+void CastorDebugServer::onNewConnection() {
     while (QTcpSocket *rawSock = m_server.nextPendingConnection()) {
         QPointer<QTcpSocket> sock(rawSock);
         connect(rawSock, &QTcpSocket::readyRead, this, [this, sock]() {
             while (sock && sock->canReadLine()) {
                 const QByteArray line = sock->readLine().trimmed();
-                if (line.isEmpty()) continue;
+                if (line.isEmpty())
+                    continue;
                 const QByteArray resp = handleRequest(line);
                 if (!sock || sock->state() != QAbstractSocket::ConnectedState) {
                     return;
@@ -159,10 +177,11 @@ void CastorDebugServer::onNewConnection()
     }
 }
 
-QQuickItem *CastorDebugServer::findItem(const QString &selector) const
-{
-    if (!m_window || !m_window->contentItem()) return nullptr;
-    if (selector.isEmpty()) return m_window->contentItem();
+QQuickItem *CastorDebugServer::findItem(const QString &selector) const {
+    if (!m_window || !m_window->contentItem())
+        return nullptr;
+    if (selector.isEmpty())
+        return m_window->contentItem();
     if (selector.startsWith(QLatin1String("text="))) {
         return findVisualByText(m_window->contentItem(), selector.mid(5));
     }
@@ -172,10 +191,10 @@ QQuickItem *CastorDebugServer::findItem(const QString &selector) const
     return findVisualByText(m_window->contentItem(), selector);
 }
 
-QVariantList CastorDebugServer::collectTree(QQuickItem *item) const
-{
+QVariantList CastorDebugServer::collectTree(QQuickItem *item) const {
     QVariantList out;
-    if (!item) return out;
+    if (!item)
+        return out;
 
     const QString objName = item->objectName();
     if (!objName.isEmpty()) {
@@ -203,8 +222,7 @@ QVariantList CastorDebugServer::collectTree(QQuickItem *item) const
     return out;
 }
 
-bool CastorDebugServer::clickItem(QQuickItem *item, QString &err)
-{
+bool CastorDebugServer::clickItem(QQuickItem *item, QString &err) {
     if (!m_window || !item) {
         err = QStringLiteral("target item not found");
         return false;
@@ -222,8 +240,8 @@ bool CastorDebugServer::clickItem(QQuickItem *item, QString &err)
     return true;
 }
 
-bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName, const QStringList &mods, QString &err)
-{
+bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName,
+                                      const QStringList &mods, QString &err) {
     if (!m_window) {
         err = QStringLiteral("window unavailable");
         return false;
@@ -260,8 +278,7 @@ bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName, 
     return true;
 }
 
-bool CastorDebugServer::typeTextToItem(QQuickItem *item, const QString &text, QString &err)
-{
+bool CastorDebugServer::typeTextToItem(QQuickItem *item, const QString &text, QString &err) {
     if (!m_window || !item) {
         err = QStringLiteral("target item not found");
         return false;
@@ -285,29 +302,32 @@ bool CastorDebugServer::typeTextToItem(QQuickItem *item, const QString &text, QS
     return true;
 }
 
-// Dispatch one newline-delimited JSON command (doctor, tree, prop, click, drag, type, fill, key, term_read, screenshot, quit).
-QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
-{
+// Dispatch one newline-delimited JSON command (doctor, tree, prop, click, drag, type, fill, key,
+// term_read, screenshot, quit).
+QByteArray CastorDebugServer::handleRequest(const QByteArray &line) {
     QJsonParseError pe{};
     const QJsonDocument doc = QJsonDocument::fromJson(line, &pe);
     if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), false},
-            {QStringLiteral("error"), QStringLiteral("invalid json: %1").arg(pe.errorString())}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(
+                   QJsonObject{{QStringLiteral("ok"), false},
+                               {QStringLiteral("error"),
+                                QStringLiteral("invalid json: %1").arg(pe.errorString())}})
+            .toJson(QJsonDocument::Compact);
     }
 
     const QJsonObject req = doc.object();
     const QString cmd = req.value(QStringLiteral("cmd")).toString();
 
     if (cmd == QLatin1String("doctor")) {
-        const QString logDir = m_dataDir.isEmpty() ? QCoreApplication::applicationDirPath() : m_dataDir;
+        const QString logDir =
+            m_dataDir.isEmpty() ? QCoreApplication::applicationDirPath() : m_dataDir;
         const QString logPath = QDir(logDir).filePath(QStringLiteral("castor_qml.log"));
         QStringList warnings;
         if (QFile::exists(logPath)) {
             QFile f(logPath);
             if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                warnings = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                warnings =
+                    QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
             }
         }
         int lastMsgChars = 0;
@@ -337,22 +357,24 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             {QStringLiteral("privateWsMb"), m_windowHost ? m_windowHost->privateWsMb() : 0.0},
             {QStringLiteral("privateBytesMb"), m_windowHost ? m_windowHost->privateBytesMb() : 0.0},
             {QStringLiteral("memoryText"), m_windowHost ? m_windowHost->memoryText() : QString()},
-            {QStringLiteral("activeWorkspace"), m_agentBridge ? m_agentBridge->workspaceName() : QString()},
+            {QStringLiteral("activeWorkspace"),
+             m_agentBridge ? m_agentBridge->workspaceName() : QString()},
             {QStringLiteral("streaming"), m_agentBridge ? m_agentBridge->streaming() : false},
-            {QStringLiteral("messageCount"), m_agentBridge ? static_cast<int>(m_agentBridge->messages().size()) : 0},
+            {QStringLiteral("messageCount"),
+             m_agentBridge ? static_cast<int>(m_agentBridge->messages().size()) : 0},
             {QStringLiteral("lastMessageChars"), lastMsgChars},
-            {QStringLiteral("terminalCount"), m_window ? countTerminals(m_window->contentItem()) : 0},
-            {QStringLiteral("qmlWarnings"), QJsonArray::fromStringList(warnings)}
-        };
+            {QStringLiteral("terminalCount"),
+             m_window ? countTerminals(m_window->contentItem()) : 0},
+            {QStringLiteral("qmlWarnings"), QJsonArray::fromStringList(warnings)}};
         return QJsonDocument(res).toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("tree")) {
         const QVariantList nodes = m_window ? collectTree(m_window->contentItem()) : QVariantList{};
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), true},
-            {QStringLiteral("items"), QJsonArray::fromVariantList(nodes)}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(
+                   QJsonObject{{QStringLiteral("ok"), true},
+                               {QStringLiteral("items"), QJsonArray::fromVariantList(nodes)}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("prop")) {
@@ -360,18 +382,17 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         const QString propName = req.value(QStringLiteral("name")).toString();
         QQuickItem *item = findItem(target);
         if (!item) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("item not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
         }
         const QVariant val = item->property(propName.toUtf8().constData());
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), val.isValid()},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("name"), propName},
-            {QStringLiteral("value"), QJsonValue::fromVariant(val)}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), val.isValid()},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("name"), propName},
+                                         {QStringLiteral("value"), QJsonValue::fromVariant(val)}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("set_prop")) {
@@ -379,37 +400,38 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         const QString propName = req.value(QStringLiteral("name")).toString();
         QQuickItem *item = findItem(target);
         if (!item) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("item not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
         }
         const QByteArray propBytes = propName.toUtf8();
         if (item->metaObject()->indexOfProperty(propBytes.constData()) < 0) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("unknown property: %1").arg(propName)}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(
+                       QJsonObject{{QStringLiteral("ok"), false},
+                                   {QStringLiteral("error"),
+                                    QStringLiteral("unknown property: %1").arg(propName)}})
+                .toJson(QJsonDocument::Compact);
         }
         const bool ok = item->setProperty(propBytes.constData(),
                                           req.value(QStringLiteral("value")).toVariant());
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), ok},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("name"), propName},
-            {QStringLiteral("value"), QJsonValue::fromVariant(item->property(propBytes.constData()))}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(
+                   QJsonObject{{QStringLiteral("ok"), ok},
+                               {QStringLiteral("target"), target},
+                               {QStringLiteral("name"), propName},
+                               {QStringLiteral("value"),
+                                QJsonValue::fromVariant(item->property(propBytes.constData()))}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("set_session_status") && m_agentBridge) {
         const QString sid = req.value(QStringLiteral("sessionId")).toString();
         const QString status = req.value(QStringLiteral("status")).toString();
         m_agentBridge->setSessionStatus(sid, status);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), true},
-            {QStringLiteral("sessionId"), sid},
-            {QStringLiteral("status"), status}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("sessionId"), sid},
+                                         {QStringLiteral("status"), status}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("click")) {
@@ -417,11 +439,10 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         QQuickItem *item = findItem(target);
         QString err;
         const bool ok = clickItem(item, err);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), ok},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("error"), err}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("error"), err}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("drag")) {
@@ -431,17 +452,26 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         QQuickItem *src = findItem(fromSel);
         QQuickItem *dst = findItem(toSel);
         if (!m_window || !src || !dst) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("drag source or target not found")}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("drag source or target not found")}})
+                .toJson(QJsonDocument::Compact);
         }
         const QPointF p0 = src->mapToScene(QPointF(src->width() * 0.5, src->height() * 0.5));
         double rx = 0.5, ry = 0.5;
-        if (zone == QLatin1String("left")) { rx = 0.12; ry = 0.55; }
-        else if (zone == QLatin1String("right")) { rx = 0.88; ry = 0.55; }
-        else if (zone == QLatin1String("top")) { rx = 0.50; ry = 0.16; }
-        else if (zone == QLatin1String("bottom")) { rx = 0.50; ry = 0.86; }
+        if (zone == QLatin1String("left")) {
+            rx = 0.12;
+            ry = 0.55;
+        } else if (zone == QLatin1String("right")) {
+            rx = 0.88;
+            ry = 0.55;
+        } else if (zone == QLatin1String("top")) {
+            rx = 0.50;
+            ry = 0.16;
+        } else if (zone == QLatin1String("bottom")) {
+            rx = 0.50;
+            ry = 0.86;
+        }
         const QPointF p1 = dst->mapToScene(QPointF(dst->width() * rx, dst->height() * ry));
 
         const QPoint startPt(qRound(p0.x()), qRound(p0.y()));
@@ -457,12 +487,11 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         }
         QTest::mouseRelease(m_window.data(), Qt::LeftButton, Qt::NoModifier, endPt, 10);
         QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), true},
-            {QStringLiteral("from"), fromSel},
-            {QStringLiteral("to"), toSel},
-            {QStringLiteral("zone"), zone}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("from"), fromSel},
+                                         {QStringLiteral("to"), toSel},
+                                         {QStringLiteral("zone"), zone}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("type")) {
@@ -471,11 +500,10 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
         QQuickItem *item = findItem(target);
         QString err;
         const bool ok = typeTextToItem(item, text, err);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), ok},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("error"), err}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("error"), err}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("fill")) {
@@ -493,11 +521,10 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
                 ok = typeTextToItem(item.data(), text, err);
             }
         }
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), ok},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("error"), err}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("error"), err}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("key")) {
@@ -508,68 +535,70 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             mods.append(v.toString());
         }
         const bool windowTarget = target.isEmpty() || target == QLatin1String("main_window");
-        QQuickItem *item = windowTarget ? findItem(QStringLiteral("window_root")) : findItem(target);
+        QQuickItem *item =
+            windowTarget ? findItem(QStringLiteral("window_root")) : findItem(target);
         if (!windowTarget && !item) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("item not found: %1").arg(target)}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("item not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
         }
         QString err;
         const bool ok = sendKeyToItem(item, keyName, mods, err);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), ok},
-            {QStringLiteral("error"), err}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(
+                   QJsonObject{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("term_read")) {
-        const QString target = req.value(QStringLiteral("target")).toString(QStringLiteral("term_primary_0"));
+        const QString target =
+            req.value(QStringLiteral("target")).toString(QStringLiteral("term_primary_0"));
         auto *term = qobject_cast<TerminalItem *>(findItem(target));
         if (!term) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("terminal not found: %1").arg(target)}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(
+                       QJsonObject{{QStringLiteral("ok"), false},
+                                   {QStringLiteral("error"),
+                                    QStringLiteral("terminal not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
         }
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), true},
-            {QStringLiteral("target"), target},
-            {QStringLiteral("running"), term->running()},
-            {QStringLiteral("rows"), term->rows()},
-            {QStringLiteral("cols"), term->cols()},
-            {QStringLiteral("title"), term->title()},
-            {QStringLiteral("text"), term->readScreenText()}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("running"), term->running()},
+                                         {QStringLiteral("rows"), term->rows()},
+                                         {QStringLiteral("cols"), term->cols()},
+                                         {QStringLiteral("title"), term->title()},
+                                         {QStringLiteral("text"), term->readScreenText()}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("screenshot")) {
         const QString outPath = req.value(QStringLiteral("path")).toString();
         if (!m_window || outPath.isEmpty()) {
-            return QJsonDocument(QJsonObject{
-                {QStringLiteral("ok"), false},
-                {QStringLiteral("error"), QStringLiteral("window or path missing")}
-            }).toJson(QJsonDocument::Compact);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("window or path missing")}})
+                .toJson(QJsonDocument::Compact);
         }
         QDir().mkpath(QFileInfo(outPath).absolutePath());
         const QImage img = m_window->grabWindow();
         const bool saved = !img.isNull() && img.save(outPath);
-        return QJsonDocument(QJsonObject{
-            {QStringLiteral("ok"), saved},
-            {QStringLiteral("path"), outPath},
-            {QStringLiteral("width"), img.width()},
-            {QStringLiteral("height"), img.height()},
-            {QStringLiteral("bytes"), saved ? QFileInfo(outPath).size() : 0}
-        }).toJson(QJsonDocument::Compact);
+        return QJsonDocument(
+                   QJsonObject{{QStringLiteral("ok"), saved},
+                               {QStringLiteral("path"), outPath},
+                               {QStringLiteral("width"), img.width()},
+                               {QStringLiteral("height"), img.height()},
+                               {QStringLiteral("bytes"), saved ? QFileInfo(outPath).size() : 0}})
+            .toJson(QJsonDocument::Compact);
     }
 
     if (cmd == QLatin1String("quit")) {
         QMetaObject::invokeMethod(QCoreApplication::instance(), "quit", Qt::QueuedConnection);
-        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true}}).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true}})
+            .toJson(QJsonDocument::Compact);
     }
 
-    return QJsonDocument(QJsonObject{
-        {QStringLiteral("ok"), false},
-        {QStringLiteral("error"), QStringLiteral("unknown cmd: %1").arg(cmd)}
-    }).toJson(QJsonDocument::Compact);
+    return QJsonDocument(
+               QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("unknown cmd: %1").arg(cmd)}})
+        .toJson(QJsonDocument::Compact);
 }

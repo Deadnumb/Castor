@@ -1,5 +1,7 @@
 #include "app/app_bootstrap.h"
 
+#include <CLI/CLI.hpp>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -9,6 +11,7 @@
 #include <QQuickWindow>
 #include <QSurfaceFormat>
 #include <QTextStream>
+#include <string>
 
 namespace castor::app {
 
@@ -16,9 +19,9 @@ namespace {
 
 QString g_logDir;
 
-void castorMsgHandler(QtMsgType type, const QMessageLogContext &, const QString &msg)
-{
-    if (type == QtDebugMsg || type == QtInfoMsg) return;
+void castorMsgHandler(QtMsgType type, const QMessageLogContext &, const QString &msg) {
+    if (type == QtDebugMsg || type == QtInfoMsg)
+        return;
     const QString dir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
     QDir().mkpath(dir);
     QFile f(QDir(dir).filePath(QStringLiteral("castor_qml.log")));
@@ -30,8 +33,34 @@ void castorMsgHandler(QtMsgType type, const QMessageLogContext &, const QString 
 
 } // namespace
 
-void configureGraphicsAndStyle()
-{
+LaunchOptions parseLaunchOptions(int argc, char *argv[]) {
+    LaunchOptions opts;
+    std::string dataDir;
+    std::string workDir;
+    std::string openDir;
+    CLI::App cli{"Castor AI Agent Orchestrator", "castor"};
+    cli.allow_extras(true);
+    cli.set_help_flag();
+    cli.add_flag("--test-terminal", opts.testTerminal);
+    cli.add_flag("--test-codex-handshake", opts.testCodexHandshake);
+    cli.add_flag("--check-qml", opts.checkQmlOnly);
+    cli.add_flag("--verify-offscreen", opts.verifyOffscreen);
+    cli.add_option("--debug-port", opts.debugPort);
+    cli.add_option("--data-dir", dataDir);
+    cli.add_option("--work-dir", workDir);
+    cli.add_option("--open-dir", openDir);
+    try {
+        cli.parse(argc, argv);
+    } catch (const CLI::ParseError &) {
+        // Ignore Qt-specific flags passed alongside application options.
+    }
+    opts.dataDir = QString::fromLocal8Bit(dataDir.c_str(), static_cast<qsizetype>(dataDir.size()));
+    opts.workDir = QString::fromLocal8Bit(workDir.c_str(), static_cast<qsizetype>(workDir.size()));
+    opts.openDir = QString::fromLocal8Bit(openDir.c_str(), static_cast<qsizetype>(openDir.size()));
+    return opts;
+}
+
+void configureGraphicsAndStyle() {
 #ifdef Q_OS_WIN
     // Use Direct3D 11 with an 8-bit alpha swapchain so Windows 11 DWM Acrylic composites cleanly.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
@@ -44,8 +73,7 @@ void configureGraphicsAndStyle()
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 }
 
-QString installLogHandler(const QString &dataDir)
-{
+QString installLogHandler(const QString &dataDir) {
     g_logDir = dataDir;
     qInstallMessageHandler(castorMsgHandler);
     const QString logDir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
@@ -53,8 +81,7 @@ QString installLogHandler(const QString &dataDir)
     return logDir;
 }
 
-void applyAppUiFont(QGuiApplication &app, const QString &primary)
-{
+void applyAppUiFont(QGuiApplication &app, const QString &primary) {
     QFont uiFont(primary);
     QStringList families{primary};
 #ifdef Q_OS_WIN

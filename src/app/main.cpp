@@ -1,17 +1,16 @@
 #include "app/app_bootstrap.h"
 #include "app/bridge/agent_bridge.h"
+#include "app/terminal/terminal_item.h"
+#include "app/terminal/terminal_profile.h"
+#include "app/ui/icon_provider.h"
+#include "app/viewer/code_document_model.h"
 #include "core/storage/workspace_layout.h"
 #include "platform/desktop/system_tray.h"
 #include "platform/desktop/window_host.h"
-#include "app/terminal/terminal_item.h"
-#include "app/terminal/terminal_profile.h"
-#include "app/viewer/code_document_model.h"
 #include "testing/debug_server.h"
 #include "testing/self_tests.h"
-#include "app/ui/icon_provider.h"
 
-#include <CLI/CLI.hpp>
-
+#include <QCoreApplication>
 #include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
@@ -19,54 +18,10 @@
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QTimer>
-#include <cstdint>
 #include <memory>
-#include <string>
 
-namespace {
-
-struct LaunchOptions {
-    bool testTerminal = false;
-    bool testCodexHandshake = false;
-    bool checkQmlOnly = false;
-    bool verifyOffscreen = false;
-    quint16 debugPort = 0;
-    QString dataDir;
-    QString workDir;
-    QString openDir;
-};
-
-LaunchOptions parseLaunchOptions(int argc, char *argv[])
-{
-    LaunchOptions opts;
-    std::string dataDir, workDir, openDir;
-    CLI::App cli{"Castor desktop workbench", "castor"};
-    cli.allow_extras(true);
-    cli.set_help_flag();
-    cli.add_flag("--test-terminal", opts.testTerminal);
-    cli.add_flag("--test-codex-handshake", opts.testCodexHandshake);
-    cli.add_flag("--check-qml", opts.checkQmlOnly);
-    cli.add_flag("--verify-offscreen", opts.verifyOffscreen);
-    cli.add_option("--debug-port", opts.debugPort);
-    cli.add_option("--data-dir", dataDir);
-    cli.add_option("--work-dir", workDir);
-    cli.add_option("--open-dir", openDir);
-    try {
-        cli.parse(argc, argv);
-    } catch (const CLI::ParseError &) {
-        // Ignore Qt-specific flags passed alongside application options.
-    }
-    opts.dataDir = QString::fromLocal8Bit(dataDir.c_str(), static_cast<qsizetype>(dataDir.size()));
-    opts.workDir = QString::fromLocal8Bit(workDir.c_str(), static_cast<qsizetype>(workDir.size()));
-    opts.openDir = QString::fromLocal8Bit(openDir.c_str(), static_cast<qsizetype>(openDir.size()));
-    return opts;
-}
-
-} // namespace
-
-int main(int argc, char *argv[])
-{
-    const LaunchOptions opts = parseLaunchOptions(argc, argv);
+int main(int argc, char *argv[]) {
+    const castor::app::LaunchOptions opts = castor::app::parseLaunchOptions(argc, argv);
 
     // Early dispatch for headless CLI self-tests before bringing up any GUI stack.
     if (opts.testTerminal) {
@@ -103,9 +58,9 @@ int main(int argc, char *argv[])
     WorkspaceLayoutStore layoutStore(opts.dataDir);
 
     castor::app::applyAppUiFont(app, layoutStore.resolvedUiFont());
-    QObject::connect(&layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app, [&app, &layoutStore]() {
-        castor::app::applyAppUiFont(app, layoutStore.resolvedUiFont());
-    });
+    QObject::connect(
+        &layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app,
+        [&app, &layoutStore]() { castor::app::applyAppUiFont(app, layoutStore.resolvedUiFont()); });
     QObject::connect(&app, &QGuiApplication::aboutToQuit, &systemTray,
                      &castor::platform::SystemTray::detachWindow);
     QObject::connect(&app, &QGuiApplication::aboutToQuit, &windowHost,
@@ -113,17 +68,19 @@ int main(int argc, char *argv[])
     auto runtimeQuitPending = std::make_shared<bool>(false);
     QObject::connect(&systemTray, &castor::platform::SystemTray::quitRuntimeRequested, &app,
                      [&app, &agentBridge, runtimeQuitPending]() {
-        if (*runtimeQuitPending) return;
-        *runtimeQuitPending = true;
-        QObject::connect(&agentBridge, &AgentBridge::runtimeStopFinished,
-                         &app, &QCoreApplication::quit, Qt::SingleShotConnection);
-        QTimer::singleShot(3000, &app, &QCoreApplication::quit);
-        agentBridge.stopBackgroundRuntimeAsync();
-    });
+                         if (*runtimeQuitPending)
+                             return;
+                         *runtimeQuitPending = true;
+                         QObject::connect(&agentBridge, &AgentBridge::runtimeStopFinished, &app,
+                                          &QCoreApplication::quit, Qt::SingleShotConnection);
+                         QTimer::singleShot(3000, &app, &QCoreApplication::quit);
+                         agentBridge.stopBackgroundRuntimeAsync();
+                     });
 
     if (!opts.openDir.isEmpty() && QDir(opts.openDir).exists()) {
         agentBridge.openProjectFolder(opts.openDir);
-    } else if (!opts.workDir.isEmpty() && QDir(opts.workDir).exists() && agentBridge.workspacePath().isEmpty()) {
+    } else if (!opts.workDir.isEmpty() && QDir(opts.workDir).exists() &&
+               agentBridge.workspacePath().isEmpty()) {
         agentBridge.setWorkspacePath(opts.workDir);
     }
 
@@ -134,8 +91,10 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
     engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);
     engine.rootContext()->setContextProperty(QStringLiteral("layoutStore"), &layoutStore);
-    engine.rootContext()->setContextProperty(QStringLiteral("castorHeadlessCheck"), opts.checkQmlOnly);
-    engine.rootContext()->setContextProperty(QStringLiteral("castorVerifyOffscreen"), opts.verifyOffscreen);
+    engine.rootContext()->setContextProperty(QStringLiteral("castorHeadlessCheck"),
+                                             opts.checkQmlOnly);
+    engine.rootContext()->setContextProperty(QStringLiteral("castorVerifyOffscreen"),
+                                             opts.verifyOffscreen);
 
     std::unique_ptr<CastorDebugServer> debugServer;
     QObject::connect(
@@ -155,10 +114,10 @@ int main(int argc, char *argv[])
                     systemTray.attachWindow(win);
                     QObject::connect(&systemTray, &castor::platform::SystemTray::restoreRequested,
                                      win, [win]() {
-                        win->showNormal();
-                        win->raise();
-                        win->requestActivate();
-                    });
+                                         win->showNormal();
+                                         win->raise();
+                                         win->requestActivate();
+                                     });
                     QTimer::singleShot(0, &agentBridge, &AgentBridge::ensureRuntimeDaemon);
                 }
                 if (opts.debugPort > 0) {

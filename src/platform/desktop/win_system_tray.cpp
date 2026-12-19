@@ -69,8 +69,8 @@ void SystemTray::installTrayIcon() {
     const int cy = GetSystemMetrics(SM_CYSMICON);
     // Only LoadImageW without LR_SHARED yields an exclusive handle owned by this instance.
     bool ownsIcon = false;
-    HICON icon = static_cast<HICON>(
-        LoadImageW(hInst, L"IDI_ICON1", IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR));
+    HICON icon =
+        static_cast<HICON>(LoadImageW(hInst, L"IDI_ICON1", IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR));
     if (icon) {
         ownsIcon = true;
     } else {
