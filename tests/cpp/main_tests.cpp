@@ -18,6 +18,8 @@
         }                                                                      \
     } while (0)
 
+int runRuntimeCoreTests();
+
 int main()
 {
     // Verify lock-free SPSC byte ring buffer wrap-around integrity.
@@ -67,6 +69,10 @@ int main()
     CASTOR_CHECK(parser != nullptr);
     ts_parser_delete(parser);
 
-    std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter)\n");
+    if (runRuntimeCoreTests() != 0) {
+        return 1;
+    }
+
+    std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter + runtime_core)\n");
     return 0;
 }
