@@ -63,6 +63,8 @@ struct TermRenderSnapshot {
     int maxScrollOffset = 0;
     QString title;
     std::vector<TermLine> visibleLines;
+    std::vector<uint8_t> dirtyRows;
+    bool allDirty = true;
     TermCursorStyle cursorStyle = TermCursorStyle::Default;
     bool cursorBlink = true;
 };
@@ -101,6 +103,18 @@ public:
 
     // Thread-safe snapshot for GPU rendering (respects Mode 2026 sync output).
     void copyRenderSnapshot(TermRenderSnapshot &out);
+    // Copies only rows marked dirty since the last consume call and clears dirty flags.
+    void consumeRenderSnapshot(TermRenderSnapshot &out);
+
+    // Lightweight metadata queries that avoid copying the cell grid.
+    QString cachedTitle() const;
+    void cursorPosition(int &outCol, int &outRow) const;
+
+    // Dirty-row state tracking
+    std::vector<uint8_t> dirtyRows() const;
+    bool allDirty() const;
+    bool hasDirtyRows() const;
+    void clearDirty();
 
     // Scrollback navigation
     void scrollLines(int delta);
@@ -128,6 +142,9 @@ private:
     void syncCacheLocked() const;
     void populateRowLocked(int rowIndex) const;
     void updateMetadataLocked(TermRenderSnapshot &snap) const;
+    void markAllDirtyLocked() const;
+    void clearDirtyLocked() const;
+    void markRowDirtyLocked(int rowIndex) const;
 
     mutable std::mutex m_mutex;
     std::unique_ptr<Impl> m_impl;
@@ -140,8 +157,11 @@ private:
     bool m_syncOutput = false;
     TermRenderSnapshot m_frozenSnapshot;
     bool m_hasFrozenSnapshot = false;
+    mutable bool m_frozenPendingConsume = false;
     mutable TermRenderSnapshot m_cachedSnapshot;
     mutable bool m_cacheDirty = true;
+    mutable std::vector<uint8_t> m_dirtyRows;
+    mutable bool m_allDirty = true;
 
     ReplyCallback m_replyCb;
     std::vector<std::string> *m_pendingReplies = nullptr;

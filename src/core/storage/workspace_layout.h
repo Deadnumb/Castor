@@ -18,6 +18,12 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(QString resolvedUiFont READ resolvedUiFont NOTIFY uiFontChanged)
     Q_PROPERTY(QStringList availableUiFonts READ availableUiFonts CONSTANT)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
+    Q_PROPERTY(double terminalScale READ terminalScale WRITE setTerminalScale NOTIFY categoryScalesChanged)
+    Q_PROPERTY(double chatScale READ chatScale WRITE setChatScale NOTIFY categoryScalesChanged)
+    Q_PROPERTY(double markdownScale READ markdownScale WRITE setMarkdownScale NOTIFY categoryScalesChanged)
+    Q_PROPERTY(double codeScale READ codeScale WRITE setCodeScale NOTIFY categoryScalesChanged)
+    Q_PROPERTY(double sidebarScale READ sidebarScale WRITE setSidebarScale NOTIFY categoryScalesChanged)
+    Q_PROPERTY(QVariantMap categoryScales READ categoryScales NOTIFY categoryScalesChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarChanged)
     Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
@@ -48,6 +54,18 @@ public:
     double uiScale() const { return m_uiScale; }
     void setUiScale(double scale);
 
+    double terminalScale() const { return m_terminalScale; }
+    void setTerminalScale(double scale);
+    double chatScale() const { return m_chatScale; }
+    void setChatScale(double scale);
+    double markdownScale() const { return m_markdownScale; }
+    void setMarkdownScale(double scale);
+    double codeScale() const { return m_codeScale; }
+    void setCodeScale(double scale);
+    double sidebarScale() const { return m_sidebarScale; }
+    void setSidebarScale(double scale);
+    QVariantMap categoryScales() const;
+
     bool sidebarCollapsed() const { return m_sidebarCollapsed; }
     void setSidebarCollapsed(bool collapsed);
 
@@ -76,6 +94,10 @@ public:
     Q_INVOKABLE void zoomOut();
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE void adjustZoom(int steps);
+    Q_INVOKABLE double categoryScale(const QString &category) const;
+    Q_INVOKABLE void setCategoryScale(const QString &category, double scale);
+    Q_INVOKABLE void adjustCategoryZoom(const QString &category, int steps);
+    Q_INVOKABLE void resetCategoryZoom(const QString &category);
 
     Q_INVOKABLE QString openTab(const QString &kind,
                                 const QString &title = QString(),
@@ -102,6 +124,7 @@ signals:
     void terminalThemeChanged();
     void uiFontChanged();
     void uiScaleChanged();
+    void categoryScalesChanged();
     void sidebarChanged();
     void allTabsChanged();
     void layoutChanged();
@@ -134,6 +157,11 @@ private:
     QString m_defaultUiFont;
     QStringList m_availableUiFonts;
     double m_uiScale = 1.0;
+    double m_terminalScale = 1.0;
+    double m_chatScale = 1.0;
+    double m_markdownScale = 1.0;
+    double m_codeScale = 1.0;
+    double m_sidebarScale = 1.0;
     bool m_sidebarCollapsed = false;
     int m_sidebarWidth = 252;
     bool m_rightSidebarOpen = true;

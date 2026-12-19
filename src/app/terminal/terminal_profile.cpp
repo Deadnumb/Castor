@@ -227,6 +227,12 @@ QFont::Weight TerminalProfile::parseWeight(const QString &name)
 
 TerminalPrefsData TerminalProfile::detectHostDefaults()
 {
+    static const TerminalPrefsData s_cached = detectHostDefaultsUncached();
+    return s_cached;
+}
+
+TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
+{
     TerminalPrefsData data;
 
 #ifdef Q_OS_WIN
@@ -314,7 +320,10 @@ TerminalPrefsData TerminalProfile::detectHostDefaults()
 TerminalProfile::TerminalProfile(const QString &dataDir, QObject *parent)
     : QObject(parent)
     , m_dataDir(dataDir)
-    , m_availableMonoFonts(collectMonoFonts())
+    , m_availableMonoFonts([]() -> const QStringList & {
+        static const QStringList s_fonts = collectMonoFonts();
+        return s_fonts;
+    }())
 {
     m_data = detectHostDefaults();
     loadOverrides();
@@ -390,7 +399,7 @@ void TerminalProfile::saveOverrides()
 
 void TerminalProfile::reloadFromHost()
 {
-    m_data = detectHostDefaults();
+    m_data = detectHostDefaultsUncached();
     emit changed();
 }
 

@@ -130,6 +130,7 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     const TerminalPrefsData hostDefaults = TerminalProfile::detectHostDefaults();
     m_fontFamily = resolveMonoFont(hostDefaults.fontFamily);
     m_fontSize = hostDefaults.fontSizePx;
+    m_effectiveFontSize = m_fontSize;
     m_fontWeight = static_cast<int>(TerminalProfile::parseWeight(hostDefaults.fontWeightName));
     m_cursorShape = hostDefaults.cursorShape;
     if (m_shellCommand.isEmpty()) m_shellCommand = hostDefaults.shellCommand;
@@ -141,10 +142,10 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     });
     syncBufferDefaultColors();
 
-    // Coalesce PTY output at 120 Hz (8 ms) to avoid redundant scene-graph syncs.
+    // Single-shot 8 ms frame coalescer armed strictly when PTY output or input marks the buffer dirty.
+    m_frameTimer.setSingleShot(true);
     m_frameTimer.setInterval(8);
     connect(&m_frameTimer, &QTimer::timeout, this, &TerminalItem::flushPendingFrame);
-    m_frameTimer.start();
 
     // Debounce ConPTY resize notifications while dragging split panes.
     m_resizeDebounce.setSingleShot(true);
@@ -156,9 +157,14 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     m_startSettleTimer.setInterval(60);
     connect(&m_startSettleTimer, &QTimer::timeout, this, &TerminalItem::runDeferredAutoStart);
 
+    // Apply GPU preview scaling during wheel gestures and reflow crisp atlas glyphs after 90 ms idle.
+    m_zoomSettleTimer.setSingleShot(true);
+    m_zoomSettleTimer.setInterval(90);
+    connect(&m_zoomSettleTimer, &QTimer::timeout, this, &TerminalItem::applySettledZoom);
+
+    // Cursor blink timer runs exclusively while the terminal is focused and visible.
     m_cursorTimer.setInterval(530);
     connect(&m_cursorTimer, &QTimer::timeout, this, &TerminalItem::toggleCursorBlink);
-    m_cursorTimer.start();
 }
 
 TerminalItem::~TerminalItem() { stopShell(); }
@@ -184,6 +190,14 @@ void TerminalItem::runDeferredAutoStart()
     startShell(m_workingDir, m_shellCommand);
 }
 
+void TerminalItem::recomputeEffectiveFontSize()
+{
+    m_effectiveFontSize = std::clamp(
+        static_cast<int>(std::lround(m_fontSize * m_settledZoomScale)),
+        8,
+        48);
+}
+
 void TerminalItem::recomputeCellMetrics()
 {
     const qreal dpr = window()
@@ -192,7 +206,7 @@ void TerminalItem::recomputeCellMetrics()
                                    ? QGuiApplication::primaryScreen()->devicePixelRatio()
                                    : 1.0);
     QFont font(m_fontFamily);
-    font.setPixelSize(std::max(8, static_cast<int>(std::lround(m_fontSize * dpr))));
+    font.setPixelSize(std::max(8, static_cast<int>(std::lround(m_effectiveFontSize * dpr))));
     font.setWeight(static_cast<QFont::Weight>(m_fontWeight));
     font.setHintingPreference(QFont::PreferFullHinting);
     font.setStyleStrategy(static_cast<QFont::StyleStrategy>(QFont::PreferAntialias | QFont::NoSubpixelAntialias));
@@ -215,7 +229,34 @@ void TerminalItem::applyFontMetricsChange() { recomputeCellMetrics(); updateGrid
 void TerminalItem::setFontSize(int px)
 {
     px = std::clamp(px, 10, 28);
-    if (m_fontSize != px) { m_fontSize = px; applyFontMetricsChange(); emit fontSizeChanged(); }
+    if (m_fontSize != px) {
+        m_fontSize = px;
+        recomputeEffectiveFontSize();
+        applyFontMetricsChange();
+        emit fontSizeChanged();
+    }
+}
+
+void TerminalItem::setZoomScale(double scale)
+{
+    const double clamped = std::clamp(scale, 0.5, 3.0);
+    if (std::abs(m_zoomScale - clamped) < 0.001) {
+        return;
+    }
+    m_zoomScale = clamped;
+    m_zoomSettleTimer.start();
+    update();
+    emit zoomScaleChanged();
+}
+
+void TerminalItem::applySettledZoom()
+{
+    if (std::abs(m_settledZoomScale - m_zoomScale) < 0.001) {
+        return;
+    }
+    m_settledZoomScale = m_zoomScale;
+    recomputeEffectiveFontSize();
+    applyFontMetricsChange();
 }
 
 void TerminalItem::setFontFamily(const QString &family)
@@ -294,7 +335,7 @@ void TerminalItem::startShell(const QString &workingDir, const QString &command)
         m_shellCommand, m_workingDir, ptyCols, ptyRows,
         [this](const char *data, size_t len) {
             m_buffer->feed(data, len);
-            m_frameDirty.store(true, std::memory_order_release);
+            scheduleFrameFlush();
         },
         [this](int exitCode) {
             QMetaObject::invokeMethod(this, [this, exitCode]() {
@@ -340,11 +381,36 @@ void TerminalItem::sendText(const QString &text)
     sendRawBytes(text.toUtf8());
 }
 
+void TerminalItem::scheduleFrameFlush()
+{
+    if (!m_frameDirty.exchange(true, std::memory_order_acq_rel)) {
+        QMetaObject::invokeMethod(this, [this]() {
+            if (!m_frameTimer.isActive()) {
+                m_frameTimer.start();
+            }
+        }, Qt::QueuedConnection);
+    }
+}
+
+void TerminalItem::updateCursorTimerState()
+{
+    if (hasActiveFocus() && isVisible()) {
+        if (!m_cursorTimer.isActive()) {
+            m_cursorTimer.start();
+        }
+    } else {
+        m_cursorTimer.stop();
+        m_cursorBlinkOn = true;
+    }
+}
+
 void TerminalItem::sendRawBytes(const QByteArray &bytes)
 {
     if (bytes.isEmpty()) return;
     m_cursorBlinkOn = true;
-    m_cursorTimer.start();
+    if (hasActiveFocus() && isVisible()) {
+        m_cursorTimer.start();
+    }
     if (m_pty && m_pty->isRunning()) m_pty->write(bytes.constData(), static_cast<size_t>(bytes.size()));
 }
 
@@ -392,7 +458,7 @@ void TerminalItem::focusTerminal()
 {
     forceActiveFocus(Qt::MouseFocusReason);
     m_cursorBlinkOn = true;
-    m_cursorTimer.start();
+    updateCursorTimerState();
     update();
 }
 
@@ -448,10 +514,9 @@ void TerminalItem::applyPendingPtyResize()
 void TerminalItem::flushPendingFrame()
 {
     if (!m_frameDirty.exchange(false, std::memory_order_acq_rel)) return;
-    TermRenderSnapshot snap;
-    m_buffer->copyRenderSnapshot(snap);
-    if (!snap.title.isEmpty() && snap.title != m_title) {
-        m_title = snap.title;
+    const QString nextTitle = m_buffer->cachedTitle();
+    if (!nextTitle.isEmpty() && nextTitle != m_title) {
+        m_title = nextTitle;
         emit titleChanged();
     }
     update();
@@ -459,7 +524,11 @@ void TerminalItem::flushPendingFrame()
 
 void TerminalItem::toggleCursorBlink()
 {
-    if (!hasActiveFocus()) { m_cursorBlinkOn = true; return; }
+    if (!hasActiveFocus() || !isVisible()) {
+        m_cursorTimer.stop();
+        m_cursorBlinkOn = true;
+        return;
+    }
     m_cursorBlinkOn = !m_cursorBlinkOn;
     update();
 }
@@ -563,13 +632,14 @@ QVariant TerminalItem::inputMethodQuery(Qt::InputMethodQuery query) const
 {
     if (query == Qt::ImEnabled) return true;
     if (query == Qt::ImCursorRectangle) {
-        TermRenderSnapshot snap;
-        m_buffer->copyRenderSnapshot(snap);
-        return QRectF(m_padX + snap.cursorCol * m_cellW, m_padY + snap.cursorRow * m_cellH, m_cellW, m_cellH);
+        int curCol = 0;
+        int curRow = 0;
+        m_buffer->cursorPosition(curCol, curRow);
+        return QRectF(m_padX + curCol * m_cellW, m_padY + curRow * m_cellH, m_cellW, m_cellH);
     }
     if (query == Qt::ImFont) {
         QFont f(m_fontFamily);
-        f.setPixelSize(m_fontSize);
+        f.setPixelSize(m_effectiveFontSize);
         return f;
     }
     return QQuickItem::inputMethodQuery(query);
@@ -814,8 +884,29 @@ void TerminalItem::wheelEvent(QWheelEvent *ev)
     ev->accept();
 }
 
-void TerminalItem::focusInEvent(QFocusEvent *ev) { QQuickItem::focusInEvent(ev); m_cursorBlinkOn = true; m_cursorTimer.start(); update(); }
-void TerminalItem::focusOutEvent(QFocusEvent *ev) { QQuickItem::focusOutEvent(ev); m_cursorBlinkOn = true; update(); }
+void TerminalItem::focusInEvent(QFocusEvent *ev)
+{
+    QQuickItem::focusInEvent(ev);
+    m_cursorBlinkOn = true;
+    updateCursorTimerState();
+    update();
+}
+
+void TerminalItem::focusOutEvent(QFocusEvent *ev)
+{
+    QQuickItem::focusOutEvent(ev);
+    m_cursorBlinkOn = true;
+    updateCursorTimerState();
+    update();
+}
+
+void TerminalItem::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged) {
+        updateCursorTimerState();
+    }
+}
 
 QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
@@ -828,17 +919,22 @@ QSGNode *TerminalItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     m_buffer->setCellPixelSize(
         static_cast<int>(std::lround(m_cellW * dpr)),
         static_cast<int>(std::lround(m_cellH * dpr)));
-    m_buffer->copyRenderSnapshot(m_renderSnap);
+    m_buffer->consumeRenderSnapshot(m_renderSnap);
+
+    const qreal previewScale = (m_settledZoomScale > 0.001)
+        ? (m_zoomScale / m_settledZoomScale)
+        : 1.0;
 
     TerminalFrameState frame{
-        m_fontFamily, m_fontSize, m_fontWeight,
+        m_fontFamily, m_effectiveFontSize, m_fontWeight,
         m_cellW, m_cellH, m_baseline, m_padX, m_padY,
         width(), height(),
         m_defaultFg, m_cursorColor, m_cursorShape,
         hasActiveFocus(), m_cursorBlinkOn,
         hasSelection(), m_selStart, m_selEnd,
         m_preeditText,
-        m_surfaceColor
+        m_surfaceColor,
+        previewScale
     };
     root->syncFrame(win, m_renderSnap, frame);
     return root;

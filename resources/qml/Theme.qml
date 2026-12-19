@@ -9,7 +9,17 @@ QtObject {
     property string skin: "light"
     property string terminalTheme: "dark" // "dark" | "follow"
     property real uiScale: 1.0
+    property real terminalScale: 1.0
+    property real chatScale: 1.0
+    property real markdownScale: 1.0
+    property real codeScale: 1.0
+    property real sidebarScale: 1.0
     property bool windowActive: true
+
+    function effectiveScale(categoryScale) {
+        const scoped = (categoryScale !== undefined && categoryScale > 0) ? categoryScale : 1.0
+        return uiScale * scoped
+    }
     readonly property bool dark: skin !== "light"
     readonly property bool pure: skin === "pure"
     readonly property bool pureInactive: pure && !windowActive
@@ -29,6 +39,10 @@ QtObject {
     readonly property int fontH3: Math.max(13, Math.round(15 * uiScale))
     readonly property int fontH4: Math.max(12, Math.round(14 * uiScale))
     readonly property int fontCode: Math.max(11, Math.round(13 * uiScale))
+    readonly property int codeFontSize: Math.max(9, Math.round(13 * effectiveScale(codeScale)))
+    readonly property int chatFontSize: Math.max(10, Math.round(14 * effectiveScale(chatScale)))
+    readonly property int markdownFontSize: Math.max(10, Math.round(14 * effectiveScale(markdownScale)))
+    readonly property int terminalFontSize: Math.max(9, Math.round(14 * effectiveScale(terminalScale)))
 
     // Scaled geometry tokens
     readonly property int topBarHeight: Math.round(40 * uiScale)
@@ -218,4 +232,21 @@ QtObject {
     readonly property color termDivider: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.09 : 0.15)
         : Qt.rgba(1, 1, 1, 0.08)
+
+    // CodeViewer syntax highlighting & editor gutter tokens across light / dark / pure skins
+    readonly property color syntaxKeyword: pure ? "#C4B5FD" : (dark ? "#C084FC" : "#CF222E")
+    readonly property color syntaxType: pure ? "#67E8F9" : (dark ? "#60A5FA" : "#0550AE")
+    readonly property color syntaxString: pure ? "#86EFAC" : (dark ? "#4ADE80" : "#0A3069")
+    readonly property color syntaxNumber: pure ? "#FCD34D" : (dark ? "#FB923C" : "#953800")
+    readonly property color syntaxComment: pure ? "#94A3B8" : (dark ? "#64748B" : "#6E7781")
+    readonly property color syntaxFunction: pure ? "#93C5FD" : (dark ? "#38BDF8" : "#8250DF")
+    readonly property color syntaxOperator: pure ? "#CBD5E1" : (dark ? "#94A3B8" : "#24292F")
+    readonly property color syntaxProperty: pure ? "#F9A8D4" : (dark ? "#F472B6" : "#116329")
+    readonly property color gutterBg: pure
+        ? Qt.rgba(0.025, 0.036, 0.062, 0.42 + pureDimDelta * 0.5)
+        : (dark ? "#0F1219" : "#F6F8FA")
+    readonly property color gutterText: pure ? "#8FA1BC" : (dark ? "#5C6678" : "#6E7781")
+    readonly property color lineHighlightBg: pure
+        ? Qt.rgba(0.38, 0.65, 0.98, 0.18)
+        : (dark ? Qt.rgba(0.23, 0.51, 0.96, 0.14) : "#EFF6FF")
 }

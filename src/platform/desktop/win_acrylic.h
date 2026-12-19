@@ -7,7 +7,8 @@
 #include <QTimer>
 
 // Manages the Windows 11 DWM Acrylic backdrop, frameless non-client hit-testing
-// (WM_NCCALCSIZE / WM_NCHITTEST), native folder picker, and process memory telemetry.
+// (WM_NCCALCSIZE / WM_NCHITTEST), system tray icon, native folder picker, and
+// on-demand process memory telemetry without idle polling timers.
 class WinAcrylicController : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     Q_PROPERTY(bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)
@@ -32,6 +33,9 @@ public:
     double privateWsMb() const { return m_privateWsMb; }
     double privateBytesMb() const { return m_privateBytesMb; }
 
+    // On-demand honest Win32 process memory sample (never trims working set).
+    Q_INVOKABLE double samplePrivateWorkingSetMb() const;
+
     Q_INVOKABLE void minimizeWindow();
     Q_INVOKABLE void toggleMaximizeWindow();
     Q_INVOKABLE void closeWindow();
@@ -47,6 +51,8 @@ signals:
     void windowActiveChanged();
     void memoryTextChanged();
     void zoomRequested(int steps);
+    void trayRestoreRequested();
+    void trayQuitRuntimeRequested();
 
 private:
     void applyDwmAttributes();
@@ -54,16 +60,21 @@ private:
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
+    void installTrayIcon();
+    void removeTrayIcon();
+    void restoreMainWindowFromTray();
+    void showTrayContextMenu();
 
     QPointer<QQuickWindow> m_window;
     quintptr m_hwnd = 0;
     bool m_darkMode = false;
     bool m_maximized = false;
     bool m_windowActive = true;
-    QString m_memoryText = QStringLiteral("Castor --MB");
-    double m_privateWsMb = 0.0;
-    double m_privateBytesMb = 0.0;
-    QTimer m_memTimer;
+    mutable QString m_memoryText = QStringLiteral("Castor --MB");
+    mutable double m_privateWsMb = 0.0;
+    mutable double m_privateBytesMb = 0.0;
+    bool m_trayAdded = false;
+    void *m_trayIcon = nullptr;
     QTimer m_zoomCoalesceTimer;
     int m_pendingZoomSteps = 0;
 };

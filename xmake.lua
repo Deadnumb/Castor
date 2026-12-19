@@ -132,11 +132,62 @@ target_end()
 
 -- Native memory/FPS/throughput local benchmark harness.
 target("castor_bench")
+    add_rules("qt.console")
     set_kind("binary")
     set_default(false)
     add_deps("castor_core")
+    add_frameworks("QtCore", "QtGui")
+    add_includedirs("src", "build/deps/libghostty-vt/include")
+    add_linkdirs("build/deps/libghostty-vt/lib")
+    add_links("ghostty-vt")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
     add_files("tests/bench/castor_bench.cpp")
+    add_files("src/app/terminal/glyph_rasterizer.h")
+    add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")
+    add_files("src/app/terminal/terminal_buffer.h", "src/app/terminal/terminal_buffer.cpp")
+    add_files("src/platform/desktop/qt_glyph_rasterizer.h", "src/platform/desktop/qt_glyph_rasterizer.cpp")
+    if is_plat("windows") then
+        add_files("src/platform/desktop/win_dwrite_rasterizer.h", "src/platform/desktop/win_dwrite_rasterizer.cpp")
+        add_syslinks("dwrite", "psapi", "user32", "gdi32", "kernel32")
+    end
+    before_build(function (target)
+        import("lib.detect.find_tool")
+        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_terminal_deps.py")
+        local py = find_tool("python") or find_tool("python3")
+        assert(py, "Python 3 not found on PATH; required to fetch terminal dependencies")
+        os.execv(py.program, {fetch_script})
+    end)
+    after_build(function (target)
+        import("core.project.config")
+        if is_plat("windows") then
+            local targetdir = path.directory(target:targetfile())
+            local proj_dir = os.projectdir()
+            local bins = {
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "bin", "ghostty-vt.dll"),
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "lib", "ghostty-vt.dll"),
+            }
+            for _, bin in ipairs(bins) do
+                if os.isfile(bin) then
+                    local dst = path.join(targetdir, path.filename(bin))
+                    if not os.isfile(dst) or os.mtime(bin) > os.mtime(dst) then
+                        os.cp(bin, dst)
+                    end
+                end
+            end
+            local qt_dir = config.get("qt") or os.getenv("QT_DIR")
+            if qt_dir then
+                local offscreen = path.join(qt_dir, "plugins", "platforms", "qoffscreen.dll")
+                if os.isfile(offscreen) then
+                    local dst_dir = path.join(targetdir, "platforms")
+                    os.mkdir(dst_dir)
+                    local dst = path.join(dst_dir, "qoffscreen.dll")
+                    if not os.isfile(dst) or os.mtime(offscreen) > os.mtime(dst) then
+                        os.cp(offscreen, dst)
+                    end
+                end
+            end
+        end
+    end)
 target_end()
 
 -- Qt 6 Quick native desktop shell (sole target allowed to link Qt 6 LGPLv3 modules).
@@ -155,6 +206,7 @@ target("castor")
     add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
+    add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")
     add_files("src/app/terminal/terminal_buffer.h", "src/app/terminal/terminal_buffer.cpp")
     add_files("src/app/terminal/terminal_profile.h", "src/app/terminal/terminal_profile.cpp")
     add_files("src/app/terminal/terminal_sg_node.h", "src/app/terminal/terminal_sg_node.cpp")

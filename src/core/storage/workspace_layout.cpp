@@ -39,6 +39,12 @@ double clampScale(double v)
     return std::round(clamped * 20.0) / 20.0; // clean 5% steps
 }
 
+double clampCategoryScale(double v)
+{
+    const double clamped = std::clamp(v, 0.75, 2.0);
+    return std::round(clamped * 20.0) / 20.0; // clean 5% steps
+}
+
 QVariantMap makeGroup(const QString &id, const QVariantList &tabIds, const QString &activeTabId)
 {
     return QVariantMap{
@@ -164,6 +170,12 @@ void WorkspaceLayoutStore::loadOrInit()
             m_terminalTheme = normalizeTerminalTheme(obj.value(QStringLiteral("terminalTheme")).toString(QStringLiteral("dark")));
             m_uiFont = obj.value(QStringLiteral("uiFont")).toString().trimmed();
             m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
+            const QJsonObject catObj = obj.value(QStringLiteral("categoryScales")).toObject();
+            m_terminalScale = clampCategoryScale(catObj.value(QStringLiteral("terminal")).toDouble(1.0));
+            m_chatScale = clampCategoryScale(catObj.value(QStringLiteral("chat")).toDouble(1.0));
+            m_markdownScale = clampCategoryScale(catObj.value(QStringLiteral("markdown")).toDouble(1.0));
+            m_codeScale = clampCategoryScale(catObj.value(QStringLiteral("code")).toDouble(1.0));
+            m_sidebarScale = clampCategoryScale(catObj.value(QStringLiteral("sidebar")).toDouble(1.0));
             m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
             m_sidebarWidth = std::clamp(obj.value(QStringLiteral("sidebarWidth")).toInt(252), 190, 420);
             m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(true);
@@ -201,6 +213,13 @@ void WorkspaceLayoutStore::saveNow()
     obj.insert(QStringLiteral("terminalTheme"), m_terminalTheme);
     obj.insert(QStringLiteral("uiFont"), m_uiFont);
     obj.insert(QStringLiteral("uiScale"), m_uiScale);
+    QJsonObject catObj;
+    catObj.insert(QStringLiteral("terminal"), m_terminalScale);
+    catObj.insert(QStringLiteral("chat"), m_chatScale);
+    catObj.insert(QStringLiteral("markdown"), m_markdownScale);
+    catObj.insert(QStringLiteral("code"), m_codeScale);
+    catObj.insert(QStringLiteral("sidebar"), m_sidebarScale);
+    obj.insert(QStringLiteral("categoryScales"), catObj);
     obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
     obj.insert(QStringLiteral("sidebarWidth"), m_sidebarWidth);
     obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
@@ -279,6 +298,94 @@ void WorkspaceLayoutStore::zoomIn() { setUiScale(m_uiScale + 0.1); }
 void WorkspaceLayoutStore::zoomOut() { setUiScale(m_uiScale - 0.1); }
 void WorkspaceLayoutStore::resetZoom() { setUiScale(1.0); }
 void WorkspaceLayoutStore::adjustZoom(int steps) { setUiScale(m_uiScale + steps * 0.1); }
+
+QVariantMap WorkspaceLayoutStore::categoryScales() const
+{
+    return QVariantMap{
+        {QStringLiteral("terminal"), m_terminalScale},
+        {QStringLiteral("chat"), m_chatScale},
+        {QStringLiteral("markdown"), m_markdownScale},
+        {QStringLiteral("code"), m_codeScale},
+        {QStringLiteral("sidebar"), m_sidebarScale},
+    };
+}
+
+void WorkspaceLayoutStore::setTerminalScale(double scale)
+{
+    const double next = clampCategoryScale(scale);
+    if (std::abs(m_terminalScale - next) < 0.001) return;
+    m_terminalScale = next;
+    scheduleSave();
+    emit categoryScalesChanged();
+}
+
+void WorkspaceLayoutStore::setChatScale(double scale)
+{
+    const double next = clampCategoryScale(scale);
+    if (std::abs(m_chatScale - next) < 0.001) return;
+    m_chatScale = next;
+    scheduleSave();
+    emit categoryScalesChanged();
+}
+
+void WorkspaceLayoutStore::setMarkdownScale(double scale)
+{
+    const double next = clampCategoryScale(scale);
+    if (std::abs(m_markdownScale - next) < 0.001) return;
+    m_markdownScale = next;
+    scheduleSave();
+    emit categoryScalesChanged();
+}
+
+void WorkspaceLayoutStore::setCodeScale(double scale)
+{
+    const double next = clampCategoryScale(scale);
+    if (std::abs(m_codeScale - next) < 0.001) return;
+    m_codeScale = next;
+    scheduleSave();
+    emit categoryScalesChanged();
+}
+
+void WorkspaceLayoutStore::setSidebarScale(double scale)
+{
+    const double next = clampCategoryScale(scale);
+    if (std::abs(m_sidebarScale - next) < 0.001) return;
+    m_sidebarScale = next;
+    scheduleSave();
+    emit categoryScalesChanged();
+}
+
+double WorkspaceLayoutStore::categoryScale(const QString &category) const
+{
+    const QString key = category.trimmed().toLower();
+    if (key == QLatin1String("terminal")) return m_terminalScale;
+    if (key == QLatin1String("chat")) return m_chatScale;
+    if (key == QLatin1String("markdown")) return m_markdownScale;
+    if (key == QLatin1String("code")) return m_codeScale;
+    if (key == QLatin1String("sidebar")) return m_sidebarScale;
+    return 1.0;
+}
+
+void WorkspaceLayoutStore::setCategoryScale(const QString &category, double scale)
+{
+    const QString key = category.trimmed().toLower();
+    if (key == QLatin1String("terminal")) setTerminalScale(scale);
+    else if (key == QLatin1String("chat")) setChatScale(scale);
+    else if (key == QLatin1String("markdown")) setMarkdownScale(scale);
+    else if (key == QLatin1String("code")) setCodeScale(scale);
+    else if (key == QLatin1String("sidebar")) setSidebarScale(scale);
+}
+
+void WorkspaceLayoutStore::adjustCategoryZoom(const QString &category, int steps)
+{
+    if (steps == 0) return;
+    setCategoryScale(category, categoryScale(category) + steps * 0.1);
+}
+
+void WorkspaceLayoutStore::resetCategoryZoom(const QString &category)
+{
+    setCategoryScale(category, 1.0);
+}
 
 void WorkspaceLayoutStore::setSidebarCollapsed(bool collapsed)
 {

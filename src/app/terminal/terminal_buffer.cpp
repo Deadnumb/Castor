@@ -133,9 +133,12 @@ struct TerminalBuffer::Impl {
             self->syncCacheLocked();
             self->m_frozenSnapshot = self->m_cachedSnapshot;
             self->m_hasFrozenSnapshot = true;
+            self->m_frozenPendingConsume = true;
         } else if (!held) {
             self->m_hasFrozenSnapshot = false;
+            self->m_frozenPendingConsume = false;
             self->m_cacheDirty = true;
+            self->markAllDirtyLocked();
         }
         self->m_syncOutput = held;
     }
@@ -249,9 +252,36 @@ TerminalBuffer::TerminalBuffer(int cols, int rows)
     m_cachedSnapshot.visibleLines.assign(
         static_cast<size_t>(m_rows),
         TermLine{std::vector<TermCell>(static_cast<size_t>(m_cols), TermCell::blank()), false});
+    m_dirtyRows.assign(static_cast<size_t>(m_rows), 1u);
+    m_allDirty = true;
 }
 
 TerminalBuffer::~TerminalBuffer() = default;
+
+void TerminalBuffer::markAllDirtyLocked() const
+{
+    m_allDirty = true;
+    m_dirtyRows.assign(static_cast<size_t>(m_rows), 1u);
+}
+
+void TerminalBuffer::clearDirtyLocked() const
+{
+    m_allDirty = false;
+    if (m_dirtyRows.size() != static_cast<size_t>(m_rows)) {
+        m_dirtyRows.assign(static_cast<size_t>(m_rows), 0u);
+    } else {
+        std::fill(m_dirtyRows.begin(), m_dirtyRows.end(), uint8_t{0});
+    }
+}
+
+void TerminalBuffer::markRowDirtyLocked(int rowIndex) const
+{
+    if (rowIndex < 0 || rowIndex >= m_rows) return;
+    if (m_dirtyRows.size() != static_cast<size_t>(m_rows)) {
+        m_dirtyRows.assign(static_cast<size_t>(m_rows), m_allDirty ? uint8_t{1} : uint8_t{0});
+    }
+    m_dirtyRows[static_cast<size_t>(rowIndex)] = 1u;
+}
 
 void TerminalBuffer::setDefaultColors(uint32_t fgRgb, uint32_t bgRgb)
 {
@@ -263,6 +293,7 @@ void TerminalBuffer::setDefaultColors(uint32_t fgRgb, uint32_t bgRgb)
         ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &m_impl->defaultBg);
     }
     m_cacheDirty = true;
+    markAllDirtyLocked();
 }
 
 void TerminalBuffer::feed(const char *data, size_t len)
@@ -339,8 +370,10 @@ void TerminalBuffer::resize(int cols, int rows)
             m_pendingReplies = nullptr;
         }
         m_hasFrozenSnapshot = false;
+        m_frozenPendingConsume = false;
         m_syncOutput = false;
         m_cacheDirty = true;
+        markAllDirtyLocked();
         cb = m_replyCb;
     }
     if (cb) {
@@ -366,7 +399,9 @@ void TerminalBuffer::clearScreenAndScrollback()
             ghostty_terminal_scroll_viewport(m_impl->term, bottom);
         }
         m_hasFrozenSnapshot = false;
+        m_frozenPendingConsume = false;
         m_cacheDirty = true;
+        markAllDirtyLocked();
         cb = m_replyCb;
     }
     if (cb) {
@@ -383,7 +418,10 @@ void TerminalBuffer::populateRowLocked(int rowIndex) const
     }
 
     TermLine &dstLine = m_cachedSnapshot.visibleLines[static_cast<size_t>(rowIndex)];
-    dstLine.cells.assign(static_cast<size_t>(m_cols), TermCell::blank());
+    if (static_cast<int>(dstLine.cells.size()) != m_cols) {
+        dstLine.cells.resize(static_cast<size_t>(m_cols));
+    }
+    std::fill(dstLine.cells.begin(), dstLine.cells.end(), TermCell::blank());
     dstLine.wrapped = false;
 
     GhosttyRow rawRow = 0;
@@ -570,14 +608,24 @@ void TerminalBuffer::syncCacheLocked() const
         (m_cachedSnapshot.rows != m_rows) ||
         (static_cast<int>(m_cachedSnapshot.visibleLines.size()) != m_rows);
 
+    const int prevCursorRow = m_cachedSnapshot.cursorRow;
+    const int prevCursorCol = m_cachedSnapshot.cursorCol;
+    const bool prevCursorVisible = m_cachedSnapshot.cursorVisible;
+
     if (dimsChanged) {
         m_cachedSnapshot.visibleLines.assign(
             static_cast<size_t>(m_rows),
             TermLine{std::vector<TermCell>(static_cast<size_t>(m_cols), TermCell::blank()), false});
+        markAllDirtyLocked();
         dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
     }
 
+    if (m_dirtyRows.size() != static_cast<size_t>(m_rows)) {
+        m_dirtyRows.assign(static_cast<size_t>(m_rows), m_allDirty ? uint8_t{1} : uint8_t{0});
+    }
+
     if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) {
+        markAllDirtyLocked();
         if (ghostty_render_state_get(m_impl->renderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_impl->rowIter) ==
             GHOSTTY_SUCCESS) {
             int rowY = 0;
@@ -593,12 +641,19 @@ void TerminalBuffer::syncCacheLocked() const
             while (ghostty_render_state_row_iterator_next_dirty(m_impl->rowIter, &rowY)) {
                 if (rowY < static_cast<uint16_t>(m_rows)) {
                     populateRowLocked(static_cast<int>(rowY));
+                    markRowDirtyLocked(static_cast<int>(rowY));
                 }
             }
         }
     }
 
     updateMetadataLocked(m_cachedSnapshot);
+    if (prevCursorRow != m_cachedSnapshot.cursorRow ||
+        prevCursorCol != m_cachedSnapshot.cursorCol ||
+        prevCursorVisible != m_cachedSnapshot.cursorVisible) {
+        markRowDirtyLocked(prevCursorRow);
+        markRowDirtyLocked(m_cachedSnapshot.cursorRow);
+    }
     ghostty_render_state_clean(m_impl->renderState);
     m_cacheDirty = false;
 }
@@ -609,6 +664,8 @@ void TerminalBuffer::copyRenderSnapshot(TermRenderSnapshot &out)
     if (m_syncOutput && m_hasFrozenSnapshot) {
         out = m_frozenSnapshot;
         out.title = m_title;
+        out.allDirty = true;
+        out.dirtyRows.assign(static_cast<size_t>(std::max(0, out.rows)), 1u);
         return;
     }
 
@@ -618,6 +675,122 @@ void TerminalBuffer::copyRenderSnapshot(TermRenderSnapshot &out)
         updateMetadataLocked(m_cachedSnapshot);
     }
     out = m_cachedSnapshot;
+    out.allDirty = true;
+    out.dirtyRows.assign(static_cast<size_t>(std::max(0, out.rows)), 1u);
+}
+
+void TerminalBuffer::consumeRenderSnapshot(TermRenderSnapshot &out)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_syncOutput && m_hasFrozenSnapshot) {
+        if (m_frozenPendingConsume || out.cols != m_frozenSnapshot.cols || out.rows != m_frozenSnapshot.rows ||
+            out.visibleLines.size() != m_frozenSnapshot.visibleLines.size()) {
+            out = m_frozenSnapshot;
+            out.allDirty = true;
+            out.dirtyRows.assign(static_cast<size_t>(std::max(0, out.rows)), 1u);
+            m_frozenPendingConsume = false;
+        } else {
+            out.allDirty = false;
+            out.dirtyRows.assign(static_cast<size_t>(std::max(0, out.rows)), 0u);
+        }
+        out.title = m_title;
+        return;
+    }
+
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    } else {
+        updateMetadataLocked(m_cachedSnapshot);
+    }
+
+    const bool fullCopy = m_allDirty
+        || out.cols != m_cachedSnapshot.cols
+        || out.rows != m_cachedSnapshot.rows
+        || out.visibleLines.size() != m_cachedSnapshot.visibleLines.size();
+
+    out.cols = m_cachedSnapshot.cols;
+    out.rows = m_cachedSnapshot.rows;
+    out.cursorCol = m_cachedSnapshot.cursorCol;
+    out.cursorRow = m_cachedSnapshot.cursorRow;
+    out.cursorVisible = m_cachedSnapshot.cursorVisible;
+    out.altScreen = m_cachedSnapshot.altScreen;
+    out.scrollOffset = m_cachedSnapshot.scrollOffset;
+    out.maxScrollOffset = m_cachedSnapshot.maxScrollOffset;
+    out.title = m_cachedSnapshot.title;
+    out.cursorStyle = m_cachedSnapshot.cursorStyle;
+    out.cursorBlink = m_cachedSnapshot.cursorBlink;
+
+    if (fullCopy) {
+        out.visibleLines = m_cachedSnapshot.visibleLines;
+        out.allDirty = true;
+        out.dirtyRows.assign(static_cast<size_t>(std::max(0, out.rows)), 1u);
+    } else {
+        out.allDirty = false;
+        out.dirtyRows = m_dirtyRows;
+        const size_t rowCount = std::min(out.visibleLines.size(), m_cachedSnapshot.visibleLines.size());
+        for (size_t r = 0; r < rowCount; ++r) {
+            if (r < m_dirtyRows.size() && m_dirtyRows[r] != 0) {
+                out.visibleLines[r] = m_cachedSnapshot.visibleLines[r];
+            }
+        }
+    }
+
+    clearDirtyLocked();
+}
+
+QString TerminalBuffer::cachedTitle() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_title;
+}
+
+void TerminalBuffer::cursorPosition(int &outCol, int &outRow) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    } else {
+        updateMetadataLocked(m_cachedSnapshot);
+    }
+    outCol = m_cachedSnapshot.cursorCol;
+    outRow = m_cachedSnapshot.cursorRow;
+}
+
+std::vector<uint8_t> TerminalBuffer::dirtyRows() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    }
+    return m_dirtyRows;
+}
+
+bool TerminalBuffer::allDirty() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    }
+    return m_allDirty;
+}
+
+bool TerminalBuffer::hasDirtyRows() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_cacheDirty) {
+        syncCacheLocked();
+    }
+    if (m_allDirty) return true;
+    for (uint8_t flag : m_dirtyRows) {
+        if (flag != 0) return true;
+    }
+    return false;
+}
+
+void TerminalBuffer::clearDirty()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    clearDirtyLocked();
 }
 
 void TerminalBuffer::scrollLines(int delta)
@@ -637,6 +810,7 @@ void TerminalBuffer::scrollLines(int delta)
     behavior.value.delta = -static_cast<intptr_t>(delta);
     ghostty_terminal_scroll_viewport(m_impl->term, behavior);
     m_cacheDirty = true;
+    markAllDirtyLocked();
 }
 
 void TerminalBuffer::resetScrollOffset()
@@ -648,6 +822,7 @@ void TerminalBuffer::resetScrollOffset()
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
     ghostty_terminal_scroll_viewport(m_impl->term, behavior);
     m_cacheDirty = true;
+    markAllDirtyLocked();
 }
 
 int TerminalBuffer::scrollOffset() const

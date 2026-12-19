@@ -342,6 +342,23 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertValid(schema, dict(empty_layout, sidebarWidth=252, rightSidebarWidth=272))
         self.assertValid(schema, dict(nested_layout, sidebarWidth=190, rightSidebarWidth=480))
 
+        # Optional per-category zoom scales validate for full, partial, and boundary values
+        self.assertValid(
+            schema,
+            dict(
+                empty_layout,
+                categoryScales={
+                    "terminal": 1.2,
+                    "chat": 0.75,
+                    "markdown": 2.0,
+                    "code": 1.0,
+                    "sidebar": 0.9,
+                },
+            ),
+        )
+        self.assertValid(schema, dict(nested_layout, categoryScales={"code": 1.35}))
+        self.assertValid(schema, dict(empty_layout, categoryScales={}))
+
     def test_workspace_layout_rejects_v1_and_invalid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")
 
@@ -415,6 +432,12 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, sidebarWidth=900))
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, rightSidebarWidth=120))
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, rightSidebarWidth="272"))
+
+        # Invalid categoryScales bounds, unknown keys, and wrong types must fail validation
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"terminal": 0.5}))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"code": 2.5}))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"browser": 1.0}))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"chat": "large"}))
 
     def test_projects_schema_valid_and_invalid_payloads(self) -> None:
         schema = load_schema("projects.schema.json")

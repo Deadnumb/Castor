@@ -17,6 +17,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -57,14 +58,20 @@ struct CastorProcessMemoryCountersEx2 {
     SIZE_T PrivateWorkingSetSize;
     ULONG64 SharedCommitUsage;
 };
+
+namespace {
+
+constexpr UINT kTrayIconId = 1;
+constexpr UINT kTrayCallbackMsg = WM_APP + 0x42;
+constexpr UINT kTrayCmdRestore = 1001;
+constexpr UINT kTrayCmdQuitRuntime = 1002;
+
+} // namespace
 #endif
 
 WinAcrylicController::WinAcrylicController(QObject *parent)
     : QObject(parent)
 {
-    m_memTimer.setInterval(1000);
-    connect(&m_memTimer, &QTimer::timeout, this, &WinAcrylicController::updateMemoryStats);
-    m_memTimer.start();
     updateMemoryStats();
 
     // Coalesce high-frequency Ctrl+Wheel zoom notches into one layout update per frame.
@@ -81,6 +88,7 @@ WinAcrylicController::WinAcrylicController(QObject *parent)
 
 WinAcrylicController::~WinAcrylicController()
 {
+    removeTrayIcon();
     if (auto *app = QCoreApplication::instance()) {
         app->removeNativeEventFilter(this);
     }
@@ -137,6 +145,7 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 #endif
+    installTrayIcon();
     syncMaximizedState();
     updateMemoryStats();
 }
@@ -320,7 +329,7 @@ void WinAcrylicController::syncMaximizedState()
     }
 }
 
-void WinAcrylicController::updateMemoryStats()
+double WinAcrylicController::samplePrivateWorkingSetMb() const
 {
 #ifdef Q_OS_WIN
     CastorProcessMemoryCountersEx2 pmc2{};
@@ -331,8 +340,7 @@ void WinAcrylicController::updateMemoryStats()
         m_privateWsMb = static_cast<double>(pmc2.PrivateWorkingSetSize) / (1024.0 * 1024.0);
         m_privateBytesMb = static_cast<double>(pmc2.PrivateUsage) / (1024.0 * 1024.0);
         m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
-        emit memoryTextChanged();
-        return;
+        return m_privateWsMb;
     }
     PROCESS_MEMORY_COUNTERS_EX pmc{};
     pmc.cb = sizeof(pmc);
@@ -342,7 +350,126 @@ void WinAcrylicController::updateMemoryStats()
         m_privateWsMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
         m_privateBytesMb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
         m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
-        emit memoryTextChanged();
+        return m_privateWsMb;
+    }
+#endif
+    return m_privateWsMb;
+}
+
+void WinAcrylicController::updateMemoryStats()
+{
+    samplePrivateWorkingSetMb();
+    emit memoryTextChanged();
+}
+
+void WinAcrylicController::installTrayIcon()
+{
+#ifdef Q_OS_WIN
+    removeTrayIcon();
+    HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
+    if (!hwnd) return;
+
+    const HINSTANCE hInst = GetModuleHandleW(nullptr);
+    const int cx = GetSystemMetrics(SM_CXSMICON);
+    const int cy = GetSystemMetrics(SM_CYSMICON);
+    HICON icon = static_cast<HICON>(
+        LoadImageW(hInst, L"IDI_ICON1", IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR));
+    if (!icon) {
+        icon = LoadIconW(hInst, L"IDI_ICON1");
+    }
+    const bool ownsIcon = (icon != nullptr);
+    if (!icon) {
+        icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+    }
+
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = kTrayCallbackMsg;
+    nid.hIcon = icon;
+    wcsncpy_s(nid.szTip, L"Castor", _TRUNCATE);
+
+    if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+        m_trayAdded = true;
+        m_trayIcon = ownsIcon ? icon : nullptr;
+    } else if (ownsIcon) {
+        DestroyIcon(icon);
+    }
+#endif
+}
+
+void WinAcrylicController::removeTrayIcon()
+{
+#ifdef Q_OS_WIN
+    if (m_trayAdded) {
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = reinterpret_cast<HWND>(m_hwnd);
+        nid.uID = kTrayIconId;
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        m_trayAdded = false;
+    }
+    if (m_trayIcon) {
+        DestroyIcon(static_cast<HICON>(m_trayIcon));
+        m_trayIcon = nullptr;
+    }
+#endif
+}
+
+void WinAcrylicController::restoreMainWindowFromTray()
+{
+#ifdef Q_OS_WIN
+    if (HWND hwnd = reinterpret_cast<HWND>(m_hwnd)) {
+        if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
+#else
+    if (m_window) {
+        m_window->showNormal();
+        m_window->raise();
+        m_window->requestActivate();
+    }
+#endif
+    emit trayRestoreRequested();
+}
+
+void WinAcrylicController::showTrayContextMenu()
+{
+#ifdef Q_OS_WIN
+    HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
+    if (!hwnd) return;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    AppendMenuW(menu, MF_STRING, kTrayCmdRestore, L"打开 Castor");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kTrayCmdQuitRuntime, L"退出后台运行时");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    // Win32 requires foregrounding the owner window so clicking outside dismisses the menu.
+    SetForegroundWindow(hwnd);
+    const UINT cmd = TrackPopupMenu(menu,
+                                    TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                    pt.x,
+                                    pt.y,
+                                    0,
+                                    hwnd,
+                                    nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    if (cmd == kTrayCmdRestore) {
+        restoreMainWindowFromTray();
+    } else if (cmd == kTrayCmdQuitRuntime) {
+        emit trayQuitRuntimeRequested();
     }
 #endif
 }
@@ -437,6 +564,21 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
 
     case WM_DWMCOMPOSITIONCHANGED: {
         applyDwmAttributes();
+        break;
+    }
+
+    case kTrayCallbackMsg: {
+        const UINT trayEvent = LOWORD(msg->lParam);
+        if (trayEvent == WM_LBUTTONUP || trayEvent == WM_LBUTTONDBLCLK) {
+            restoreMainWindowFromTray();
+            *result = 0;
+            return true;
+        }
+        if (trayEvent == WM_RBUTTONUP || trayEvent == WM_CONTEXTMENU) {
+            showTrayContextMenu();
+            *result = 0;
+            return true;
+        }
         break;
     }
 
