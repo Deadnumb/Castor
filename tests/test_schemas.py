@@ -28,6 +28,7 @@ EXPECTED_SCHEMAS = (
     "session-event.schema.json",
     "terminal-prefs.schema.json",
     "runtime-rpc.schema.json",
+    "orchestration-rpc.schema.json",
 )
 
 
@@ -734,6 +735,87 @@ class TestCastorSchemas(unittest.TestCase):
             },
             # Boolean id must not pass as integer
             {"jsonrpc": "2.0", "id": True, "method": "projects.list"},
+        ]
+        for frame in invalid_frames:
+            self.assertInvalid(schema, frame)
+
+    def test_orchestration_rpc_schema_valid_and_invalid_frames(self) -> None:
+        schema = load_schema("orchestration-rpc.schema.json")
+        sample_task = {
+            "taskId": "task-abcdef123456",
+            "sessionId": "sess-abcdef123456",
+            "parentTaskId": "root",
+            "depth": 1,
+            "mode": "attached",
+            "agentType": "codex",
+            "cwd": ".",
+            "prompt": "Audit IPC framing",
+            "state": "running",
+            "resultSummary": "",
+            "errorMessage": "",
+            "createdAtMs": 1734567890000,
+            "updatedAtMs": 1734567890001,
+        }
+        valid_frames = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "orch.spawn",
+                "params": {"prompt": "Audit IPC", "mode": "attached", "agentType": "codex", "cwd": "."},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": "r2",
+                "method": "orch.send",
+                "params": {"taskId": "task-1", "message": "Check headers"},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "orch.wait",
+                "params": {"taskIds": ["task-1"], "timeoutMs": 5000, "wakeOnWaitingInput": True},
+            },
+            {"jsonrpc": "2.0", "id": 4, "method": "orch.status"},
+            {"jsonrpc": "2.0", "id": 5, "method": "orch.status", "params": {"taskId": "task-1"}},
+            {"jsonrpc": "2.0", "id": 6, "method": "orch.stop", "params": {"taskId": "task-1"}},
+            {"jsonrpc": "2.0", "id": 7, "method": "orch.kill", "params": {"taskId": "task-1"}},
+            {"jsonrpc": "2.0", "id": 1, "result": {"task": sample_task}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "result": {"timedOut": False, "wakeReason": "terminal", "tasks": [sample_task]},
+            },
+            {"jsonrpc": "2.0", "id": 4, "result": {"tasks": [sample_task]}},
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {
+                    "code": -32002,
+                    "message": "Nested grandchild spawn is forbidden by runtime topology policy",
+                    "data": {"errorCode": "ERR_MAX_DEPTH_EXCEEDED"},
+                },
+            },
+        ]
+        for frame in valid_frames:
+            self.assertValid(schema, frame)
+
+        invalid_frames = [
+            # Depth > 1 violates 1-level topology invariant
+            {"jsonrpc": "2.0", "id": 1, "result": {"task": dict(sample_task, depth=2)}},
+            # Missing required prompt on orch.spawn
+            {"jsonrpc": "2.0", "id": 1, "method": "orch.spawn", "params": {"mode": "attached"}},
+            # Empty taskIds on orch.wait
+            {"jsonrpc": "2.0", "id": 3, "method": "orch.wait", "params": {"taskIds": []}},
+            # Unknown agentType
+            {"jsonrpc": "2.0", "id": 1, "method": "orch.spawn", "params": {"prompt": "hi", "agentType": "other"}},
+            # Leaking scopedToken on taskRecord
+            {"jsonrpc": "2.0", "id": 4, "result": {"tasks": [dict(sample_task, scopedToken="secret")]}},
+            # Unknown errorCode
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {"code": -32099, "message": "boom", "data": {"errorCode": "ERR_UNKNOWN"}},
+            },
         ]
         for frame in invalid_frames:
             self.assertInvalid(schema, frame)

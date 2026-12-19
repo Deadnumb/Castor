@@ -85,12 +85,14 @@ target("castor_core")
         "src/core/storage/runtime_store.cpp",
         "src/core/git/libgit2_service.cpp",
         "src/platform/ipc/win_named_pipe.cpp",
+        "src/platform/ipc/win_pipe_client.cpp",
         "src/platform/process/win_job_object.cpp",
         "src/platform/pty/win_conpty_raw.cpp",
         "src/runtime/scheduler.cpp",
         "src/runtime/session_registry.cpp",
         "src/runtime/ipc_server.cpp",
-        "src/runtime/drivers/codex_runtime_driver.cpp"
+        "src/runtime/drivers/codex_runtime_driver.cpp",
+        "src/runtime/orchestration/orchestrator.cpp"
     )
 
     if is_plat("windows") then
@@ -121,7 +123,11 @@ target("castor_tests")
     set_default(false)
     add_deps("castor_core")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
-    add_files("tests/cpp/main_tests.cpp", "tests/cpp/test_runtime_core.cpp")
+    add_files(
+        "tests/cpp/main_tests.cpp",
+        "tests/cpp/test_runtime_core.cpp",
+        "tests/cpp/test_orchestration.cpp"
+    )
 target_end()
 
 -- Native memory/FPS/throughput local benchmark harness.

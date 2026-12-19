@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <string>
 
+int runOrchestrationTests();
+
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
         if (!(cond)) {                                                         \
@@ -69,10 +71,9 @@ int main()
     CASTOR_CHECK(parser != nullptr);
     ts_parser_delete(parser);
 
-    if (runRuntimeCoreTests() != 0) {
-        return 1;
-    }
+    CASTOR_CHECK(runRuntimeCoreTests() == 0);
+    CASTOR_CHECK(runOrchestrationTests() == 0);
 
-    std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter + runtime_core)\n");
+    std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter + runtime_core + orchestration)\n");
     return 0;
 }
