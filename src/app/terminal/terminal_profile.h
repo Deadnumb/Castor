@@ -55,6 +55,7 @@ public:
     Q_INVOKABLE void saveOverrides();
 
     static TerminalPrefsData detectHostDefaults();
+    static TerminalPrefsData detectHostDefaultsUncached();
     static QFont::Weight parseWeight(const QString &name);
 
 signals:

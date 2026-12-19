@@ -32,6 +32,8 @@ class TerminalItem : public QQuickItem {
     Q_PROPERTY(int rows READ rows NOTIFY gridSizeChanged)
     Q_PROPERTY(int cols READ cols NOTIFY gridSizeChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY zoomScaleChanged)
+    Q_PROPERTY(double terminalScale READ zoomScale WRITE setZoomScale NOTIFY zoomScaleChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
     Q_PROPERTY(int fontWeight READ fontWeight WRITE setFontWeight NOTIFY fontWeightChanged)
     Q_PROPERTY(QString cursorShape READ cursorShape WRITE setCursorShape NOTIFY cursorShapeChanged)
@@ -54,6 +56,9 @@ public:
 
     int fontSize() const { return m_fontSize; }
     void setFontSize(int px);
+
+    double zoomScale() const { return m_zoomScale; }
+    void setZoomScale(double scale);
 
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
@@ -98,6 +103,7 @@ signals:
     void runningChanged();
     void gridSizeChanged();
     void fontSizeChanged();
+    void zoomScaleChanged();
     void fontFamilyChanged();
     void fontWeightChanged();
     void cursorShapeChanged();
@@ -120,6 +126,7 @@ protected:
     void wheelEvent(QWheelEvent *ev) override;
     void focusInEvent(QFocusEvent *ev) override;
     void focusOutEvent(QFocusEvent *ev) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
     void inputMethodEvent(QInputMethodEvent *ev) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
@@ -127,12 +134,16 @@ protected:
 private slots:
     void flushPendingFrame();
     void applyPendingPtyResize();
+    void applySettledZoom();
     void toggleCursorBlink();
     void runDeferredAutoStart();
 
 private:
+    void recomputeEffectiveFontSize();
     void recomputeCellMetrics();
     void applyFontMetricsChange();
+    void scheduleFrameFlush();
+    void updateCursorTimerState();
     void updateGridDimensions(bool immediatePty);
     void syncBufferDefaultColors();
     void sendRawBytes(const QByteArray &bytes);
@@ -149,6 +160,9 @@ private:
     QString m_shellCommand;
     QString m_fontFamily = QStringLiteral("Cascadia Mono");
     int m_fontSize = 13;
+    int m_effectiveFontSize = 13;
+    double m_zoomScale = 1.0;
+    double m_settledZoomScale = 1.0;
     int m_fontWeight = QFont::Normal;
     QString m_cursorShape = QStringLiteral("bar");
     bool m_autoStart = true;
@@ -182,13 +196,14 @@ private:
     // Active IME composition text
     QString m_preeditText;
 
-    // Cursor blink, startup settle, and VSync frame coalescing timers
+    // Cursor blink, startup settle, zoom settle, and single-shot VSync frame coalescing timers
     bool m_cursorBlinkOn = true;
     std::atomic<bool> m_frameDirty{false};
     QTimer m_frameTimer;
     QTimer m_resizeDebounce;
     QTimer m_cursorTimer;
     QTimer m_startSettleTimer;
+    QTimer m_zoomSettleTimer;
     bool m_ptyResizePending = false;
     TermRenderSnapshot m_renderSnap;
 };

@@ -21,6 +21,17 @@
     "terminalTheme": { "enum": ["dark", "follow"] },
     "uiFont": { "type": "string" },
     "uiScale": { "type": "number", "minimum": 0.8, "maximum": 1.75 },
+    "categoryScales": {
+      "type": "object",
+      "properties": {
+        "terminal": { "type": "number", "minimum": 0.75, "maximum": 2.0 },
+        "chat": { "type": "number", "minimum": 0.75, "maximum": 2.0 },
+        "markdown": { "type": "number", "minimum": 0.75, "maximum": 2.0 },
+        "code": { "type": "number", "minimum": 0.75, "maximum": 2.0 },
+        "sidebar": { "type": "number", "minimum": 0.75, "maximum": 2.0 }
+      },
+      "additionalProperties": false
+    },
     "sidebarCollapsed": { "type": "boolean" },
     "sidebarWidth": { "type": "integer", "minimum": 180, "maximum": 480 },
     "rightSidebarOpen": { "type": "boolean" },

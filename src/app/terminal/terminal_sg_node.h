@@ -1,18 +1,16 @@
 #pragma once
 
-#include "glyph_rasterizer.h"
+#include "shared_glyph_atlas.h"
 #include "terminal_buffer.h"
 
 #include <QColor>
 #include <QFont>
-#include <QImage>
 #include <QPoint>
 #include <QSGGeometry>
-#include <QSGNode>
+#include <QSGTransformNode>
 #include <QString>
 #include <cstdint>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 class GlyphAtlasMaterial;
@@ -45,27 +43,29 @@ struct TerminalFrameState {
     QPoint selEnd{-1, -1};
     QString preeditText;
     QColor defaultBg = QColor(0x13, 0x15, 0x1A);
+    qreal previewScale = 1.0;
 };
 
 /**
- * Scene-graph-owned 2-draw-call GPU terminal renderer.
+ * Scene-graph GPU terminal renderer backed by SharedGlyphAtlas paged sheets.
  *
  * Child draw batches:
  *   1. m_bgNode: cell backgrounds, selection highlight, cursor, underlines,
  *      strikethroughs, IME preedit box, and scrollback indicator thumb using
  *      QSGVertexColorMaterial (premultiplied RGBA).
- *   2. m_glyphNode: all terminal glyphs in one indexed triangle batch backed
- *      by a dynamically grown (512 -> 1024 -> 2048) shelf-packed RGBA8888
- *      glyph atlas and a custom QSGMaterialShader loading
- *      :/shaders/glyph.{vert,frag}.qsb with ClearType RGB subpixel blending.
+ *   2. m_pageBatches[p]: glyph quads referencing page p of the shared 512x512
+ *      atlas (only 1 glyph batch when glyphs fit on page 0). Only pages whose
+ *      monotonic revision advanced since last sync upload to the GPU.
+ *
+ * Row-level vertex caches keep unchanged rows untouched across frames; only
+ * rows flagged dirty by TerminalBuffer, cursor movement, or selection changes
+ * are rebuilt. Preview zoom applies a lightweight QSGTransformNode matrix
+ * without thrashing the glyph atlas during active wheel gestures.
  *
  * Threading: owned and mutated exclusively on the Qt Quick render thread.
  */
-class TerminalSGNode final : public QSGNode {
+class TerminalSGNode final : public QSGTransformNode {
 public:
-    static constexpr int kInitialAtlasSize = 512;
-    static constexpr int kMaxAtlasSize = 2048;
-
     struct GlyphVertex {
         float x, y;
         float u, v;
@@ -83,76 +83,78 @@ public:
     void syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap, const TerminalFrameState &state);
 
 private:
-    struct GlyphKey {
-        char32_t cp = 0;
-        uint8_t style = 0; // bit 0 = bold, bit 1 = italic, bit 2 = double-width
-        QString grapheme;  // empty for single-codepoint cells
-
-        bool operator==(const GlyphKey &o) const noexcept
-        {
-            return cp == o.cp && style == o.style && grapheme == o.grapheme;
-        }
+    struct GlyphQuad {
+        uint32_t page = 0;
+        GlyphVertex v[4];
     };
 
-    struct GlyphKeyHash {
-        size_t operator()(const GlyphKey &k) const noexcept
-        {
-            size_t h = (static_cast<size_t>(k.cp) * 2654435761u) ^ (static_cast<size_t>(k.style) << 24);
-            if (!k.grapheme.isEmpty()) {
-                h ^= static_cast<size_t>(qHash(k.grapheme)) + 0x9e3779b9u + (h << 6) + (h >> 2);
-            }
-            return h;
-        }
+    struct RowGeometryCache {
+        std::vector<QSGGeometry::ColoredPoint2D> bgVerts;
+        std::vector<GlyphQuad> glyphQuads;
     };
 
-    struct GlyphEntry {
-        float u0 = 0.0f;
-        float v0 = 0.0f;
-        float u1 = 0.0f;
-        float v1 = 0.0f;
-        float drawW = 0.0f;
-        float drawH = 0.0f;
-        float offsetX = 0.0f;
-        float offsetY = 0.0f;
-        float mode = 0.0f; // 0 = grayscale/Powerline, 1 = ClearType RGB, 2 = color glyph
-        bool empty = false;
+    struct PageRenderBatch {
+        QSGGeometryNode *node = nullptr;
+        GlyphAtlasMaterial *material = nullptr;
+        QSGTexture *texture = nullptr;
+        uint64_t syncedRevision = 0;
+        std::vector<GlyphVertex> verts;
+        std::vector<uint32_t> indices;
     };
 
-    void ensureAtlasParams(const QString &family, int fontPx, int fontWeight,
+    void ensureSharedAtlas(const QString &family, int fontPx, int fontWeight,
                            qreal dpr, qreal cellW, qreal cellH, qreal baseline);
-    void resetAtlas(const QString &family, int fontPx, int fontWeight,
-                    qreal dpr, qreal cellW, qreal cellH, qreal baseline);
-    void growAtlas(int targetSize);
-    void blitToAtlas(const QImage &src, int dstX, int dstY);
-    const GlyphEntry &getOrRasterize(const QString &grapheme, char32_t cp,
-                                     bool bold, bool italic, int cellSpan);
-    void syncAtlasTexture(QQuickWindow *win);
+    void ensurePageBatchCount(size_t neededPages);
+    void syncDirtyAtlasPages(QQuickWindow *win);
+    void rebuildRow(int row,
+                    const TermRenderSnapshot &snap,
+                    const TerminalFrameState &state,
+                    qreal dpr,
+                    bool hasSelection,
+                    const QPoint &selStartNorm,
+                    const QPoint &selEndNorm,
+                    bool cursorBlinkVisible,
+                    RowGeometryCache &cache);
+    void uploadBatches(const TermRenderSnapshot &snap, const TerminalFrameState &state);
 
     QSGGeometryNode *m_bgNode = nullptr;
-    QSGGeometryNode *m_glyphNode = nullptr;
-    GlyphAtlasMaterial *m_glyphMaterial = nullptr;
-    QSGTexture *m_atlasTexture = nullptr;
-    std::unique_ptr<GlyphRasterizer> m_rasterizer;
+    std::vector<PageRenderBatch> m_pageBatches;
+    std::shared_ptr<SharedGlyphAtlas> m_atlas;
 
-    QImage m_atlasImage;
-    int m_atlasSize = kInitialAtlasSize;
-    std::unordered_map<GlyphKey, GlyphEntry, GlyphKeyHash> m_entries;
     QString m_cachedFamily;
-    int m_cachedFontPx = 13;
-    int m_cachedFontWeight = QFont::Normal;
-    qreal m_cachedDpr = 1.0;
-    qreal m_cachedCellW = 8.0;
-    qreal m_cachedCellH = 18.0;
-    qreal m_cachedBaseline = 14.0;
-    int m_penX = 1;
-    int m_penY = 1;
-    int m_shelfH = 0;
-    bool m_atlasDirty = true;
-    quint64 m_atlasGeneration = 0;
+    int m_cachedFontPx = -1;
+    int m_cachedFontWeight = -1;
+    qreal m_cachedDpr = -1.0;
+    qreal m_cachedCellW = -1.0;
+    qreal m_cachedCellH = -1.0;
+    qreal m_cachedBaseline = -1.0;
+    qreal m_cachedPadX = -1.0;
+    qreal m_cachedPadY = -1.0;
+    qreal m_cachedItemW = -1.0;
+    qreal m_cachedItemH = -1.0;
+    qreal m_cachedPreviewScale = -1.0;
+    QColor m_cachedDefaultFg;
+    QColor m_cachedDefaultBg;
+    QColor m_cachedCursorColor;
+    QString m_cachedCursorShape;
+    uint64_t m_cachedAtlasGen = 0;
 
-    // Reused render-thread geometry buffers to avoid per-frame heap allocations at 120 Hz.
+    int m_lastCols = 0;
+    int m_lastRows = 0;
+    int m_lastCursorRow = -1;
+    int m_lastCursorCol = -1;
+    bool m_lastCursorVisible = false;
+    bool m_lastCursorBlinkVisible = false;
+    bool m_lastHasFocus = false;
+    bool m_lastHasSelection = false;
+    QPoint m_lastSelStart{-1, -1};
+    QPoint m_lastSelEnd{-1, -1};
+    QString m_lastPreeditText;
+    int m_lastScrollOffset = 0;
+    int m_lastMaxScrollOffset = 0;
+
+    std::vector<RowGeometryCache> m_rowCache;
+    std::vector<uint8_t> m_rowDirtyMask;
     std::vector<QSGGeometry::ColoredPoint2D> m_bgVerts;
     std::vector<uint32_t> m_bgIndices;
-    std::vector<GlyphVertex> m_glyphVerts;
-    std::vector<uint32_t> m_glyphIndices;
 };
