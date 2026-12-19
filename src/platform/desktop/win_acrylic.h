@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractNativeEventFilter>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QQuickWindow>
@@ -23,6 +24,7 @@ public:
     ~WinAcrylicController() override;
 
     void attachWindow(QQuickWindow *window);
+    Q_INVOKABLE void detachWindow();
 
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool dark);
@@ -75,8 +77,12 @@ private:
     mutable double m_privateWsMb = 0.0;
     mutable double m_privateBytesMb = 0.0;
     bool m_trayAdded = false;
+    bool m_trayEnabled = true;
     void *m_trayIcon = nullptr;
+    unsigned int m_taskbarCreatedMsg = 0;
     QTimer m_zoomCoalesceTimer;
+    QElapsedTimer m_zoomLastEventTimer;
+    int m_zoomAngleAccum = 0;
     int m_pendingZoomSteps = 0;
     QPointF m_pendingZoomPos;
 };

@@ -4,7 +4,9 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
 #include <memory>
+#include <thread>
 
 class AgentRuntime;
 class ProjectStore;
@@ -102,6 +104,7 @@ public:
     Q_INVOKABLE void stopStreaming();
     Q_INVOKABLE bool ensureRuntimeDaemon();
     Q_INVOKABLE bool stopBackgroundRuntime();
+    Q_INVOKABLE void stopBackgroundRuntimeAsync();
 
 signals:
     void workspaceChanged();
@@ -114,6 +117,7 @@ signals:
     void streamingChanged();
     void messagesChanged();
     void runtimeStateChanged();
+    void runtimeStopFinished(bool stopped);
 
 private:
     QString m_dataDir;
@@ -126,4 +130,10 @@ private:
     bool m_darkMode = false;
     bool m_runtimeConnected = false;
     int m_runtimePid = 0;
+
+    std::atomic<bool> m_shuttingDown{false};
+    std::atomic<bool> m_runtimeSpawnInFlight{false};
+    std::atomic<bool> m_runtimeStopInFlight{false};
+    std::thread m_runtimeSpawnThread;
+    std::thread m_runtimeStopThread;
 };

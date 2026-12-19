@@ -108,6 +108,15 @@ Window {
         layoutStore.adjustZoom(steps)
     }
 
+    function resetAllZoom() {
+        layoutStore.resetZoom()
+        layoutStore.resetCategoryZoom("terminal")
+        layoutStore.resetCategoryZoom("chat")
+        layoutStore.resetCategoryZoom("markdown")
+        layoutStore.resetCategoryZoom("code")
+        layoutStore.resetCategoryZoom("sidebar")
+    }
+
     function toggleZenMode() {
         if (!zenMode) {
             preZenSidebarCollapsed = layoutStore.sidebarCollapsed
@@ -246,6 +255,9 @@ Window {
             const gid = layoutStore.groupIdForTab(tid)
             const active = layoutStore.isTabActiveInItsGroup(tid)
             const entry = gid ? groupRegistry[gid] : null
+            if (pane.isActivePane !== undefined) {
+                pane.isActivePane = (gid === layoutStore.activeGroupId && active)
+            }
             if (active && entry && entry.slot && entry.group && entry.group.visible &&
                 entry.slot.width > 4 && entry.slot.height > 4) {
                 const pt = entry.slot.mapToItem(paneStage, 0, 0)
@@ -437,7 +449,7 @@ Window {
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
-    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+0"]; onActivated: layoutStore.resetZoom() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+0"]; onActivated: mainWindow.resetAllZoom() }
 
     Component { id: termPaneComp; TerminalPane {} }
     Component { id: chatPaneComp; AgentChatPane {} }
@@ -529,7 +541,7 @@ Window {
                 layoutStore.zoomOut()
                 ev.accepted = true
             } else if (ctrl && ev.key === Qt.Key_0) {
-                layoutStore.resetZoom()
+                mainWindow.resetAllZoom()
                 ev.accepted = true
             }
         }

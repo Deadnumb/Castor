@@ -204,6 +204,22 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("README.md:2 [canonical-terms]" in x and "'SplitView'" in x for x in v), v)
         self.assertTrue(any("README.md:2 [canonical-terms]" in x and "'Hook'" in x for x in v), v)
 
+    def test_catches_qt_include_in_zero_qt_modules(self) -> None:
+        v = self._run_on_tree({
+            "src/cli/main.cpp": '#include <QString>\nint main() { return 0; }\n',
+            "src/core/storage/runtime_store.h": '#include <QtCore/QByteArray>\nstruct Store {};\n',
+        })
+        self.assertTrue(any("src/cli/main.cpp:1 [no-qt-in-core]" in x for x in v), v)
+        self.assertTrue(any("src/core/storage/runtime_store.h:1 [no-qt-in-core]" in x for x in v), v)
+
+    def test_allows_pure_cpp_in_zero_qt_modules_and_qt_in_ui_bridge(self) -> None:
+        v = self._run_on_tree({
+            "src/cli/main.cpp": '#include <string>\n#include <vector>\nint main() { return 0; }\n',
+            "src/core/storage/async_writer.cpp": '#include <fstream>\nvoid flush_log() {}\n',
+            "src/app/bridge/ui_adapter.cpp": '#include <QString>\nvoid adapt() {}\n',
+        })
+        self.assertEqual(v, [])
+
 
 if __name__ == "__main__":
     unittest.main()

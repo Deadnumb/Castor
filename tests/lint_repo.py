@@ -141,6 +141,32 @@ INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),
 ]
 
+# Qt headers are forbidden in headless core, IPC, platform, runtime, and CLI units.
+ZERO_QT_DIR_PREFIXES = (
+    "src/core/protocol/",
+    "src/platform/ipc/",
+    "src/platform/process/",
+    "src/platform/fs/",
+    "src/runtime/orchestration/",
+    "src/cli/",
+)
+
+ZERO_QT_FILE_STEMS = {
+    "src/core/ring_buffer",
+    "src/core/storage/async_writer",
+    "src/core/storage/runtime_store",
+    "src/core/git/libgit2_service",
+    "src/core/text/treesitter_highlighter",
+    "src/platform/pty/win_conpty_raw",
+    "src/runtime/scheduler",
+    "src/runtime/session_registry",
+    "src/runtime/ipc_server",
+    "src/runtime/drivers/codex_runtime_driver",
+    "src/runtime/main",
+}
+
+QT_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:Q[A-Z]|Qt)')
+
 LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
 
 
@@ -380,6 +406,22 @@ def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]
     return violations
 
 
+def check_no_qt_in_core(rel: str, text: str) -> list[str]:
+    in_scope = rel.startswith(ZERO_QT_DIR_PREFIXES) or rel.rsplit(".", 1)[0] in ZERO_QT_FILE_STEMS
+    if not in_scope:
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        m = QT_INCLUDE_RE.search(code)
+        if m:
+            violations.append(
+                f"{rel}:{idx} [no-qt-in-core] Qt header include matching '{m.group(0)}' is banned "
+                f"in zero-Qt core, platform, runtime, and CLI modules; use standard C++20 APIs."
+            )
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
@@ -422,6 +464,8 @@ def lint_repo(root: Path) -> list[str]:
                     for pat, msg in BANNED_STACK_PATTERNS:
                         if pat.search(code):
                             violations.append(f"{rel}:{idx} [banned-api] {msg}")
+                if path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
+                    violations.extend(check_no_qt_in_core(rel, text))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             violations.extend(check_canonical_terms(rel, text, term_rules))
