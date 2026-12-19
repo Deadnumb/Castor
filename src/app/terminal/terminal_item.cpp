@@ -2,9 +2,10 @@
 #include "terminal_profile.h"
 #include "terminal_sg_node.h"
 
+#include <ghostty/vt/paste.h>
+
 #include <QClipboard>
 #include <QFocusEvent>
-#include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
@@ -13,43 +14,11 @@
 #include <QMouseEvent>
 #include <QQuickWindow>
 #include <QScreen>
-#include <QSet>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 
 namespace {
-
-void registerFontFallbacks(const QString &family)
-{
-    const QString key = family.toLower();
-    if (key.isEmpty()) return;
-    static QSet<QString> s_registered;
-    if (s_registered.contains(key)) return;
-    s_registered.insert(key);
-    QFont::insertSubstitutions(family, {
-        QStringLiteral("CaskaydiaCove NFM"), QStringLiteral("CaskaydiaCove NF"),
-        QStringLiteral("Segoe UI Symbol"), QStringLiteral("Microsoft YaHei UI")
-    });
-}
-
-QString resolveMonoFont(const QString &preferred)
-{
-    const QStringList candidates = {
-        preferred, QStringLiteral("Monaspace Xenon NF"), QStringLiteral("CaskaydiaCove NFM"),
-        QStringLiteral("CaskaydiaCove NF"), QStringLiteral("Cascadia Mono"),
-        QStringLiteral("Cascadia Code"), QStringLiteral("JetBrains Mono"),
-        QStringLiteral("Consolas"), QStringLiteral("Courier New")
-    };
-    const QStringList families = QFontDatabase::families();
-    for (const QString &cand : candidates) {
-        if (cand.isEmpty()) continue;
-        for (const QString &f : families) {
-            if (f.compare(cand, Qt::CaseInsensitive) == 0) return f;
-        }
-    }
-    return QStringLiteral("Consolas");
-}
 
 QByteArray encodeKeySequence(int key, Qt::KeyboardModifiers mods, const QString &text, bool appCursor)
 {
@@ -128,13 +97,13 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     setCursor(Qt::IBeamCursor);
 
     const TerminalPrefsData hostDefaults = TerminalProfile::detectHostDefaults();
-    m_fontFamily = resolveMonoFont(hostDefaults.fontFamily);
+    m_fontFamily = TerminalProfile::resolveInstalledMonoFamily(hostDefaults.fontFamily);
     m_fontSize = hostDefaults.fontSizePx;
     m_effectiveFontSize = m_fontSize;
     m_fontWeight = static_cast<int>(TerminalProfile::parseWeight(hostDefaults.fontWeightName));
     m_cursorShape = hostDefaults.cursorShape;
     if (m_shellCommand.isEmpty()) m_shellCommand = hostDefaults.shellCommand;
-    registerFontFallbacks(m_fontFamily);
+    TerminalProfile::registerFontFallbacks(m_fontFamily);
     recomputeCellMetrics();
 
     m_buffer->setReplyCallback([this](const std::string &reply) {
@@ -261,10 +230,10 @@ void TerminalItem::applySettledZoom()
 
 void TerminalItem::setFontFamily(const QString &family)
 {
-    const QString resolved = resolveMonoFont(family);
+    const QString resolved = TerminalProfile::resolveInstalledMonoFamily(family);
     if (m_fontFamily != resolved) {
         m_fontFamily = resolved;
-        registerFontFallbacks(m_fontFamily);
+        TerminalProfile::registerFontFallbacks(m_fontFamily);
         applyFontMetricsChange();
         emit fontFamilyChanged();
     }
@@ -429,19 +398,29 @@ void TerminalItem::pasteClipboard()
     if (!cb) return;
     QString text = cb->text();
     if (text.isEmpty()) return;
-    text.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
-    text.replace(QStringLiteral("\n"), QStringLiteral("\r"));
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     m_buffer->resetScrollOffset();
     emit scrollOffsetChanged();
 
-    const QByteArray utf8 = text.toUtf8();
-    if (m_buffer->bracketedPaste()) {
-        QByteArray wrapped;
-        wrapped.reserve(utf8.size() + 16);
-        wrapped.append("\x1b[200~").append(utf8).append("\x1b[201~");
-        sendRawBytes(wrapped);
-    } else {
-        sendRawBytes(utf8);
+    QByteArray utf8 = text.toUtf8();
+    const bool bracketed = m_buffer->bracketedPaste();
+    size_t needed = 0;
+    GhosttyResult res = ghostty_paste_encode(
+        utf8.data(), static_cast<size_t>(utf8.size()), bracketed, nullptr, 0, &needed);
+    if (res == GHOSTTY_OUT_OF_SPACE && needed > 0) {
+        QByteArray encoded(static_cast<qsizetype>(needed), Qt::Uninitialized);
+        size_t written = 0;
+        res = ghostty_paste_encode(
+            utf8.data(),
+            static_cast<size_t>(utf8.size()),
+            bracketed,
+            reinterpret_cast<uint8_t *>(encoded.data()),
+            needed,
+            &written);
+        if (res == GHOSTTY_SUCCESS && written > 0) {
+            encoded.truncate(static_cast<qsizetype>(written));
+            sendRawBytes(encoded);
+        }
     }
 }
 

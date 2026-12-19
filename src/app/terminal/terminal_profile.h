@@ -57,6 +57,8 @@ public:
     static TerminalPrefsData detectHostDefaults();
     static TerminalPrefsData detectHostDefaultsUncached();
     static QFont::Weight parseWeight(const QString &name);
+    static QString resolveInstalledMonoFamily(const QString &preferred);
+    static void registerFontFallbacks(const QString &family);
 
 signals:
     void changed();

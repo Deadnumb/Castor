@@ -11,6 +11,12 @@
 #include <sstream>
 #include <system_error>
 
+#ifndef _WIN32
+#include <cerrno>
+#include <cstring>
+#include <unistd.h>
+#endif
+
 namespace castor::platform {
 
 namespace {
@@ -21,9 +27,111 @@ std::uint64_t filetimeToU64(const FILETIME &ft) noexcept
     return (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) |
            static_cast<std::uint64_t>(ft.dwLowDateTime);
 }
+
+std::wstring quoteWin32Arg(std::wstring_view arg)
+{
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring_view::npos) {
+        return std::wstring(arg);
+    }
+    std::wstring out;
+    out.push_back(L'"');
+    std::size_t backslashes = 0;
+    for (wchar_t ch : arg) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+            backslashes = 0;
+        } else {
+            out.append(backslashes, L'\\');
+            out.push_back(ch);
+            backslashes = 0;
+        }
+    }
+    out.append(backslashes * 2, L'\\');
+    out.push_back(L'"');
+    return out;
+}
 #endif
 
 } // namespace
+
+bool spawnDetachedProcess(const std::filesystem::path &exePath,
+                          const std::vector<std::string> &args,
+                          const std::filesystem::path &workDir,
+                          std::string &errorOut)
+{
+    errorOut.clear();
+    if (exePath.empty()) {
+        errorOut = "Executable path is empty";
+        return false;
+    }
+
+#ifdef _WIN32
+    const std::wstring exeW = exePath.wstring();
+    std::wstring cmdLine = quoteWin32Arg(exeW);
+    for (const std::string &arg : args) {
+        cmdLine.push_back(L' ');
+        cmdLine += quoteWin32Arg(utf8ToWide(arg));
+    }
+
+    std::wstring cwdW;
+    LPCWSTR cwdPtr = nullptr;
+    if (!workDir.empty()) {
+        cwdW = workDir.wstring();
+        cwdPtr = cwdW.c_str();
+    }
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exeW.c_str(),
+                        cmdLine.data(),
+                        nullptr,
+                        nullptr,
+                        FALSE,
+                        DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                        nullptr,
+                        cwdPtr,
+                        &si,
+                        &pi)) {
+        errorOut = "CreateProcessW failed: " + formatWin32Error(GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        errorOut = std::string("fork failed: ") + std::strerror(errno);
+        return false;
+    }
+    if (pid == 0) {
+        ::setsid();
+        if (!workDir.empty()) {
+            (void)::chdir(workDir.c_str());
+        }
+        std::string exeStr = exePath.string();
+        std::vector<std::string> ownedArgs;
+        ownedArgs.reserve(args.size() + 1);
+        ownedArgs.push_back(exeStr);
+        for (const auto &a : args) {
+            ownedArgs.push_back(a);
+        }
+        std::vector<char *> argv;
+        argv.reserve(ownedArgs.size() + 1);
+        for (auto &s : ownedArgs) {
+            argv.push_back(s.data());
+        }
+        argv.push_back(nullptr);
+        ::execv(exeStr.c_str(), argv.data());
+        ::_exit(127);
+    }
+    return true;
+#endif
+}
 
 #ifdef _WIN32
 

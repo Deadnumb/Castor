@@ -8,12 +8,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QHostAddress>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickItem>
@@ -23,82 +25,67 @@
 
 namespace {
 
-Qt::Key parseQtKey(const QString &keyName, QString &outText) {
-    const QString k = keyName.trimmed();
-    const QString kl = k.toLower();
-    if (kl == QLatin1String("enter") || kl == QLatin1String("return")) {
-        outText = QStringLiteral("\r");
-        return Qt::Key_Return;
-    }
-    if (kl == QLatin1String("backspace") || kl == QLatin1String("bs")) {
-        outText = QStringLiteral("\b");
-        return Qt::Key_Backspace;
-    }
-    if (kl == QLatin1String("tab")) {
-        outText = QStringLiteral("\t");
-        return Qt::Key_Tab;
-    }
-    if (kl == QLatin1String("backtab")) {
-        return Qt::Key_Backtab;
-    }
-    if (kl == QLatin1String("escape") || kl == QLatin1String("esc")) {
-        outText = QStringLiteral("\x1b");
-        return Qt::Key_Escape;
-    }
-    if (kl == QLatin1String("space")) {
-        outText = QStringLiteral(" ");
-        return Qt::Key_Space;
-    }
-    if (kl == QLatin1String("up"))
-        return Qt::Key_Up;
-    if (kl == QLatin1String("down"))
-        return Qt::Key_Down;
-    if (kl == QLatin1String("left"))
-        return Qt::Key_Left;
-    if (kl == QLatin1String("right"))
-        return Qt::Key_Right;
-    if (kl == QLatin1String("home"))
-        return Qt::Key_Home;
-    if (kl == QLatin1String("end"))
-        return Qt::Key_End;
-    if (kl == QLatin1String("delete") || kl == QLatin1String("del"))
-        return Qt::Key_Delete;
-    if (kl == QLatin1String("insert"))
-        return Qt::Key_Insert;
-    if (kl == QLatin1String("pageup") || kl == QLatin1String("pgup"))
-        return Qt::Key_PageUp;
-    if (kl == QLatin1String("pagedown") || kl == QLatin1String("pgdn"))
-        return Qt::Key_PageDown;
+bool parseKeyCombo(const QString &keyName, const QStringList &mods,
+                   Qt::Key &outKey, Qt::KeyboardModifiers &outMods, QString &outText) {
+    static const QHash<QString, QString> kAliases = {
+        {QStringLiteral("enter"), QStringLiteral("Return")},
+        {QStringLiteral("bs"), QStringLiteral("Backspace")},
+        {QStringLiteral("esc"), QStringLiteral("Esc")},
+        {QStringLiteral("escape"), QStringLiteral("Esc")},
+        {QStringLiteral("del"), QStringLiteral("Del")},
+        {QStringLiteral("delete"), QStringLiteral("Del")},
+        {QStringLiteral("ins"), QStringLiteral("Ins")},
+        {QStringLiteral("insert"), QStringLiteral("Ins")},
+        {QStringLiteral("pgup"), QStringLiteral("PgUp")},
+        {QStringLiteral("pageup"), QStringLiteral("PgUp")},
+        {QStringLiteral("pgdn"), QStringLiteral("PgDown")},
+        {QStringLiteral("pagedown"), QStringLiteral("PgDown")},
+        {QStringLiteral("ctrl"), QStringLiteral("Ctrl")},
+        {QStringLiteral("control"), QStringLiteral("Ctrl")},
+    };
+    const QString trimmedKey = keyName.trimmed();
+    if (trimmedKey.isEmpty())
+        return false;
 
-    if (k.size() == 1) {
-        const QChar ch = k.at(0);
-        outText = k;
-        const QChar up = ch.toUpper();
-        if (up >= QLatin1Char('A') && up <= QLatin1Char('Z')) {
-            return static_cast<Qt::Key>(Qt::Key_A + (up.unicode() - 'A'));
-        }
-        if (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) {
-            return static_cast<Qt::Key>(Qt::Key_0 + (ch.unicode() - '0'));
-        }
-        return static_cast<Qt::Key>(ch.unicode());
+    QStringList parts;
+    for (const QString &m : mods) {
+        const QString t = m.trimmed();
+        if (!t.isEmpty())
+            parts.append(kAliases.value(t.toLower(), t));
     }
-    return Qt::Key_unknown;
-}
+    parts.append(kAliases.value(trimmedKey.toLower(), trimmedKey));
 
-Qt::KeyboardModifiers parseMods(const QStringList &mods) {
-    Qt::KeyboardModifiers m = Qt::NoModifier;
-    for (const QString &s : mods) {
-        const QString sl = s.trimmed().toLower();
-        if (sl == QLatin1String("ctrl") || sl == QLatin1String("control"))
-            m |= Qt::ControlModifier;
-        else if (sl == QLatin1String("shift"))
-            m |= Qt::ShiftModifier;
-        else if (sl == QLatin1String("alt"))
-            m |= Qt::AltModifier;
-        else if (sl == QLatin1String("meta"))
-            m |= Qt::MetaModifier;
+    const QKeySequence seq =
+        QKeySequence::fromString(parts.join(QLatin1Char('+')), QKeySequence::PortableText);
+    if (!seq.isEmpty()) {
+        outKey = seq[0].key();
+        outMods = seq[0].keyboardModifiers();
+    } else if (trimmedKey.size() == 1) {
+        parts.last() = QStringLiteral("A");
+        const QKeySequence modSeq =
+            QKeySequence::fromString(parts.join(QLatin1Char('+')), QKeySequence::PortableText);
+        outMods = modSeq.isEmpty() ? Qt::NoModifier : modSeq[0].keyboardModifiers();
+        outKey = static_cast<Qt::Key>(trimmedKey.at(0).toUpper().unicode());
+    } else {
+        return false;
     }
-    return m;
+    if (outKey == Qt::Key_unknown)
+        return false;
+
+    if (outMods & Qt::ControlModifier) {
+        outText.clear();
+    } else {
+        switch (outKey) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:     outText = QStringLiteral("\r"); break;
+        case Qt::Key_Backspace: outText = QStringLiteral("\b"); break;
+        case Qt::Key_Tab:       outText = QStringLiteral("\t"); break;
+        case Qt::Key_Escape:    outText = QStringLiteral("\x1b"); break;
+        case Qt::Key_Space:     outText = QStringLiteral(" "); break;
+        default: if (trimmedKey.size() == 1) outText = trimmedKey; break;
+        }
+    }
+    return true;
 }
 
 int countTerminals(QQuickItem *item) {
@@ -249,15 +236,12 @@ bool CastorDebugServer::sendKeyToItem(QQuickItem *item, const QString &keyName,
     if (item) {
         item->forceActiveFocus(Qt::OtherFocusReason);
     }
+    Qt::Key qtKey = Qt::Key_unknown;
+    Qt::KeyboardModifiers km = Qt::NoModifier;
     QString text;
-    const Qt::Key qtKey = parseQtKey(keyName, text);
-    if (qtKey == Qt::Key_unknown) {
+    if (!parseKeyCombo(keyName, mods, qtKey, km, text)) {
         err = QStringLiteral("unknown key: %1").arg(keyName);
         return false;
-    }
-    const Qt::KeyboardModifiers km = parseMods(mods);
-    if (km & Qt::ControlModifier) {
-        text.clear();
     }
 
     if (item) {

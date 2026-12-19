@@ -1,6 +1,8 @@
 #include "app/app_bootstrap.h"
 
 #include <CLI/CLI.hpp>
+#include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -10,24 +12,55 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSurfaceFormat>
-#include <QTextStream>
+#include <memory>
+#include <mutex>
 #include <string>
 
 namespace castor::app {
 
 namespace {
 
+constexpr const char *kQmlLoggerName = "castor_qml";
+
+std::mutex g_logMutex;
 QString g_logDir;
+std::shared_ptr<spdlog::logger> g_qmlLogger;
+
+std::shared_ptr<spdlog::logger> ensureQmlLoggerLocked() {
+    if (g_qmlLogger) {
+        return g_qmlLogger;
+    }
+    const QString dir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
+    QDir().mkpath(dir);
+    const std::string logPath =
+        QDir(dir).filePath(QStringLiteral("castor_qml.log")).toUtf8().toStdString();
+    try {
+        spdlog::drop(kQmlLoggerName);
+        auto logger = spdlog::basic_logger_mt(kQmlLoggerName, logPath, false);
+        logger->set_pattern("%v");
+        logger->set_level(spdlog::level::warn);
+        logger->flush_on(spdlog::level::warn);
+        g_qmlLogger = std::move(logger);
+    } catch (const spdlog::spdlog_ex &) {
+        g_qmlLogger.reset();
+    }
+    return g_qmlLogger;
+}
 
 void castorMsgHandler(QtMsgType type, const QMessageLogContext &, const QString &msg) {
     if (type == QtDebugMsg || type == QtInfoMsg)
         return;
-    const QString dir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
-    QDir().mkpath(dir);
-    QFile f(QDir(dir).filePath(QStringLiteral("castor_qml.log")));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        QTextStream ts(&f);
-        ts << msg << "\n";
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    auto logger = ensureQmlLoggerLocked();
+    if (!logger)
+        return;
+    const QByteArray utf8 = msg.toUtf8();
+    if (type == QtFatalMsg) {
+        logger->critical("{}", utf8.constData());
+    } else if (type == QtCriticalMsg) {
+        logger->error("{}", utf8.constData());
+    } else {
+        logger->warn("{}", utf8.constData());
     }
 }
 
@@ -74,10 +107,17 @@ void configureGraphicsAndStyle() {
 }
 
 QString installLogHandler(const QString &dataDir) {
-    g_logDir = dataDir;
+    QString logDir;
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        // Release any active file sink handle before removing the startup log file on Windows.
+        g_qmlLogger.reset();
+        spdlog::drop(kQmlLoggerName);
+        g_logDir = dataDir;
+        logDir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
+        QFile::remove(QDir(logDir).filePath(QStringLiteral("castor_qml.log")));
+    }
     qInstallMessageHandler(castorMsgHandler);
-    const QString logDir = g_logDir.isEmpty() ? QCoreApplication::applicationDirPath() : g_logDir;
-    QFile::remove(QDir(logDir).filePath(QStringLiteral("castor_qml.log")));
     return logDir;
 }
 

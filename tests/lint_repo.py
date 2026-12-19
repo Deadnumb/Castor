@@ -180,8 +180,8 @@ FILE_SIZE_RATCHET: dict[str, int] = {
     "resources/qml/Main.qml": 882,
     "resources/qml/components/MarkdownBlockView.qml": 862,
     "resources/qml/panels/Sidebar.qml": 916,
-    "src/app/terminal/terminal_buffer.cpp": 988,
-    "src/app/terminal/terminal_item.cpp": 941,
+    "src/app/terminal/terminal_buffer.cpp": 973,
+    "src/app/terminal/terminal_item.cpp": 920,
     "src/core/storage/workspace_layout.cpp": 909,
     "src/runtime/drivers/codex_driver.cpp": 843,
     "src/runtime/ipc_server.cpp": 1007,
@@ -232,7 +232,6 @@ PLATFORM_IMPL_IMPORT_RATCHET: dict[str, int] = {
 }
 
 OS_HEADER_RATCHET: dict[str, int] = {
-    "src/app/bridge/agent_bridge.cpp": 1,
     "src/cli/cli_output.h": 2,
     "src/core/protocol/protocol_v2.cpp": 2,
     "src/runtime/drivers/codex_runtime_driver.cpp": 1,
@@ -243,7 +242,6 @@ OS_HEADER_RATCHET: dict[str, int] = {
 
 OS_IFDEF_RATCHET: dict[str, int] = {
     "src/app/app_bootstrap.cpp": 2,
-    "src/app/bridge/agent_bridge.cpp": 2,
     "src/app/terminal/terminal_buffer.cpp": 1,
     "src/app/terminal/terminal_profile.cpp": 1,
     "src/cli/cli_output.h": 2,

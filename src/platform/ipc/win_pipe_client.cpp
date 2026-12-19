@@ -52,12 +52,27 @@ std::string sanitizeInstance(std::string_view raw)
 
 void readManifestIfPresent(PipeEndpointConfig &cfg, bool allowTokenFallback)
 {
+    std::filesystem::path baseDir;
+    if (!cfg.dataDir.empty()) {
+        baseDir = castor::platform::utf8ToPath(cfg.dataDir);
+    } else {
 #ifdef _WIN32
-    const std::string localAppData = getEnvUtf8(L"LOCALAPPDATA");
-    if (localAppData.empty()) return;
+        const std::string localAppData = getEnvUtf8(L"LOCALAPPDATA");
+        if (localAppData.empty()) return;
+        baseDir = std::filesystem::path(utf8ToWide(localAppData)) / L"Castor";
+#else
+        const std::string xdg = castor::platform::getEnvUtf8("XDG_CONFIG_HOME");
+        if (!xdg.empty()) {
+            baseDir = std::filesystem::path(xdg) / "Castor";
+        } else {
+            const std::string home = castor::platform::getEnvUtf8("HOME");
+            if (home.empty()) return;
+            baseDir = std::filesystem::path(home) / ".config" / "Castor";
+        }
+#endif
+    }
     const std::filesystem::path manifestPath =
-        std::filesystem::path(utf8ToWide(localAppData)) / L"Castor" /
-        utf8ToWide("runtime-" + sanitizeInstance(cfg.instance) + ".json");
+        baseDir / castor::platform::utf8ToPath("runtime-" + sanitizeInstance(cfg.instance) + ".json");
     std::ifstream ifs(manifestPath, std::ios::binary);
     if (!ifs.is_open()) return;
     std::ostringstream oss;
@@ -70,10 +85,6 @@ void readManifestIfPresent(PipeEndpointConfig &cfg, bool allowTokenFallback)
     if (allowTokenFallback && cfg.token.empty() && parsed.contains("token") && parsed["token"].is_string()) {
         cfg.token = parsed["token"].get<std::string>();
     }
-#else
-    (void)cfg;
-    (void)allowTokenFallback;
-#endif
 }
 
 bool idsMatch(const nlohmann::json &jsonId, std::uint64_t expectedId)
@@ -124,17 +135,19 @@ PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides)
     }
     bool isScoped = false;
 #ifdef _WIN32
-    if (cfg.instance == "default") {
-        const std::string envInstance = getEnvUtf8(L"CASTOR_INSTANCE");
-        if (!envInstance.empty()) {
-            cfg.instance = envInstance;
+    if (cfg.dataDir.empty()) {
+        if (cfg.instance == "default") {
+            const std::string envInstance = getEnvUtf8(L"CASTOR_INSTANCE");
+            if (!envInstance.empty()) {
+                cfg.instance = envInstance;
+            }
         }
-    }
-    if (cfg.pipePath.empty()) {
-        cfg.pipePath = getEnvUtf8(L"CASTOR_IPC_PIPE");
-    }
-    if (cfg.token.empty()) {
-        cfg.token = getEnvUtf8(L"CASTOR_IPC_TOKEN");
+        if (cfg.pipePath.empty()) {
+            cfg.pipePath = getEnvUtf8(L"CASTOR_IPC_PIPE");
+        }
+        if (cfg.token.empty()) {
+            cfg.token = getEnvUtf8(L"CASTOR_IPC_TOKEN");
+        }
     }
     const std::string scopedEnv = getEnvUtf8(L"CASTOR_ORCH_SCOPED");
     isScoped = (scopedEnv == "1" || scopedEnv == "true" || scopedEnv == "TRUE");

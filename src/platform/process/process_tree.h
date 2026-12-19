@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace castor::platform {
 
@@ -23,5 +25,11 @@ public:
     virtual bool terminate(std::uint32_t exitCode = 1) = 0;
     virtual void close() = 0;
 };
+
+// Spawns a detached background executable with no console window and its own process group.
+bool spawnDetachedProcess(const std::filesystem::path &exePath,
+                          const std::vector<std::string> &args,
+                          const std::filesystem::path &workDir,
+                          std::string &errorOut);
 
 } // namespace castor::platform

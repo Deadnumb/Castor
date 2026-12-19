@@ -15,6 +15,7 @@ namespace castor::ipc {
 
 struct PipeEndpointConfig {
     std::string instance = "default";
+    std::string dataDir;
     std::string pipePath;
     std::string token;
     std::uint32_t connectTimeoutMs = 5000;

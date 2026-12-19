@@ -1,29 +1,36 @@
 #include "terminal_profile.h"
 
+#include <nlohmann/json.hpp>
+
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <string_view>
 
 namespace {
 
-// Strip C++/JSONC comments and trailing commas outside string literals so Windows Terminal settings.json parses reliably.
-QByteArray sanitizeJsonc(const QByteArray &raw)
+// Remove trailing commas before '}' or ']' while skipping strings and JSONC comments so
+// nlohmann::json::parse(..., /*ignore_comments=*/true) parses Windows Terminal settings.json cleanly.
+std::string stripTrailingCommas(std::string_view raw)
 {
-    QByteArray out;
-    out.reserve(raw.size());
+    std::string clean;
+    clean.reserve(raw.size());
     bool inStr = false;
     bool escaped = false;
-    const int n = raw.size();
-    for (int i = 0; i < n; ++i) {
+    const std::size_t n = raw.size();
+    for (std::size_t i = 0; i < n; ++i) {
         const char ch = raw[i];
         if (inStr) {
-            out.append(ch);
+            clean.push_back(ch);
             if (escaped) {
                 escaped = false;
             } else if (ch == '\\') {
@@ -35,54 +42,72 @@ QByteArray sanitizeJsonc(const QByteArray &raw)
         }
         if (ch == '"') {
             inStr = true;
-            out.append(ch);
+            clean.push_back(ch);
             continue;
         }
         if (ch == '/' && i + 1 < n && raw[i + 1] == '/') {
+            const std::size_t start = i;
             i += 2;
             while (i < n && raw[i] != '\n') ++i;
-            if (i < n) out.append('\n');
+            clean.append(raw.substr(start, (i < n ? i + 1 : n) - start));
             continue;
         }
         if (ch == '/' && i + 1 < n && raw[i + 1] == '*') {
+            const std::size_t start = i;
             i += 2;
             while (i + 1 < n && !(raw[i] == '*' && raw[i + 1] == '/')) ++i;
-            ++i;
-            continue;
-        }
-        out.append(ch);
-    }
-
-    // Remove trailing commas before '}' or ']'
-    QByteArray clean;
-    clean.reserve(out.size());
-    inStr = false;
-    escaped = false;
-    const int m = out.size();
-    for (int i = 0; i < m; ++i) {
-        const char ch = out[i];
-        if (inStr) {
-            clean.append(ch);
-            if (escaped) escaped = false;
-            else if (ch == '\\') escaped = true;
-            else if (ch == '"') inStr = false;
-            continue;
-        }
-        if (ch == '"') {
-            inStr = true;
-            clean.append(ch);
+            if (i + 1 < n) ++i;
+            clean.append(raw.substr(start, std::min(n, i + 1) - start));
             continue;
         }
         if (ch == ',') {
-            int j = i + 1;
-            while (j < m && (out[j] == ' ' || out[j] == '\t' || out[j] == '\r' || out[j] == '\n')) ++j;
-            if (j < m && (out[j] == '}' || out[j] == ']')) {
+            std::size_t j = i + 1;
+            while (j < n) {
+                const char c = raw[j];
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    ++j;
+                } else if (c == '/' && j + 1 < n && raw[j + 1] == '/') {
+                    j += 2;
+                    while (j < n && raw[j] != '\n') ++j;
+                } else if (c == '/' && j + 1 < n && raw[j + 1] == '*') {
+                    j += 2;
+                    while (j + 1 < n && !(raw[j] == '*' && raw[j + 1] == '/')) ++j;
+                    j = (j + 1 < n) ? (j + 2) : n;
+                } else {
+                    break;
+                }
+            }
+            if (j < n && (raw[j] == '}' || raw[j] == ']')) {
                 continue;
             }
         }
-        clean.append(ch);
+        clean.push_back(ch);
     }
     return clean;
+}
+
+QString jsonString(const nlohmann::json &obj, const char *key)
+{
+    if (!obj.is_object()) return {};
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_string()) return {};
+    return QString::fromStdString(it->get<std::string>());
+}
+
+double jsonDouble(const nlohmann::json &obj, const char *key, double fallback = 0.0)
+{
+    if (!obj.is_object()) return fallback;
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_number()) return fallback;
+    return it->get<double>();
+}
+
+const nlohmann::json &jsonObject(const nlohmann::json &obj, const char *key)
+{
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    if (!obj.is_object()) return kEmpty;
+    const auto it = obj.find(key);
+    return (it != obj.end() && it->is_object()) ? *it : kEmpty;
 }
 
 QString normalizeWeightName(const QString &raw)
@@ -118,54 +143,11 @@ QString normalizeCursorShape(const QString &raw)
     return QStringLiteral("bar");
 }
 
-QString resolveInstalledMonoFamily(const QString &preferred)
+QString resolveShellFromProfileObj(const nlohmann::json &prof)
 {
-    const QStringList families = QFontDatabase::families();
-    auto findMatch = [&](const QString &name) -> QString {
-        if (name.trimmed().isEmpty()) return QString();
-        for (const QString &f : families) {
-            if (f.compare(name, Qt::CaseInsensitive) == 0) return f;
-        }
-        // Handle WT Nerd Font alias mismatches like "CaskaydiaCove Nerd Font" -> "CaskaydiaCove NFM"
-        if (name.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive)) {
-            QString shortNf = name;
-            shortNf.replace(QStringLiteral("Nerd Font Mono"), QStringLiteral("NFM"), Qt::CaseInsensitive);
-            shortNf.replace(QStringLiteral("Nerd Font"), QStringLiteral("NF"), Qt::CaseInsensitive);
-            for (const QString &f : families) {
-                if (f.compare(shortNf, Qt::CaseInsensitive) == 0) return f;
-            }
-            const QString nfm = shortNf + QStringLiteral("M");
-            for (const QString &f : families) {
-                if (f.compare(nfm, Qt::CaseInsensitive) == 0) return f;
-            }
-        }
-        return QString();
-    };
-
-    if (const QString exact = findMatch(preferred); !exact.isEmpty()) {
-        return exact;
-    }
-
-    const QStringList fallbacks = {
-        QStringLiteral("Monaspace Xenon NF"),
-        QStringLiteral("CaskaydiaCove NFM"),
-        QStringLiteral("CaskaydiaCove NF"),
-        QStringLiteral("Cascadia Mono"),
-        QStringLiteral("Cascadia Code"),
-        QStringLiteral("JetBrains Mono"),
-        QStringLiteral("Consolas")
-    };
-    for (const QString &cand : fallbacks) {
-        if (const QString m = findMatch(cand); !m.isEmpty()) return m;
-    }
-    return QStringLiteral("Consolas");
-}
-
-QString resolveShellFromProfileObj(const QJsonObject &prof)
-{
-    const QString source = prof.value(QStringLiteral("source")).toString();
-    const QString cmd = prof.value(QStringLiteral("commandline")).toString().trimmed();
-    const QString name = prof.value(QStringLiteral("name")).toString();
+    const QString source = jsonString(prof, "source");
+    const QString cmd = jsonString(prof, "commandline").trimmed();
+    const QString name = jsonString(prof, "name");
 
     if (source.compare(QStringLiteral("Windows.Terminal.PowershellCore"), Qt::CaseInsensitive) == 0 ||
         name.contains(QStringLiteral("PowerShell 7"), Qt::CaseInsensitive)) {
@@ -215,6 +197,66 @@ QStringList collectMonoFonts()
 
 } // namespace
 
+QString TerminalProfile::resolveInstalledMonoFamily(const QString &preferred)
+{
+    const QStringList families = QFontDatabase::families();
+    auto findMatch = [&](const QString &name) -> QString {
+        if (name.trimmed().isEmpty()) return QString();
+        for (const QString &f : families) {
+            if (f.compare(name, Qt::CaseInsensitive) == 0) return f;
+        }
+        // Handle WT Nerd Font alias mismatches like "CaskaydiaCove Nerd Font" -> "CaskaydiaCove NFM".
+        if (name.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive)) {
+            QString shortNf = name;
+            shortNf.replace(QStringLiteral("Nerd Font Mono"), QStringLiteral("NFM"), Qt::CaseInsensitive);
+            shortNf.replace(QStringLiteral("Nerd Font"), QStringLiteral("NF"), Qt::CaseInsensitive);
+            for (const QString &f : families) {
+                if (f.compare(shortNf, Qt::CaseInsensitive) == 0) return f;
+            }
+            const QString nfm = shortNf + QStringLiteral("M");
+            for (const QString &f : families) {
+                if (f.compare(nfm, Qt::CaseInsensitive) == 0) return f;
+            }
+        }
+        return QString();
+    };
+
+    if (const QString exact = findMatch(preferred); !exact.isEmpty()) {
+        return exact;
+    }
+
+    const QStringList fallbacks = {
+        QStringLiteral("Monaspace Xenon NF"),
+        QStringLiteral("CaskaydiaCove NFM"),
+        QStringLiteral("CaskaydiaCove NF"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Cascadia Code"),
+        QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Consolas"),
+        QStringLiteral("Courier New")
+    };
+    for (const QString &cand : fallbacks) {
+        if (const QString m = findMatch(cand); !m.isEmpty()) return m;
+    }
+    return QStringLiteral("Consolas");
+}
+
+void TerminalProfile::registerFontFallbacks(const QString &family)
+{
+    const QString key = family.toLower();
+    if (key.isEmpty()) return;
+    static QSet<QString> s_registered;
+    if (s_registered.contains(key)) return;
+    s_registered.insert(key);
+    // Register Nerd Font + CJK fallbacks so icons, Powerline, and CJK glyphs render cleanly.
+    QFont::insertSubstitutions(family, {
+        QStringLiteral("CaskaydiaCove NFM"),
+        QStringLiteral("CaskaydiaCove NF"),
+        QStringLiteral("Segoe UI Symbol"),
+        QStringLiteral("Microsoft YaHei UI")
+    });
+}
+
 QFont::Weight TerminalProfile::parseWeight(const QString &name)
 {
     const QString w = normalizeWeightName(name);
@@ -248,57 +290,54 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
             QFile f(path);
             if (!f.exists() || !f.open(QIODevice::ReadOnly)) continue;
 
-            const QByteArray clean = sanitizeJsonc(f.readAll());
-            QJsonParseError err{};
-            const QJsonDocument doc = QJsonDocument::fromJson(clean, &err);
-            if (err.error != QJsonParseError::NoError || !doc.isObject()) continue;
+            const QByteArray raw = f.readAll();
+            const std::string clean =
+                stripTrailingCommas(std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())));
+            const nlohmann::json root =
+                nlohmann::json::parse(clean, nullptr, false, /*ignore_comments=*/true);
+            if (root.is_discarded() || !root.is_object()) continue;
 
-            const QJsonObject root = doc.object();
-            const QString defaultGuid = root.value(QStringLiteral("defaultProfile")).toString();
-            const QJsonObject profiles = root.value(QStringLiteral("profiles")).toObject();
-            const QJsonObject defaults = profiles.value(QStringLiteral("defaults")).toObject();
+            const QString defaultGuid = jsonString(root, "defaultProfile");
+            const nlohmann::json &profiles = jsonObject(root, "profiles");
+            const nlohmann::json &defaults = jsonObject(profiles, "defaults");
 
-            QJsonObject activeProfile;
-            const QJsonArray list = profiles.value(QStringLiteral("list")).toArray();
-            for (const QJsonValue &val : list) {
-                const QJsonObject obj = val.toObject();
-                if (!defaultGuid.isEmpty() &&
-                    obj.value(QStringLiteral("guid")).toString().compare(defaultGuid, Qt::CaseInsensitive) == 0) {
-                    activeProfile = obj;
-                    break;
+            nlohmann::json activeProfile = nlohmann::json::object();
+            if (const auto it = profiles.find("list"); it != profiles.end() && it->is_array()) {
+                for (const auto &item : *it) {
+                    if (!defaultGuid.isEmpty() &&
+                        jsonString(item, "guid").compare(defaultGuid, Qt::CaseInsensitive) == 0) {
+                        activeProfile = item;
+                        break;
+                    }
                 }
             }
 
-            // Read ONLY safe, non-conflicting preferences (font face/size/weight, cursor shape, default shell).
-            // Deliberately skip colorScheme, background, and opacity so WT themes never clash with Castor skins.
-            auto readFontObj = [](const QJsonObject &obj) -> QJsonObject {
-                return obj.value(QStringLiteral("font")).toObject();
-            };
-            const QJsonObject defFont = readFontObj(defaults);
-            const QJsonObject profFont = readFontObj(activeProfile);
+            // Read only non-conflicting preferences (font face/size/weight, cursor shape, default shell)
+            // so Windows Terminal themes never clash with Castor's palette.
+            const nlohmann::json &defFont = jsonObject(defaults, "font");
+            const nlohmann::json &profFont = jsonObject(activeProfile, "font");
 
-            QString face = profFont.value(QStringLiteral("face")).toString();
-            if (face.isEmpty()) face = activeProfile.value(QStringLiteral("fontFace")).toString();
-            if (face.isEmpty()) face = defFont.value(QStringLiteral("face")).toString();
-            if (face.isEmpty()) face = defaults.value(QStringLiteral("fontFace")).toString();
+            QString face = jsonString(profFont, "face");
+            if (face.isEmpty()) face = jsonString(activeProfile, "fontFace");
+            if (face.isEmpty()) face = jsonString(defFont, "face");
+            if (face.isEmpty()) face = jsonString(defaults, "fontFace");
 
-            double ptSize = profFont.value(QStringLiteral("size")).toDouble(0.0);
-            if (ptSize <= 0.0) ptSize = activeProfile.value(QStringLiteral("fontSize")).toDouble(0.0);
-            if (ptSize <= 0.0) ptSize = defFont.value(QStringLiteral("size")).toDouble(0.0);
-            if (ptSize <= 0.0) ptSize = defaults.value(QStringLiteral("fontSize")).toDouble(0.0);
+            double ptSize = jsonDouble(profFont, "size", 0.0);
+            if (ptSize <= 0.0) ptSize = jsonDouble(activeProfile, "fontSize", 0.0);
+            if (ptSize <= 0.0) ptSize = jsonDouble(defFont, "size", 0.0);
+            if (ptSize <= 0.0) ptSize = jsonDouble(defaults, "fontSize", 0.0);
 
-            QString weight = profFont.value(QStringLiteral("weight")).toString();
-            if (weight.isEmpty()) weight = defFont.value(QStringLiteral("weight")).toString();
+            QString weight = jsonString(profFont, "weight");
+            if (weight.isEmpty()) weight = jsonString(defFont, "weight");
 
-            QString cursor = activeProfile.value(QStringLiteral("cursorShape")).toString();
-            if (cursor.isEmpty()) cursor = defaults.value(QStringLiteral("cursorShape")).toString();
+            QString cursor = jsonString(activeProfile, "cursorShape");
+            if (cursor.isEmpty()) cursor = jsonString(defaults, "cursorShape");
 
             data.source = QStringLiteral("windows-terminal");
             if (!face.isEmpty()) {
                 data.fontFamily = resolveInstalledMonoFamily(face);
             }
             if (ptSize >= 7.0 && ptSize <= 28.0) {
-                // Match Windows Terminal visual cell density cleanly
                 data.fontSizePx = std::clamp(static_cast<int>(std::lround(ptSize * 1.2)), 11, 24);
             }
             if (!weight.isEmpty()) {
@@ -327,14 +366,7 @@ TerminalProfile::TerminalProfile(const QString &dataDir, QObject *parent)
 {
     m_data = detectHostDefaults();
     loadOverrides();
-
-    // Register Nerd Font + CJK fallbacks so icons, Powerline, and Chinese all render cleanly
-    QFont::insertSubstitutions(m_data.fontFamily, {
-        QStringLiteral("CaskaydiaCove NFM"),
-        QStringLiteral("CaskaydiaCove NF"),
-        QStringLiteral("Segoe UI Symbol"),
-        QStringLiteral("Microsoft YaHei UI")
-    });
+    registerFontFallbacks(m_data.fontFamily);
 }
 
 int TerminalProfile::qtFontWeight() const
@@ -391,9 +423,10 @@ void TerminalProfile::saveOverrides()
     obj.insert(QStringLiteral("fontWeight"), m_data.fontWeightName);
     obj.insert(QStringLiteral("cursorShape"), m_data.cursorShape);
 
-    QFile f(path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly)) {
         f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+        f.commit();
     }
 }
 
@@ -418,12 +451,7 @@ void TerminalProfile::setFontFamily(const QString &family)
     if (m_data.fontFamily == resolved) return;
     m_data.fontFamily = resolved;
     m_data.source = QStringLiteral("user-override");
-    QFont::insertSubstitutions(m_data.fontFamily, {
-        QStringLiteral("CaskaydiaCove NFM"),
-        QStringLiteral("CaskaydiaCove NF"),
-        QStringLiteral("Segoe UI Symbol"),
-        QStringLiteral("Microsoft YaHei UI")
-    });
+    registerFontFallbacks(m_data.fontFamily);
     saveOverrides();
     emit changed();
 }
