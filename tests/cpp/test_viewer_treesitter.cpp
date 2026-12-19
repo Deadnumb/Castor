@@ -1,11 +1,25 @@
+#include "core/git/libgit2_service.h"
 #include "core/text/treesitter_highlighter.h"
 #include "platform/fs/win_dir_watcher.h"
 #include "platform/fs/win_mmap_file.h"
+
+#include <git2.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -303,6 +317,230 @@ bool testWinDirWatcher()
     return true;
 }
 
+#ifdef _WIN32
+std::string wideToUtf8(std::wstring_view wide)
+{
+    if (wide.empty()) return {};
+    const int needed = ::WideCharToMultiByte(
+        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string utf8(static_cast<std::size_t>(needed), '\0');
+    ::WideCharToMultiByte(
+        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), needed, nullptr, nullptr);
+    return utf8;
+}
+#endif
+
+bool testLibgit2NonAsciiAndGuards()
+{
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path tempDir = fs::temp_directory_path() / L"castor_git_\u6d4b\u8bd5\u76ee\u5f55";
+    std::error_code ec;
+    fs::remove_all(tempDir, ec);
+    fs::create_directories(tempDir, ec);
+
+    const std::string repoUtf8 = wideToUtf8(tempDir.wstring());
+    const std::wstring fileWide = L"\u4e2d\u6587\u6587\u4ef6.txt";
+    const std::string fileUtf8 = wideToUtf8(fileWide);
+
+    castor::core::Libgit2Service git;
+    git_repository *rawRepo = nullptr;
+    TEST_CHECK(git_repository_init(&rawRepo, repoUtf8.c_str(), 0) == 0);
+    git_repository_free(rawRepo);
+
+    // Reject unborn empty commit cleanly.
+    const auto emptyInit = git.commit(repoUtf8, "empty init", "Tester", "tester@example.com");
+    TEST_CHECK(!emptyInit.ok);
+
+    {
+        std::ofstream out(tempDir / fileWide, std::ios::binary | std::ios::trunc);
+        TEST_CHECK(out.is_open());
+        out << "hello non-ascii git\n";
+    }
+
+    const auto stageRes = git.stageFile(repoUtf8, fileUtf8);
+    TEST_CHECK(stageRes.ok);
+
+    const auto commitRes = git.commit(repoUtf8, "add chinese file", "Tester", "tester@example.com");
+    TEST_CHECK(commitRes.ok);
+    TEST_CHECK(!commitRes.value.empty());
+
+    const auto statusRes = git.status(repoUtf8);
+    TEST_CHECK(statusRes.ok);
+    TEST_CHECK(statusRes.value.empty());
+
+    // Reject empty commit when index tree matches HEAD.
+    const auto emptyCommit = git.commit(repoUtf8, "noop", "Tester", "tester@example.com");
+    TEST_CHECK(!emptyCommit.ok);
+
+    fs::remove_all(tempDir, ec);
+#endif
+    return true;
+}
+
+bool testWinMmapNonPersistentNoLock()
+{
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path tempDir = fs::temp_directory_path() / "castor_test_mmap_nolock";
+    std::error_code ec;
+    fs::remove_all(tempDir, ec);
+    fs::create_directories(tempDir, ec);
+
+    const fs::path target = tempDir / "editable.cpp";
+    const fs::path replacement = tempDir / "editable.cpp.new";
+    {
+        std::ofstream out(target, std::ios::binary | std::ios::trunc);
+        TEST_CHECK(out.is_open());
+        out << "int a = 1;\r\nint b = 2;\r\n";
+    }
+
+    castor::fs::WinMmapFile mmap;
+    std::string err;
+    TEST_CHECK(mmap.open(target, &err));
+    TEST_CHECK(mmap.isOpen());
+    TEST_CHECK(!mmap.hasActiveMapping());
+    TEST_CHECK(mmap.hasCrLf());
+    TEST_CHECK(mmap.endsWithNewline());
+    TEST_CHECK(mmap.lineView(0) == "int a = 1;");
+
+    // Direct overwrite with exclusive access must succeed while WinMmapFile stays open.
+    HANDLE hOverwrite = ::CreateFileW(
+        target.wstring().c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    TEST_CHECK(hOverwrite != INVALID_HANDLE_VALUE);
+    const char *updated = "int a = 42;\n";
+    DWORD written = 0;
+    TEST_CHECK(::WriteFile(hOverwrite, updated, static_cast<DWORD>(std::strlen(updated)), &written, nullptr));
+    ::CloseHandle(hOverwrite);
+
+    // Rename-replace over target must also succeed with zero sharing/mapping errors.
+    {
+        std::ofstream out(replacement, std::ios::binary | std::ios::trunc);
+        TEST_CHECK(out.is_open());
+        out << "int a = 99;\n";
+    }
+    TEST_CHECK(::MoveFileExW(
+        replacement.wstring().c_str(),
+        target.wstring().c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH));
+
+    // In-memory snapshot stays consistent after external overwrites.
+    TEST_CHECK(mmap.lineView(0) == "int a = 1;");
+    mmap.close();
+
+    fs::remove_all(tempDir, ec);
+#endif
+    return true;
+}
+
+bool testWinDirWatcherNonRecursiveAndSelfStop()
+{
+    namespace fs = std::filesystem;
+    const fs::path tempDir = fs::temp_directory_path() / "castor_test_dir_watcher_nonrec";
+    const fs::path subDir = tempDir / "sub";
+    std::error_code ec;
+    fs::remove_all(tempDir, ec);
+    fs::create_directories(subDir, ec);
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool sawTop = false;
+    bool sawNested = false;
+
+    const fs::path topFile = tempDir / "top.txt";
+    const fs::path nestedFile = subDir / "nested.txt";
+
+    castor::fs::WinDirWatcher watcher(30);
+    std::string err;
+    TEST_CHECK(watcher.start(
+        tempDir,
+        [&](const std::vector<castor::fs::FileChangeEvent> &events) {
+            bool stopNow = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                for (const auto &ev : events) {
+                    if (ev.path.filename() == nestedFile.filename()) {
+                        sawNested = true;
+                    }
+                    if (ev.path.filename() == topFile.filename()) {
+                        sawTop = true;
+                        stopNow = true;
+                    }
+                }
+                cv.notify_all();
+            }
+            if (stopNow) {
+                watcher.stop();
+            }
+        },
+        &err,
+        false));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    {
+        std::ofstream out(nestedFile, std::ios::binary | std::ios::trunc);
+        TEST_CHECK(out.is_open());
+        out << "nested\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        TEST_CHECK(!sawNested);
+    }
+
+    {
+        std::ofstream out(topFile, std::ios::binary | std::ios::trunc);
+        TEST_CHECK(out.is_open());
+        out << "top\n";
+    }
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        const bool okTop = cv.wait_for(lock, std::chrono::milliseconds(800), [&]() { return sawTop; });
+        TEST_CHECK(okTop);
+    }
+
+    watcher.stop();
+    fs::remove_all(tempDir, ec);
+    return true;
+}
+
+bool testTreeSitterLargeFilePerf()
+{
+    constexpr std::size_t kLines = 2000;
+    std::string json;
+    json.reserve(kLines * 32);
+    json += "{\n";
+    for (std::size_t i = 0; i < kLines - 2; ++i) {
+        json += "  \"k" + std::to_string(i) + "\": " + std::to_string(i) + ((i + 1 < kLines - 2) ? ",\n" : "\n");
+    }
+    json += "}\n";
+
+    castor::text::TreeSitterHighlighter hl;
+    TEST_CHECK(hl.parse("json", json));
+
+    const auto start = std::chrono::steady_clock::now();
+    std::size_t spanTotal = 0;
+    for (std::size_t row = 0; row < kLines; ++row) {
+        const auto spans = hl.highlightLine(row);
+        spanTotal += spans.size();
+    }
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+
+    TEST_CHECK(spanTotal > kLines);
+    TEST_CHECK(elapsedMs < 500);
+    std::fprintf(stdout, "  tree-sitter 2000-line highlight: %lld ms (%zu spans)\n",
+                 static_cast<long long>(elapsedMs), spanTotal);
+    return true;
+}
+
 } // namespace
 
 int runViewerTreeSitterTests()
@@ -310,6 +548,10 @@ int runViewerTreeSitterTests()
     if (!testWinMmapFile()) return 1;
     if (!testTreeSitterHighlighter()) return 1;
     if (!testWinDirWatcher()) return 1;
-    std::fprintf(stdout, "PASS test_viewer_treesitter (WinMmapFile + TreeSitterHighlighter + WinDirWatcher)\n");
+    if (!testLibgit2NonAsciiAndGuards()) return 1;
+    if (!testWinMmapNonPersistentNoLock()) return 1;
+    if (!testWinDirWatcherNonRecursiveAndSelfStop()) return 1;
+    if (!testTreeSitterLargeFilePerf()) return 1;
+    std::fprintf(stdout, "PASS test_viewer_treesitter (WinMmapFile + TreeSitterHighlighter + WinDirWatcher + Libgit2)\n");
     return 0;
 }

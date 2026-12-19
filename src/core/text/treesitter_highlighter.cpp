@@ -509,9 +509,12 @@ void collectLineSpans(TSTreeCursor *cursor,
     while (true) {
         const TSNode node = ts_tree_cursor_current_node(cursor);
         const TSPoint start = ts_node_start_point(node);
+        if (start.row > lineIndex) {
+            return;
+        }
         const TSPoint end = ts_node_end_point(node);
 
-        if (end.row >= lineIndex && start.row <= lineIndex) {
+        if (end.row >= lineIndex) {
             TokenKind atomicKind = TokenKind::Plain;
             const bool stopHere = shouldStopDescending(node, atomicKind);
             if (stopHere || ts_node_child_count(node) == 0) {
@@ -523,7 +526,8 @@ void collectLineSpans(TSTreeCursor *cursor,
                         out.push_back(HighlightSpan{startCol, endCol, kind});
                     }
                 }
-            } else if (ts_tree_cursor_goto_first_child(cursor)) {
+            } else if (ts_tree_cursor_goto_first_child_for_point(
+                           cursor, TSPoint{static_cast<uint32_t>(lineIndex), 0}) >= 0) {
                 collectLineSpans(cursor, lineIndex, lineByteLength, out);
                 ts_tree_cursor_goto_parent(cursor);
             }

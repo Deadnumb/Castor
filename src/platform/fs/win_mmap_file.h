@@ -7,12 +7,15 @@
 namespace castor::fs {
 
 /**
- * Win32 CreateFileW / CreateFileMappingW / MapViewOfFile read-only file mapper.
- * Handles empty (0-byte) files without creating a zero-length mapping object and
- * indexes line offsets with memchr so lineCount() and lineView() run in O(1).
+ * Win32 file reader with line-offset indexing powered by memchr.
+ * Snapshots files up to 32 MiB into an owned buffer and releases OS handles
+ * immediately so external editors can overwrite or rename-replace without lock
+ * errors; larger files remain mapped read-only until releaseMapping()/close().
  */
 class WinMmapFile final : public MmapFile {
 public:
+    static constexpr std::uint64_t kMaxSnapshotBytes = 32ull * 1024ull * 1024ull;
+
     WinMmapFile() = default;
     ~WinMmapFile() override;
 
@@ -22,10 +25,15 @@ public:
     WinMmapFile &operator=(WinMmapFile &&other) noexcept;
 
     bool open(const std::filesystem::path &path, std::string *errorOut = nullptr) override;
+    bool open(const std::filesystem::path &path, bool keepMapped, std::string *errorOut = nullptr);
+    void releaseMapping();
     void close() override;
 
     bool isOpen() const override { return m_isOpen; }
     bool isBinary() const override { return m_isBinary; }
+    bool hasActiveMapping() const { return m_mappingHandle != nullptr || m_fileHandle != nullptr; }
+    bool hasCrLf() const { return m_hasCrLf; }
+    bool endsWithNewline() const { return m_endsWithNewline; }
     std::uint64_t sizeBytes() const override { return m_sizeBytes; }
     std::size_t lineCount() const override { return m_lineOffsets.size(); }
     std::string_view lineView(std::size_t lineIndex) const override;
@@ -33,14 +41,18 @@ public:
     const std::filesystem::path &path() const override { return m_path; }
 
 private:
-    void indexLines();
+    const char *activeData() const;
+    void indexLines(const char *data);
 
     void *m_fileHandle = nullptr;
     void *m_mappingHandle = nullptr;
     const char *m_data = nullptr;
+    std::vector<char> m_buffer;
     std::uint64_t m_sizeBytes = 0;
     bool m_isOpen = false;
     bool m_isBinary = false;
+    bool m_hasCrLf = false;
+    bool m_endsWithNewline = false;
     std::filesystem::path m_path;
     std::vector<std::uint64_t> m_lineOffsets;
 };

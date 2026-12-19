@@ -20,10 +20,11 @@ struct FileChangeEvent {
 };
 
 using FileChangeCallback = std::function<void(const std::vector<FileChangeEvent> &)>;
+using WatcherErrorCallback = std::function<void(const std::string &)>;
 
 /**
- * Asynchronous recursive directory watcher emitting debounced file change batches.
- * Callbacks run on the watcher's background thread and must not call stop() synchronously.
+ * Asynchronous directory watcher emitting debounced file change batches.
+ * Callbacks run on the watcher's background thread.
  */
 class DirWatcher {
 public:
@@ -31,8 +32,10 @@ public:
 
     virtual bool start(const std::filesystem::path &rootDir,
                        FileChangeCallback callback,
-                       std::string *errorOut = nullptr) = 0;
+                       std::string *errorOut = nullptr,
+                       bool recursive = true) = 0;
 
+    virtual void setErrorCallback(WatcherErrorCallback callback) { (void)callback; }
     virtual void stop() = 0;
     virtual bool isRunning() const = 0;
     virtual const std::filesystem::path &rootDirectory() const = 0;
