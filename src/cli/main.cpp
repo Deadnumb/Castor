@@ -1,14 +1,13 @@
+#include "cli/cli_output.h"
 #include "platform/ipc/win_pipe_client.h"
 
+#include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
-#include <cerrno>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <limits>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace {
@@ -20,443 +19,138 @@ constexpr int kExitTimeout = 124;
 
 struct GlobalOptions {
     bool jsonOutput = false;
-    bool showHelp = false;
     std::string instance = "default";
     std::string pipePath;
     std::string token;
 };
 
-void printUsage(FILE *stream)
-{
-    std::fputs(
-        "Usage: castor-cli [global flags] <command> [args]\n"
-        "\n"
-        "Global flags:\n"
-        "  --json                 Emit machine-readable JSON output\n"
-        "  --instance <name>      Runtime instance name (default: default)\n"
-        "  --pipe <path>          Explicit named pipe path\n"
-        "  --token <hex>          Explicit capability token\n"
-        "  -h, --help             Show this help message\n"
-        "\n"
-        "Commands:\n"
-        "  spawn --prompt <text> [--mode attached|standalone] [--agent codex|claude] [--cwd <dir>]\n"
-        "  send <task-id> <message>\n"
-        "  wait <task-id...> [--timeout <seconds>]\n"
-        "  status [task-id]\n"
-        "  stop <task-id>\n"
-        "  kill <task-id>\n"
-        "  runtime-status\n"
-        "  runtime-stop\n",
-        stream);
-}
-
-void printError(bool jsonOutput,
-                std::string_view errorCode,
-                std::string_view message,
-                int rpcCode = 0)
-{
-    if (jsonOutput) {
-        nlohmann::json obj = {
-            {"ok", false},
-            {"errorCode", std::string(errorCode)},
-            {"message", std::string(message)},
-        };
-        if (rpcCode != 0) {
-            obj["code"] = rpcCode;
-        }
-        std::fprintf(stderr, "%s\n", obj.dump().c_str());
-    } else if (!errorCode.empty()) {
-        std::fprintf(stderr, "error [%.*s]: %.*s\n",
-                     static_cast<int>(errorCode.size()), errorCode.data(),
-                     static_cast<int>(message.size()), message.data());
-    } else {
-        std::fprintf(stderr, "error: %.*s\n",
-                     static_cast<int>(message.size()), message.data());
-    }
-}
-
-void printTaskSummary(const nlohmann::json &task)
-{
-    const std::string taskId = task.value("taskId", "");
-    const std::string state = task.value("state", "");
-    const std::string mode = task.value("mode", "");
-    const std::string agent = task.value("agentType", "");
-    const int depth = task.value("depth", 0);
-    const std::string summary = task.value("resultSummary", "");
-    const std::string err = task.value("errorMessage", "");
-    std::fprintf(stdout, "%s  state=%s  mode=%s  agent=%s  depth=%d",
-                 taskId.c_str(), state.c_str(), mode.c_str(), agent.c_str(), depth);
-    if (!summary.empty()) {
-        std::fprintf(stdout, "  summary=%s", summary.c_str());
-    } else if (!err.empty()) {
-        std::fprintf(stdout, "  detail=%s", err.c_str());
-    }
-    std::fputc('\n', stdout);
-}
-
-bool parseNonNegativeUint32(const std::string &raw, std::uint32_t &out)
-{
-    if (raw.empty() || raw[0] == '-') return false;
-    errno = 0;
-    char *endPtr = nullptr;
-    const unsigned long long val = std::strtoull(raw.c_str(), &endPtr, 10);
-    if (errno != 0 || !endPtr || *endPtr != '\0' ||
-        val > static_cast<unsigned long long>(std::numeric_limits<std::uint32_t>::max())) {
-        return false;
-    }
-    out = static_cast<std::uint32_t>(val);
-    return true;
-}
-
-bool consumeFlagValue(const std::vector<std::string> &args,
-                      std::size_t &idx,
-                      std::string &out,
-                      std::string_view flagName,
-                      std::string &errOut)
-{
-    if (idx + 1 >= args.size()) {
-        errOut = std::string("Missing value for flag ") + std::string(flagName);
-        return false;
-    }
-    out = args[++idx];
-    return true;
-}
-
-bool extractGlobalFlags(int argc,
-                        char *argv[],
-                        GlobalOptions &opts,
-                        std::string &command,
-                        std::vector<std::string> &cmdArgs,
-                        std::string &errOut)
-{
-    bool afterDoubleDash = false;
-    std::vector<std::string> positionals;
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (!afterDoubleDash) {
-            if (arg == "--") {
-                afterDoubleDash = true;
-                continue;
-            }
-            if (arg == "--json") {
-                opts.jsonOutput = true;
-                continue;
-            }
-            if (arg == "-h" || arg == "--help") {
-                opts.showHelp = true;
-                continue;
-            }
-            if (arg == "--instance") {
-                if (i + 1 >= argc) {
-                    errOut = "Missing value for flag --instance";
-                    return false;
-                }
-                opts.instance = argv[++i];
-                continue;
-            }
-            if (arg == "--pipe") {
-                if (i + 1 >= argc) {
-                    errOut = "Missing value for flag --pipe";
-                    return false;
-                }
-                opts.pipePath = argv[++i];
-                continue;
-            }
-            if (arg == "--token") {
-                if (i + 1 >= argc) {
-                    errOut = "Missing value for flag --token";
-                    return false;
-                }
-                opts.token = argv[++i];
-                continue;
-            }
-        }
-        positionals.push_back(arg);
-    }
-
-    if (opts.showHelp && positionals.empty()) {
-        return true;
-    }
-    if (positionals.empty()) {
-        errOut = "Missing command";
-        return false;
-    }
-    command = positionals.front();
-    cmdArgs.assign(positionals.begin() + 1, positionals.end());
-    return true;
-}
-
-bool buildCommandRequest(const std::string &command,
-                         const std::vector<std::string> &args,
-                         std::string &methodOut,
-                         nlohmann::json &paramsOut,
-                         bool &isWaitOut,
-                         std::uint32_t &rpcTimeoutMsOut,
-                         std::string &errOut)
-{
-    isWaitOut = false;
-    rpcTimeoutMsOut = 30000;
-    paramsOut = nlohmann::json::object();
-
-    if (command == "spawn") {
-        std::string prompt;
-        std::string mode = "attached";
-        std::string agent = "codex";
-        std::string cwd;
-        for (std::size_t i = 0; i < args.size(); ++i) {
-            const std::string &a = args[i];
-            if (a == "--prompt") {
-                if (!consumeFlagValue(args, i, prompt, "--prompt", errOut)) return false;
-            } else if (a == "--mode") {
-                if (!consumeFlagValue(args, i, mode, "--mode", errOut)) return false;
-            } else if (a == "--agent") {
-                if (!consumeFlagValue(args, i, agent, "--agent", errOut)) return false;
-            } else if (a == "--cwd") {
-                if (!consumeFlagValue(args, i, cwd, "--cwd", errOut)) return false;
-            } else {
-                errOut = "Unknown argument for spawn: " + a;
-                return false;
-            }
-        }
-        if (prompt.empty()) {
-            errOut = "spawn requires --prompt <text>";
-            return false;
-        }
-        if (mode != "attached" && mode != "standalone") {
-            errOut = "Invalid --mode value; expected 'attached' or 'standalone'";
-            return false;
-        }
-        if (agent != "codex" && agent != "claude") {
-            errOut = "Invalid --agent value; expected 'codex' or 'claude'";
-            return false;
-        }
-        methodOut = "orch.spawn";
-        paramsOut = {
-            {"prompt", prompt},
-            {"mode", mode},
-            {"agentType", agent},
-        };
-        if (!cwd.empty()) {
-            paramsOut["cwd"] = cwd;
-        }
-        return true;
-    }
-
-    if (command == "send") {
-        if (args.size() != 2 || args[0].empty() || args[1].empty()) {
-            errOut = "send requires <task-id> <message>";
-            return false;
-        }
-        methodOut = "orch.send";
-        paramsOut = {{"taskId", args[0]}, {"message", args[1]}};
-        return true;
-    }
-
-    if (command == "wait") {
-        std::vector<std::string> taskIds;
-        std::uint32_t timeoutSec = 0;
-        bool hasTimeout = false;
-        for (std::size_t i = 0; i < args.size(); ++i) {
-            const std::string &a = args[i];
-            if (a == "--timeout") {
-                std::string raw;
-                if (!consumeFlagValue(args, i, raw, "--timeout", errOut)) return false;
-                if (!parseNonNegativeUint32(raw, timeoutSec)) {
-                    errOut = "Invalid --timeout value; expected non-negative integer seconds";
-                    return false;
-                }
-                hasTimeout = true;
-            } else if (!a.empty() && a[0] == '-') {
-                errOut = "Unknown flag for wait: " + a;
-                return false;
-            } else {
-                taskIds.push_back(a);
-            }
-        }
-        if (taskIds.empty()) {
-            errOut = "wait requires at least one <task-id>";
-            return false;
-        }
-        std::uint32_t waitMs = 0;
-        if (hasTimeout && timeoutSec > 0) {
-            constexpr std::uint32_t kMaxWaitSec = std::numeric_limits<std::uint32_t>::max() / 1000u - 10u;
-            if (timeoutSec > kMaxWaitSec) {
-                errOut = "Value for --timeout is out of range";
-                return false;
-            }
-            waitMs = timeoutSec * 1000u;
-            // Allow the runtime to return a structured timeout payload before the pipe deadline hits.
-            rpcTimeoutMsOut = waitMs + 5000u;
-        } else {
-            rpcTimeoutMsOut = 0;
-        }
-        methodOut = "orch.wait";
-        paramsOut = {{"taskIds", taskIds}, {"timeoutMs", waitMs}};
-        isWaitOut = true;
-        return true;
-    }
-
-    if (command == "status") {
-        if (args.size() > 1) {
-            errOut = "status accepts at most one [task-id]";
-            return false;
-        }
-        methodOut = "orch.status";
-        if (args.size() == 1) {
-            paramsOut["taskId"] = args[0];
-        }
-        return true;
-    }
-
-    if (command == "stop") {
-        if (args.size() != 1 || args[0].empty()) {
-            errOut = "stop requires <task-id>";
-            return false;
-        }
-        methodOut = "orch.stop";
-        paramsOut = {{"taskId", args[0]}};
-        return true;
-    }
-
-    if (command == "kill") {
-        if (args.size() != 1 || args[0].empty()) {
-            errOut = "kill requires <task-id>";
-            return false;
-        }
-        methodOut = "orch.kill";
-        paramsOut = {{"taskId", args[0]}};
-        return true;
-    }
-
-    if (command == "runtime-status") {
-        if (!args.empty()) {
-            errOut = "runtime-status does not accept arguments";
-            return false;
-        }
-        methodOut = "runtime.status";
-        return true;
-    }
-
-    if (command == "runtime-stop") {
-        if (!args.empty()) {
-            errOut = "runtime-stop does not accept arguments";
-            return false;
-        }
-        methodOut = "runtime.stop";
-        return true;
-    }
-
-    errOut = "Unknown command: " + command;
-    return false;
-}
-
-void printSuccessOutput(const std::string &command,
-                        bool jsonOutput,
-                        const nlohmann::json &result)
-{
-    if (jsonOutput) {
-        std::fprintf(stdout, "%s\n", result.dump().c_str());
-        return;
-    }
-
-    if (command == "spawn" || command == "send" || command == "stop" || command == "kill") {
-        if (result.contains("task") && result["task"].is_object()) {
-            printTaskSummary(result["task"]);
-            return;
-        }
-    } else if (command == "status") {
-        if (result.contains("tasks") && result["tasks"].is_array()) {
-            if (result["tasks"].empty()) {
-                std::fputs("No tasks found.\n", stdout);
-                return;
-            }
-            for (const auto &t : result["tasks"]) {
-                printTaskSummary(t);
-            }
-            return;
-        }
-    } else if (command == "wait") {
-        const std::string reason = result.value("wakeReason", "");
-        std::fprintf(stdout, "wakeReason=%s timedOut=%s\n",
-                     reason.c_str(), result.value("timedOut", false) ? "true" : "false");
-        if (result.contains("tasks") && result["tasks"].is_array()) {
-            for (const auto &t : result["tasks"]) {
-                printTaskSummary(t);
-            }
-        }
-        return;
-    }
-
-    std::fprintf(stdout, "%s\n", result.dump().c_str());
-}
+struct RpcPlan {
+    std::string command;
+    std::string method;
+    nlohmann::json params = nlohmann::json::object();
+    bool isWait = false;
+    std::uint32_t rpcTimeoutMs = 30000;
+};
 
 } // namespace
 
 int main(int argc, char *argv[])
 {
     GlobalOptions opts;
-    std::string command;
-    std::vector<std::string> cmdArgs;
-    std::string parseErr;
+    RpcPlan plan;
 
-    if (!extractGlobalFlags(argc, argv, opts, command, cmdArgs, parseErr)) {
-        printError(opts.jsonOutput, "ERR_INVALID_ARGS", parseErr);
+    CLI::App app{"Castor native orchestration and runtime CLI", "castor-cli"};
+    app.require_subcommand(1);
+    auto *jsonFlag = app.add_flag("--json", opts.jsonOutput, "Emit machine-readable JSON output");
+    app.add_option("--instance", opts.instance, "Runtime instance name")->default_val("default");
+    app.add_option("--pipe", opts.pipePath, "Explicit named pipe path");
+    app.add_option("--token", opts.token, "Explicit capability token");
+
+    const auto nonEmpty = CLI::Validator(
+        [](std::string &s) { return s.empty() ? "value must not be empty" : ""; }, "NONEMPTY");
+
+    std::string spawnPrompt, spawnMode = "attached", spawnAgent = "codex", spawnCwd;
+    auto *subSpawn = app.add_subcommand("spawn", "Spawn an orchestrated worker task")->fallthrough();
+    subSpawn->add_option("--prompt", spawnPrompt, "Task prompt")->required()->check(nonEmpty);
+    subSpawn->add_option("--mode", spawnMode, "Execution mode")->default_val("attached")
+        ->check(CLI::IsMember({"attached", "standalone"}));
+    subSpawn->add_option("--agent", spawnAgent, "Agent type")->default_val("codex")
+        ->check(CLI::IsMember({"codex", "claude"}));
+    subSpawn->add_option("--cwd", spawnCwd, "Working directory");
+    subSpawn->callback([&]() {
+        plan.command = "spawn";
+        plan.method = "orch.spawn";
+        plan.params = {{"prompt", spawnPrompt}, {"mode", spawnMode}, {"agentType", spawnAgent}};
+        if (!spawnCwd.empty()) plan.params["cwd"] = spawnCwd;
+    });
+
+    std::string sendTaskId, sendMessage;
+    auto *subSend = app.add_subcommand("send", "Send a follow-up message to a task")->fallthrough();
+    subSend->add_option("task-id", sendTaskId, "Target task ID")->required()->check(nonEmpty);
+    subSend->add_option("message", sendMessage, "Message text")->required()->check(nonEmpty);
+    subSend->callback([&]() {
+        plan.command = "send";
+        plan.method = "orch.send";
+        plan.params = {{"taskId", sendTaskId}, {"message", sendMessage}};
+    });
+
+    constexpr std::uint32_t kMaxWaitSec = std::numeric_limits<std::uint32_t>::max() / 1000u - 10u;
+    std::vector<std::string> waitTaskIds;
+    std::uint32_t waitTimeoutSec = 0;
+    auto *subWait = app.add_subcommand("wait", "Wait for one or more tasks to settle")->fallthrough();
+    subWait->add_option("task-ids", waitTaskIds, "Task IDs to wait on")->required()->check(nonEmpty);
+    auto *timeoutOpt = subWait->add_option("--timeout", waitTimeoutSec, "Timeout in seconds")
+        ->check(CLI::Range(0u, kMaxWaitSec));
+    subWait->callback([&]() {
+        const std::uint32_t waitMs = (timeoutOpt->count() > 0 && waitTimeoutSec > 0) ? waitTimeoutSec * 1000u : 0u;
+        plan.command = "wait";
+        plan.method = "orch.wait";
+        plan.params = {{"taskIds", waitTaskIds}, {"timeoutMs", waitMs}};
+        plan.isWait = true;
+        plan.rpcTimeoutMs = (waitMs > 0) ? (waitMs + 5000u) : 0u;
+    });
+
+    std::string statusTaskId;
+    auto *subStatus = app.add_subcommand("status", "Query task status")->fallthrough();
+    subStatus->add_option("task-id", statusTaskId, "Optional task ID");
+    subStatus->callback([&]() {
+        plan.command = "status";
+        plan.method = "orch.status";
+        if (!statusTaskId.empty()) plan.params["taskId"] = statusTaskId;
+    });
+
+    std::string stopTaskId, killTaskId;
+    auto *subStop = app.add_subcommand("stop", "Gracefully stop a task")->fallthrough();
+    subStop->add_option("task-id", stopTaskId, "Target task ID")->required()->check(nonEmpty);
+    subStop->callback([&]() { plan.command = "stop"; plan.method = "orch.stop"; plan.params = {{"taskId", stopTaskId}}; });
+
+    auto *subKill = app.add_subcommand("kill", "Forcefully terminate a task")->fallthrough();
+    subKill->add_option("task-id", killTaskId, "Target task ID")->required()->check(nonEmpty);
+    subKill->callback([&]() { plan.command = "kill"; plan.method = "orch.kill"; plan.params = {{"taskId", killTaskId}}; });
+
+    app.add_subcommand("runtime-status", "Query background runtime status")->fallthrough()
+        ->callback([&]() { plan.command = "runtime-status"; plan.method = "runtime.status"; });
+    app.add_subcommand("runtime-stop", "Stop the background runtime daemon")->fallthrough()
+        ->callback([&]() { plan.command = "runtime-stop"; plan.method = "runtime.stop"; });
+
+    try {
+        app.parse(argc, argv);
+    } catch (const CLI::CallForHelp &e) {
+        return app.exit(e);
+    } catch (const CLI::CallForAllHelp &e) {
+        return app.exit(e);
+    } catch (const CLI::ParseError &e) {
+        castor::cli::printError(opts.jsonOutput || jsonFlag->count() > 0, "ERR_INVALID_ARGS", e.what());
         return kExitInvalidArgs;
     }
-    if (opts.showHelp) {
-        printUsage(stdout);
-        return kExitOk;
-    }
 
-    std::string method;
-    nlohmann::json params;
-    bool isWait = false;
-    std::uint32_t rpcTimeoutMs = 30000;
-    if (!buildCommandRequest(command, cmdArgs, method, params, isWait, rpcTimeoutMs, parseErr)) {
-        printError(opts.jsonOutput, "ERR_INVALID_ARGS", parseErr);
-        return kExitInvalidArgs;
-    }
-
-    castor::ipc::PipeEndpointConfig overrides;
-    overrides.instance = opts.instance;
-    overrides.pipePath = opts.pipePath;
-    overrides.token = opts.token;
-    const auto cfg = castor::ipc::resolveEndpointConfig(overrides);
-
+    const auto cfg = castor::ipc::resolveEndpointConfig({opts.instance, opts.pipePath, opts.token});
     castor::ipc::WinPipeClient client(cfg);
     std::string connErr;
     if (!client.connect(connErr)) {
-        printError(opts.jsonOutput, "ERR_CONNECT_FAILED", connErr);
+        castor::cli::printError(opts.jsonOutput, "ERR_CONNECT_FAILED", connErr);
         return kExitError;
     }
     if (!client.hello("castor-cli", connErr)) {
-        printError(opts.jsonOutput, "ERR_HANDSHAKE_FAILED", connErr);
+        castor::cli::printError(opts.jsonOutput, "ERR_HANDSHAKE_FAILED", connErr);
         return kExitError;
     }
 
-    const auto reply = client.rpcCall(method, params, rpcTimeoutMs);
+    const auto reply = client.rpcCall(plan.method, plan.params, plan.rpcTimeoutMs);
     if (!reply.ok) {
-        if (isWait && reply.timedOut) {
+        if (plan.isWait && reply.timedOut) {
             if (opts.jsonOutput) {
-                const nlohmann::json timeoutPayload = {
-                    {"timedOut", true},
-                    {"wakeReason", "timeout"},
-                    {"tasks", nlohmann::json::array()},
-                };
-                std::fprintf(stdout, "%s\n", timeoutPayload.dump().c_str());
+                fmt::print(stdout, "{}\n", nlohmann::json{
+                    {"timedOut", true}, {"wakeReason", "timeout"}, {"tasks", nlohmann::json::array()}}.dump());
             } else {
-                std::fputs("wait timed out\n", stderr);
+                fmt::print(stderr, "wait timed out\n");
             }
             return kExitTimeout;
         }
-        printError(opts.jsonOutput, reply.errorCodeStr, reply.errorMessage, reply.errorCode);
+        castor::cli::printError(opts.jsonOutput, reply.errorCodeStr, reply.errorMessage, reply.errorCode);
         return kExitError;
     }
 
-    printSuccessOutput(command, opts.jsonOutput, reply.result);
-    if (isWait && reply.result.value("timedOut", false)) {
-        return kExitTimeout;
-    }
-    return kExitOk;
+    castor::cli::printSuccessOutput(plan.command, opts.jsonOutput, reply.result);
+    return (plan.isWait && reply.result.value("timedOut", false)) ? kExitTimeout : kExitOk;
 }

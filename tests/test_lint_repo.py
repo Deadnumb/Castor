@@ -242,6 +242,83 @@ class TestLintRepo(unittest.TestCase):
         )
         self.assertFalse(any(x.startswith("src/platform/win_utf8.h:") for x in v), v)
 
+    def test_catches_oversized_entrypoint_and_allows_slim_entrypoint(self) -> None:
+        v_bad = self._run_on_tree({
+            "src/runtime/main.cpp": "int x = 0;\n" * 240,
+        })
+        self.assertTrue(any("src/runtime/main.cpp:240 [slim-entrypoint]" in x for x in v_bad), v_bad)
+
+        v_ok = self._run_on_tree({
+            "src/runtime/main.cpp": "int x = 0;\n" * 180,
+        })
+        self.assertEqual(v_ok, [])
+
+    def test_catches_file_size_budget_and_ratchet_growth(self) -> None:
+        v_new = self._run_on_tree({
+            "src/core/huge_module.cpp": "int x = 0;\n" * 810,
+        })
+        self.assertTrue(any("src/core/huge_module.cpp:810 [file-size-budget]" in x for x in v_new), v_new)
+
+        ratchet_rel, ratchet_cap = next(iter(lint_repo.FILE_SIZE_RATCHET.items()))
+        # Use a C++ ratcheted file so QML-specific checks stay orthogonal.
+        for rel, cap in lint_repo.FILE_SIZE_RATCHET.items():
+            if rel.endswith(".cpp"):
+                ratchet_rel, ratchet_cap = rel, cap
+                break
+
+        v_grow = self._run_on_tree({
+            ratchet_rel: "int x = 0;\n" * (ratchet_cap + 1),
+        })
+        self.assertTrue(
+            any(f"{ratchet_rel}:{ratchet_cap + 1} [file-size-budget]" in x and "ratchet cap" in x for x in v_grow),
+            v_grow,
+        )
+
+        v_at_cap = self._run_on_tree({
+            ratchet_rel: "int x = 0;\n" * ratchet_cap,
+        })
+        self.assertEqual(v_at_cap, [])
+
+    def test_catches_handrolled_cli_argv_indexing(self) -> None:
+        v = self._run_on_tree({
+            "src/cli/main.cpp": (
+                "int main(int argc, char *argv[]) {\n"
+                "    for (int i = 1; i < argc; ++i) {\n"
+                "        const char *arg = argv[i];\n"
+                "        (void)arg;\n"
+                "    }\n"
+                "    return 0;\n"
+                "}\n"
+            ),
+            "src/app/main.cpp": (
+                "int main(int argc, char *argv[]) {\n"
+                "    const char *first = argc > 1 ? argv[1] : nullptr;\n"
+                "    (void)first;\n"
+                "    return 0;\n"
+                "}\n"
+            ),
+        })
+        self.assertTrue(any("src/cli/main.cpp:3 [no-handrolled-cli]" in x and "CLI::App" in x for x in v), v)
+        self.assertTrue(any("src/app/main.cpp:2 [no-handrolled-cli]" in x and "CLI::App" in x for x in v), v)
+        self.assertFalse(any(":1 [no-handrolled-cli]" in x for x in v), v)
+
+    def test_catches_raw_fprintf_in_runtime(self) -> None:
+        v = self._run_on_tree({
+            "src/runtime/ipc_server.cpp": (
+                "#include <cstdio>\n"
+                'void logErr() { std::fprintf(stderr, "boom\\n"); }\n'
+            ),
+            "src/runtime/clean_log.cpp": (
+                "#include <spdlog/spdlog.h>\n"
+                'void logOk() { spdlog::error("boom"); }\n'
+            ),
+        })
+        self.assertTrue(
+            any("src/runtime/ipc_server.cpp:2 [no-raw-fprintf-in-runtime]" in x and "spdlog" in x for x in v),
+            v,
+        )
+        self.assertFalse(any(x.startswith("src/runtime/clean_log.cpp:") for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

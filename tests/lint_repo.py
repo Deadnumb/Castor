@@ -171,6 +171,30 @@ QT_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:Q[A-Z]|Qt)')
 WIN_UTF8_API_RE = re.compile(r"\b(MultiByteToWideChar|WideCharToMultiByte)\b")
 WIN_UTF8_ALLOWED_FILES = {"src/platform/win_utf8.h", "src/platform/win_utf8.cpp"}
 
+ENTRYPOINT_RE = re.compile(r"^src/[^/]+/main\.cpp$")
+ENTRYPOINT_MAX_LINES = 220
+
+FILE_SIZE_MAX_LINES = 800
+# Existing oversized source files are capped at their current line counts until split below 800 lines.
+FILE_SIZE_RATCHET: dict[str, int] = {
+    "resources/qml/Main.qml": 882,
+    "resources/qml/components/MarkdownBlockView.qml": 862,
+    "resources/qml/panels/Sidebar.qml": 916,
+    "src/app/terminal/terminal_buffer.cpp": 988,
+    "src/app/terminal/terminal_item.cpp": 941,
+    "src/core/storage/workspace_layout.cpp": 918,
+    "src/core/text/markdown_renderer.cpp": 984,
+    "src/core/text/treesitter_highlighter.cpp": 827,
+    "src/platform/desktop/win_dwrite_rasterizer.cpp": 802,
+    "src/runtime/drivers/codex_driver.cpp": 843,
+    "src/runtime/ipc_server.cpp": 1007,
+    "src/runtime/orchestration/orchestrator.cpp": 1179,
+    "src/runtime/session_registry.cpp": 811,
+}
+
+HANDROLLED_CLI_RE = re.compile(r"\bargv\s*\[\s*[^\]]")
+RAW_FPRINTF_RE = re.compile(r"\b(f?printf|fputs|puts)\s*\(")
+
 LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
 
 
@@ -442,6 +466,65 @@ def check_single_win_utf8(rel: str, text: str) -> list[str]:
     return violations
 
 
+def check_slim_entrypoint(rel: str, text: str) -> list[str]:
+    if not ENTRYPOINT_RE.match(rel):
+        return []
+    line_count = len(text.splitlines())
+    if line_count > ENTRYPOINT_MAX_LINES:
+        return [
+            f"{rel}:{line_count} [slim-entrypoint] Entrypoint has {line_count} lines "
+            f"(limit {ENTRYPOINT_MAX_LINES}); move subsystem wiring or formatting out of "
+            f"main.cpp into a dedicated module under src/."
+        ]
+    return []
+
+
+def check_file_size_budget(rel: str, text: str) -> list[str]:
+    line_count = len(text.splitlines())
+    cap = FILE_SIZE_RATCHET.get(rel, FILE_SIZE_MAX_LINES)
+    if line_count <= cap:
+        return []
+    if rel in FILE_SIZE_RATCHET:
+        return [
+            f"{rel}:{line_count} [file-size-budget] File has {line_count} lines "
+            f"(ratchet cap {cap}, target <= {FILE_SIZE_MAX_LINES}); do not grow this file "
+            f"beyond its ratchet cap; extract a cohesive module to shrink it below 800 lines."
+        ]
+    return [
+        f"{rel}:{line_count} [file-size-budget] File has {line_count} lines "
+        f"(limit {FILE_SIZE_MAX_LINES}); split into smaller cohesive modules under 800 lines."
+    ]
+
+
+def check_no_handrolled_cli(rel: str, text: str) -> list[str]:
+    if not ENTRYPOINT_RE.match(rel):
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        if HANDROLLED_CLI_RE.search(code):
+            violations.append(
+                f"{rel}:{idx} [no-handrolled-cli] Manual argv indexing is banned in entrypoints; "
+                f"parse arguments with CLI::App from <CLI/CLI.hpp>."
+            )
+    return violations
+
+
+def check_no_raw_fprintf_in_runtime(rel: str, text: str) -> list[str]:
+    if not rel.startswith("src/runtime/"):
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        m = RAW_FPRINTF_RE.search(code)
+        if m:
+            violations.append(
+                f"{rel}:{idx} [no-raw-fprintf-in-runtime] Raw C stdio call '{m.group(1)}()' is "
+                f"banned in src/runtime/; use spdlog::info/warn/error from <spdlog/spdlog.h>."
+            )
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
@@ -487,6 +570,10 @@ def lint_repo(root: Path) -> list[str]:
                 if path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
                     violations.extend(check_no_qt_in_core(rel, text))
                     violations.extend(check_single_win_utf8(rel, text))
+                    violations.extend(check_slim_entrypoint(rel, text))
+                    violations.extend(check_file_size_budget(rel, text))
+                    violations.extend(check_no_handrolled_cli(rel, text))
+                    violations.extend(check_no_raw_fprintf_in_runtime(rel, text))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             violations.extend(check_canonical_terms(rel, text, term_rules))
@@ -518,6 +605,7 @@ def lint_repo(root: Path) -> list[str]:
                             f"move this token into resources/qml/Theme.qml and reference Theme.<token>."
                         )
 
+            violations.extend(check_file_size_budget(rel, text))
             violations.extend(check_qml_accessibility(path, rel, lines))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))

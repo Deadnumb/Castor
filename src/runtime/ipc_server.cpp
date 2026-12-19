@@ -1,9 +1,10 @@
 #include "runtime/ipc_server.h"
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -282,8 +283,7 @@ asio::awaitable<void> IpcServer::acceptLoop()
 #endif
                 ) {
                     if (ec && ec != asio::error::operation_aborted && !m_stopping.load(std::memory_order_acquire)) {
-                        std::fprintf(stderr, "castor-runtime acceptLoop exiting: %s\n", ec.message().c_str());
-                        std::fflush(stderr);
+                        spdlog::error("castor-runtime acceptLoop exiting: {}", ec.message());
                     }
                     break;
                 }
@@ -309,8 +309,7 @@ asio::awaitable<void> IpcServer::acceptLoop()
 
             asio::co_spawn(m_scheduler.ioContext(), handleConnection(state), asio::detached);
         } catch (const std::exception &ex) {
-            std::fprintf(stderr, "castor-runtime acceptLoop exception: %s\n", ex.what());
-            std::fflush(stderr);
+            spdlog::error("castor-runtime acceptLoop exception: {}", ex.what());
             if (m_stopping.load(std::memory_order_acquire)) {
                 break;
             }

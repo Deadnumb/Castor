@@ -65,8 +65,57 @@ package("castor_libgit2")
     end)
 package_end()
 
+package("castor_cli11")
+    set_kind("library", {headeronly = true})
+    set_homepage("https://cliutils.github.io/CLI11/")
+    set_description("Header-only C++ command-line argument parser")
+    set_license("BSD-3-Clause")
+
+    add_urls("https://github.com/CLIUtils/CLI11.git")
+    add_versions("2.5.0", "v2.5.0")
+
+    on_install(function (package)
+        os.cp("include/*", package:installdir("include"))
+    end)
+
+    on_test(function (package)
+        assert(package:check_cxxsnippets({test = [[
+            #include <CLI/CLI.hpp>
+            void test() { CLI::App app{"castor"}; (void)app; }
+        ]]}, {configs = {languages = "c++20"}}))
+    end)
+package_end()
+
+package("castor_spdlog")
+    set_kind("library", {headeronly = true})
+    set_homepage("https://github.com/gabime/spdlog")
+    set_description("Header-only C++ structured logger with bundled fmt")
+    set_license("MIT")
+
+    add_urls("https://github.com/gabime/spdlog.git")
+    add_versions("1.15.3", "v1.15.3")
+
+    on_install(function (package)
+        os.cp("include/*", package:installdir("include"))
+    end)
+
+    on_test(function (package)
+        local configs = {languages = "c++20"}
+        if package:is_plat("windows") then
+            configs.cxflags = "/utf-8"
+        end
+        assert(package:check_cxxsnippets({test = [[
+            #include <spdlog/spdlog.h>
+            #include <spdlog/fmt/fmt.h>
+            void test() { auto s = fmt::format("ok={}", 1); (void)s; }
+        ]]}, {configs = configs}))
+    end)
+package_end()
+
 add_requires("xmake::md4c", {alias = "md4c"})
 add_requires("castor_asio 1.36.0")
+add_requires("castor_cli11 2.5.0")
+add_requires("castor_spdlog 1.15.3")
 add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
 add_requires("castor_libgit2 1.9.1")
@@ -105,7 +154,7 @@ target_end()
 target("castor_core")
     set_kind("static")
     add_deps("castor_ts_grammars", {public = true})
-    add_packages("castor_asio", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
+    add_packages("castor_asio", "castor_cli11", "castor_spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
@@ -124,7 +173,9 @@ target("castor_core")
         "src/runtime/session_registry.cpp",
         "src/runtime/ipc_server.cpp",
         "src/runtime/drivers/codex_runtime_driver.cpp",
-        "src/runtime/orchestration/orchestrator.cpp"
+        "src/runtime/orchestration/child_worker_registry.cpp",
+        "src/runtime/orchestration/orchestrator.cpp",
+        "src/runtime/orchestration/orchestrator_rpc.cpp"
     )
 
     if is_plat("windows") then
@@ -238,6 +289,7 @@ target("castor")
     add_links("ghostty-vt")
 
     add_files("src/app/main.cpp")
+    add_files("src/app/app_bootstrap.h", "src/app/app_bootstrap.cpp")
     add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")

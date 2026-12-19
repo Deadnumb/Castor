@@ -1,7 +1,8 @@
 #include "runtime/scheduler.h"
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
-#include <cstdio>
 #include <exception>
 
 namespace castor::runtime {
@@ -24,15 +25,13 @@ void Scheduler::run()
             m_io.run();
             break;
         } catch (const std::exception &ex) {
-            std::fprintf(stderr, "castor-runtime scheduler caught unhandled exception: %s\n", ex.what());
-            std::fflush(stderr);
+            spdlog::error("castor-runtime scheduler caught unhandled exception: {}", ex.what());
             if (m_stopped.load(std::memory_order_acquire)) {
                 break;
             }
             m_io.restart();
         } catch (...) {
-            std::fprintf(stderr, "castor-runtime scheduler caught unknown unhandled exception\n");
-            std::fflush(stderr);
+            spdlog::error("castor-runtime scheduler caught unknown unhandled exception");
             if (m_stopped.load(std::memory_order_acquire)) {
                 break;
             }
