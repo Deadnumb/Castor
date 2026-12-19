@@ -25,7 +25,8 @@ class CodeDocumentModel : public QAbstractListModel {
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(bool editable READ editable WRITE setEditable NOTIFY editableChanged)
     Q_PROPERTY(int activeHighlightLine READ activeHighlightLine NOTIFY activeHighlightLineChanged)
-    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY fileChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    Q_PROPERTY(bool externalConflict READ externalConflict NOTIFY externalConflictChanged)
 
 public:
     enum Roles {
@@ -51,6 +52,7 @@ public:
     bool editable() const { return m_editable; }
     int activeHighlightLine() const { return m_activeHighlightLine; }
     QString errorMessage() const { return m_errorMessage; }
+    bool externalConflict() const { return m_externalConflict; }
 
     void setEditable(bool editable);
 
@@ -58,8 +60,9 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void scrollToLine(int line, int col = 0);
     Q_INVOKABLE void clearHighlightLine();
+    Q_INVOKABLE void clearError();
     Q_INVOKABLE void setLineText(int lineIndex, const QString &text);
-    Q_INVOKABLE bool save();
+    Q_INVOKABLE bool save(bool force = false);
     Q_INVOKABLE void setPalette(const QVariantMap &colors);
 
 signals:
@@ -67,6 +70,8 @@ signals:
     void dirtyChanged();
     void editableChanged();
     void activeHighlightLineChanged();
+    void errorMessageChanged();
+    void externalConflictChanged();
     void scrollRequested(int lineIndex, int column);
 
 private:
@@ -88,10 +93,14 @@ private:
     void startWatcherForFile(const QString &path);
     void stopWatcher();
     void reparseIfEligible();
+    bool hasExternalModification(const QString &path) const;
     QString colorFor(castor::text::TokenKind kind) const;
+    QString formatSpannedHtml(std::string_view line, const std::vector<castor::text::HighlightSpan> &spans) const;
     QString renderLineHtml(int lineIndex) const;
     QString rawLineText(int lineIndex) const;
     void setDirtyFlag(bool dirty);
+    void setErrorMessage(const QString &message);
+    void setExternalConflict(bool conflict);
 
     QString m_filePath;
     QString m_languageId;
@@ -101,10 +110,17 @@ private:
     bool m_editable = false;
     bool m_ignoreNextReload = false;
     bool m_hasHighlightTree = false;
+    bool m_externalConflict = false;
+    bool m_usesCrLf = false;
+    bool m_hasTrailingNewline = false;
+    int m_cachedLineCount = 0;
     int m_activeHighlightLine = 0;
+    qint64 m_loadedMtimeMs = -1;
+    qint64 m_loadedFileSize = -1;
 
     castor::fs::WinMmapFile m_mmap;
     castor::text::TreeSitterHighlighter m_highlighter;
+    mutable castor::text::TreeSitterHighlighter m_editHighlighter;
     castor::fs::WinDirWatcher m_watcher;
 
     QHash<int, QString> m_edits;

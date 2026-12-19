@@ -4,14 +4,16 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <thread>
 
 namespace castor::fs {
 
 /**
- * Win32 ReadDirectoryChangesW overlapped recursive directory watcher.
+ * Win32 ReadDirectoryChangesW overlapped directory watcher.
  * Blocks on OS events with zero idle polling, coalesces rapid write bursts over
- * an 80 ms debounce window, and skips noisy build/VCS subtrees.
+ * a configurable debounce window, emits a root-directory Modified event on buffer
+ * overflow so callers can rescan, and skips noisy build/VCS subtrees.
  */
 class WinDirWatcher final : public DirWatcher {
 public:
@@ -23,18 +25,24 @@ public:
 
     bool start(const std::filesystem::path &rootDir,
                FileChangeCallback callback,
-               std::string *errorOut = nullptr) override;
+               std::string *errorOut = nullptr,
+               bool recursive = true) override;
 
+    void setErrorCallback(WatcherErrorCallback callback) override;
     void stop() override;
     bool isRunning() const override { return m_running.load(std::memory_order_acquire); }
     const std::filesystem::path &rootDirectory() const override { return m_rootDir; }
 
 private:
     void workerLoop();
+    void reportError(const std::string &message);
 
     std::uint32_t m_debounceMs = 80;
+    bool m_recursive = true;
     std::filesystem::path m_rootDir;
     FileChangeCallback m_callback;
+    std::mutex m_errorCallbackMutex;
+    WatcherErrorCallback m_errorCallback;
 
     void *m_dirHandle = nullptr;
     void *m_notifyEvent = nullptr;

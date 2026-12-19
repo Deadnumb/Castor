@@ -2,10 +2,21 @@
 
 #include <git2.h>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <utility>
 
 namespace castor::core {
@@ -72,6 +83,33 @@ std::string normalizeRelPath(const std::string &path)
         out.erase(0, 2);
     }
     return out;
+}
+
+#ifdef _WIN32
+std::wstring utf8ToWide(std::string_view utf8)
+{
+    if (utf8.empty()) {
+        return {};
+    }
+    const int needed = ::MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) {
+        return {};
+    }
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    ::MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), needed);
+    return wide;
+}
+#endif
+
+std::filesystem::path utf8Path(std::string_view utf8)
+{
+#ifdef _WIN32
+    return std::filesystem::path(utf8ToWide(utf8));
+#else
+    return std::filesystem::path(std::string(utf8));
+#endif
 }
 
 std::string readBranchName(git_repository *repo)
@@ -559,6 +597,24 @@ GitResult<bool> Libgit2Service::removeWorktree(const std::string &repoPath,
         wtDir = p;
     }
 
+    if (!force && !wtDir.empty()) {
+        std::string subErr;
+        if (RepoPtr wtRepo = openRepo(wtDir, subErr)) {
+            git_status_options stOpts = GIT_STATUS_OPTIONS_INIT;
+            stOpts.show = GIT_STATUS_SHOW_INDEX_AND_WORKDIR;
+            stOpts.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED |
+                           GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS;
+            git_status_list *stRaw = nullptr;
+            if (git_status_list_new(&stRaw, wtRepo.get(), &stOpts) == 0) {
+                StatusListPtr stList(stRaw);
+                if (git_status_list_entrycount(stList.get()) > 0) {
+                    return GitResult<bool>::failure(
+                        "Worktree has uncommitted changes; pass force=true to remove");
+                }
+            }
+        }
+    }
+
     git_worktree_prune_options opts = GIT_WORKTREE_PRUNE_OPTIONS_INIT;
     opts.flags = GIT_WORKTREE_PRUNE_WORKING_TREE | GIT_WORKTREE_PRUNE_VALID;
     if (force) {
@@ -568,9 +624,9 @@ GitResult<bool> Libgit2Service::removeWorktree(const std::string &repoPath,
     if (rc != 0) {
         return GitResult<bool>::failure(lastGitError(rc, "git_worktree_prune failed"));
     }
-    if (!wtDir.empty()) {
+    if (force && !wtDir.empty()) {
         std::error_code ec;
-        std::filesystem::remove_all(wtDir, ec);
+        std::filesystem::remove_all(utf8Path(wtDir), ec);
     }
     return GitResult<bool>::success(true);
 }
@@ -593,14 +649,19 @@ GitResult<bool> Libgit2Service::stageFile(const std::string &repoPath, const std
 
     const std::string norm = normalizeRelPath(relPath);
     const char *workdir = git_repository_workdir(repo.get());
-    const std::filesystem::path absPath = workdir ? (std::filesystem::path(workdir) / norm) : std::filesystem::path(norm);
+    const std::filesystem::path absPath = workdir ? (utf8Path(workdir) / utf8Path(norm)) : utf8Path(norm);
     std::error_code ec;
     const bool exists = std::filesystem::exists(absPath, ec) && !ec;
+    unsigned int statusFlags = 0;
+    const int statusRc = git_status_file(&statusFlags, repo.get(), norm.c_str());
+    const bool wtDeleted = (statusRc == 0) && ((statusFlags & GIT_STATUS_WT_DELETED) != 0);
 
-    if (exists) {
+    if (wtDeleted || (!exists && !ec)) {
+        rc = git_index_remove_bypath(idx.get(), norm.c_str());
+    } else if (exists || statusRc == 0) {
         rc = git_index_add_bypath(idx.get(), norm.c_str());
     } else {
-        rc = git_index_remove_bypath(idx.get(), norm.c_str());
+        return GitResult<bool>::failure("Failed to inspect file path: " + ec.message());
     }
     if (rc != 0) {
         return GitResult<bool>::failure(lastGitError(rc, "Failed to update index for file"));
@@ -704,13 +765,25 @@ GitResult<std::string> Libgit2Service::commit(const std::string &repoPath,
     git_oid parentOid{};
     const git_commit *parents[1] = {nullptr};
     std::size_t parentCount = 0;
-    if (git_reference_name_to_id(&parentOid, repo.get(), "HEAD") == 0) {
+    const int headRc = git_reference_name_to_id(&parentOid, repo.get(), "HEAD");
+    if (headRc == 0) {
         git_commit *parentRaw = nullptr;
         if (git_commit_lookup(&parentRaw, repo.get(), &parentOid) == 0) {
             parent.reset(parentRaw);
             parents[0] = parent.get();
             parentCount = 1;
+
+            git_tree *parentTreeRaw = nullptr;
+            if (git_commit_tree(&parentTreeRaw, parent.get()) == 0) {
+                TreePtr parentTree(parentTreeRaw);
+                const git_oid *parentTreeOid = git_tree_id(parentTree.get());
+                if (parentTreeOid && git_oid_equal(parentTreeOid, &treeOid)) {
+                    return GitResult<std::string>::failure("Nothing to commit (no staged changes)");
+                }
+            }
         }
+    } else if (git_index_entrycount(idx.get()) == 0) {
+        return GitResult<std::string>::failure("Nothing to commit (no staged changes)");
     }
 
     git_oid commitOid{};

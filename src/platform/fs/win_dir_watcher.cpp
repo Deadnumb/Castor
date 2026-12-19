@@ -93,9 +93,28 @@ WinDirWatcher::~WinDirWatcher()
     stop();
 }
 
+void WinDirWatcher::setErrorCallback(WatcherErrorCallback callback)
+{
+    std::lock_guard<std::mutex> lock(m_errorCallbackMutex);
+    m_errorCallback = std::move(callback);
+}
+
+void WinDirWatcher::reportError(const std::string &message)
+{
+    WatcherErrorCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(m_errorCallbackMutex);
+        cb = m_errorCallback;
+    }
+    if (cb) {
+        cb(message);
+    }
+}
+
 bool WinDirWatcher::start(const std::filesystem::path &rootDir,
                           FileChangeCallback callback,
-                          std::string *errorOut)
+                          std::string *errorOut,
+                          bool recursive)
 {
     stop();
 
@@ -130,6 +149,7 @@ bool WinDirWatcher::start(const std::filesystem::path &rootDir,
     }
 
     m_rootDir = rootDir;
+    m_recursive = recursive;
     m_callback = std::move(callback);
     m_dirHandle = dirHandle;
     m_notifyEvent = notifyEvent;
@@ -141,6 +161,7 @@ bool WinDirWatcher::start(const std::filesystem::path &rootDir,
 #else
     (void)rootDir;
     (void)callback;
+    (void)recursive;
     if (errorOut) *errorOut = "WinDirWatcher is only supported on Windows";
     return false;
 #endif
@@ -177,6 +198,11 @@ void WinDirWatcher::stop()
     }
 #endif
     if (m_worker.joinable()) {
+        if (m_worker.get_id() == std::this_thread::get_id()) {
+            // Defer join and handle cleanup when stop() is called from inside the callback thread.
+            m_running.store(false, std::memory_order_release);
+            return;
+        }
         m_worker.join();
     }
 
@@ -210,7 +236,7 @@ void WinDirWatcher::workerLoop()
     OVERLAPPED overlapped{};
     overlapped.hEvent = notifyEvent;
 
-    auto issueRead = [&]() -> bool {
+    auto issueRead = [&](DWORD *errOut) -> bool {
         ::ResetEvent(notifyEvent);
         overlapped = OVERLAPPED{};
         overlapped.hEvent = notifyEvent;
@@ -218,16 +244,32 @@ void WinDirWatcher::workerLoop()
             dirHandle,
             buffer.data(),
             static_cast<DWORD>(buffer.size()),
-            TRUE,
+            m_recursive ? TRUE : FALSE,
             kNotifyFilter,
             nullptr,
             &overlapped,
             nullptr);
-        return ok != FALSE || ::GetLastError() == ERROR_IO_PENDING;
+        if (ok != FALSE) {
+            if (errOut) *errOut = ERROR_SUCCESS;
+            return true;
+        }
+        const DWORD err = ::GetLastError();
+        if (errOut) *errOut = err;
+        return err == ERROR_IO_PENDING;
     };
 
     std::unordered_map<std::wstring, FileChangeEvent> pending;
     auto flushDeadline = std::chrono::steady_clock::time_point::max();
+
+    auto scheduleRescan = [&]() {
+        FileChangeEvent ev;
+        ev.path = m_rootDir;
+        ev.kind = ChangeKind::Modified;
+        pending[L"*"] = std::move(ev);
+        if (flushDeadline == std::chrono::steady_clock::time_point::max()) {
+            flushDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_debounceMs);
+        }
+    };
 
     auto flushPending = [&]() {
         if (pending.empty()) {
@@ -241,13 +283,17 @@ void WinDirWatcher::workerLoop()
         }
         pending.clear();
         flushDeadline = std::chrono::steady_clock::time_point::max();
-        if (m_callback) {
+        if (!m_stopRequested.load(std::memory_order_acquire) && m_callback) {
             m_callback(batch);
         }
     };
 
-    if (!issueRead()) {
+    DWORD readErr = ERROR_SUCCESS;
+    if (!issueRead(&readErr)) {
         m_running.store(false, std::memory_order_release);
+        if (!m_stopRequested.load(std::memory_order_acquire) && readErr != ERROR_OPERATION_ABORTED) {
+            reportError(formatWin32Error(readErr, "ReadDirectoryChangesW"));
+        }
         return;
     }
 
@@ -272,6 +318,10 @@ void WinDirWatcher::workerLoop()
             continue;
         }
         if (waitRes != WAIT_OBJECT_0 + 1) {
+            const DWORD err = ::GetLastError();
+            if (!m_stopRequested.load(std::memory_order_acquire)) {
+                reportError(formatWin32Error(err, "WaitForMultipleObjects"));
+            }
             break;
         }
 
@@ -281,13 +331,35 @@ void WinDirWatcher::workerLoop()
             if (err == ERROR_OPERATION_ABORTED || m_stopRequested.load(std::memory_order_acquire)) {
                 break;
             }
-            if (!issueRead()) {
+            if (err == ERROR_NOTIFY_ENUM_DIR) {
+                scheduleRescan();
+                if (!issueRead(&readErr)) {
+                    if (!m_stopRequested.load(std::memory_order_acquire) && readErr != ERROR_OPERATION_ABORTED) {
+                        reportError(formatWin32Error(readErr, "ReadDirectoryChangesW"));
+                    }
+                    break;
+                }
+                continue;
+            }
+            if (err == ERROR_ACCESS_DENIED || err == ERROR_DELETE_PENDING ||
+                err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ||
+                err == ERROR_INVALID_HANDLE) {
+                reportError(formatWin32Error(err, "GetOverlappedResult"));
+                break;
+            }
+            if (!issueRead(&readErr)) {
+                if (!m_stopRequested.load(std::memory_order_acquire) && readErr != ERROR_OPERATION_ABORTED) {
+                    reportError(formatWin32Error(readErr, "ReadDirectoryChangesW"));
+                }
                 break;
             }
             continue;
         }
 
-        if (bytesReturned > 0) {
+        if (bytesReturned == 0) {
+            // Overlapped notification overflow reports success with zero bytes; emit a rescan event.
+            scheduleRescan();
+        } else {
             const std::uint8_t *ptr = buffer.data();
             const std::uint8_t *const limit = buffer.data() + bytesReturned;
             while (ptr < limit) {
@@ -312,7 +384,10 @@ void WinDirWatcher::workerLoop()
             }
         }
 
-        if (!issueRead()) {
+        if (!issueRead(&readErr)) {
+            if (!m_stopRequested.load(std::memory_order_acquire) && readErr != ERROR_OPERATION_ABORTED) {
+                reportError(formatWin32Error(readErr, "ReadDirectoryChangesW"));
+            }
             break;
         }
     }
