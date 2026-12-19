@@ -5,27 +5,6 @@ set_languages("c++20")
 add_rules("mode.release", "mode.debug")
 add_rules("plugin.compile_commands.autoupdate", {outputdir = "."})
 
-package("castor_asio")
-    set_kind("library", {headeronly = true})
-    set_homepage("https://think-async.com/Asio/")
-    set_description("Standalone Asio C++20 asynchronous I/O and coroutine library")
-    set_license("BSL-1.0")
-
-    add_urls("https://github.com/chriskohlhoff/asio.git")
-    add_versions("1.36.0", "asio-1-36-0")
-
-    on_install(function (package)
-        os.cp("asio/include/*", package:installdir("include"))
-    end)
-
-    on_test(function (package)
-        assert(package:check_cxxsnippets({test = [[
-            #include <asio.hpp>
-            void test() { asio::io_context io; (void)io; }
-        ]]}, {configs = {languages = "c++20", defines = "ASIO_STANDALONE"}}))
-    end)
-package_end()
-
 package("castor_libgit2")
     set_homepage("https://libgit2.org/")
     set_description("In-process C library for native Git repository operations")
@@ -65,60 +44,46 @@ package("castor_libgit2")
     end)
 package_end()
 
-package("castor_cli11")
-    set_kind("library", {headeronly = true})
-    set_homepage("https://cliutils.github.io/CLI11/")
-    set_description("Header-only C++ command-line argument parser")
-    set_license("BSD-3-Clause")
-
-    add_urls("https://github.com/CLIUtils/CLI11.git")
-    add_versions("2.5.0", "v2.5.0")
-
-    on_install(function (package)
-        os.cp("include/*", package:installdir("include"))
-    end)
-
-    on_test(function (package)
-        assert(package:check_cxxsnippets({test = [[
-            #include <CLI/CLI.hpp>
-            void test() { CLI::App app{"castor"}; (void)app; }
-        ]]}, {configs = {languages = "c++20"}}))
-    end)
-package_end()
-
-package("castor_spdlog")
-    set_kind("library", {headeronly = true})
-    set_homepage("https://github.com/gabime/spdlog")
-    set_description("Header-only C++ structured logger with bundled fmt")
-    set_license("MIT")
-
-    add_urls("https://github.com/gabime/spdlog.git")
-    add_versions("1.15.3", "v1.15.3")
-
-    on_install(function (package)
-        os.cp("include/*", package:installdir("include"))
-    end)
-
-    on_test(function (package)
-        local configs = {languages = "c++20"}
-        if package:is_plat("windows") then
-            configs.cxflags = "/utf-8"
-        end
-        assert(package:check_cxxsnippets({test = [[
-            #include <spdlog/spdlog.h>
-            #include <spdlog/fmt/fmt.h>
-            void test() { auto s = fmt::format("ok={}", 1); (void)s; }
-        ]]}, {configs = configs}))
-    end)
-package_end()
-
 add_requires("xmake::md4c", {alias = "md4c"})
-add_requires("castor_asio 1.36.0")
-add_requires("castor_cli11 2.5.0")
-add_requires("castor_spdlog 1.15.3")
+add_requires("xmake::asio 1.36.0", {alias = "asio"})
+add_requires("xmake::cli11 v2.5.0", {alias = "cli11", configs = {cmake = false}})
+add_requires("xmake::spdlog v1.15.3", {alias = "spdlog", configs = {header_only = true}})
 add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
 add_requires("castor_libgit2 1.9.1")
+
+rule("castor.ghostty_vt")
+    on_load(function (target)
+        target:add("includedirs", "build/deps/libghostty-vt/include")
+        target:add("linkdirs", "build/deps/libghostty-vt/lib")
+        target:add("links", "ghostty-vt")
+    end)
+    before_build(function (target)
+        import("lib.detect.find_tool")
+        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_terminal_deps.py")
+        local py = find_tool("python") or find_tool("python3")
+        assert(py, "Python 3 not found on PATH; required to fetch terminal dependencies")
+        os.execv(py.program, {fetch_script})
+    end)
+    after_build(function (target)
+        if target:is_plat("windows") then
+            local targetdir = path.directory(target:targetfile())
+            local proj_dir = os.projectdir()
+            local bins = {
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "bin", "ghostty-vt.dll"),
+                path.join(proj_dir, "build", "deps", "libghostty-vt", "lib", "ghostty-vt.dll"),
+            }
+            for _, bin in ipairs(bins) do
+                if os.isfile(bin) then
+                    local dst = path.join(targetdir, path.filename(bin))
+                    if not os.isfile(dst) or os.mtime(bin) > os.mtime(dst) then
+                        os.cp(bin, dst)
+                    end
+                end
+            end
+        end
+    end)
+rule_end()
 
 -- Statically compiled built-in tree-sitter grammar parsers (pure C).
 target("castor_ts_grammars")
@@ -154,7 +119,7 @@ target_end()
 target("castor_core")
     set_kind("static")
     add_deps("castor_ts_grammars", {public = true})
-    add_packages("castor_asio", "castor_cli11", "castor_spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
+    add_packages("asio", "cli11", "spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
@@ -218,14 +183,12 @@ target_end()
 
 -- Native memory/FPS/throughput local benchmark harness.
 target("castor_bench")
-    add_rules("qt.console")
+    add_rules("qt.console", "castor.ghostty_vt")
     set_kind("binary")
     set_default(false)
     add_deps("castor_core")
     add_frameworks("QtCore", "QtGui")
-    add_includedirs("src", "build/deps/libghostty-vt/include")
-    add_linkdirs("build/deps/libghostty-vt/lib")
-    add_links("ghostty-vt")
+    add_includedirs("src")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
     add_files("tests/bench/castor_bench.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
@@ -236,30 +199,10 @@ target("castor_bench")
         add_files("src/platform/desktop/win_dwrite_rasterizer.h", "src/platform/desktop/win_dwrite_rasterizer.cpp")
         add_syslinks("dwrite", "psapi", "user32", "gdi32", "kernel32")
     end
-    before_build(function (target)
-        import("lib.detect.find_tool")
-        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_terminal_deps.py")
-        local py = find_tool("python") or find_tool("python3")
-        assert(py, "Python 3 not found on PATH; required to fetch terminal dependencies")
-        os.execv(py.program, {fetch_script})
-    end)
     after_build(function (target)
         import("core.project.config")
         if is_plat("windows") then
             local targetdir = path.directory(target:targetfile())
-            local proj_dir = os.projectdir()
-            local bins = {
-                path.join(proj_dir, "build", "deps", "libghostty-vt", "bin", "ghostty-vt.dll"),
-                path.join(proj_dir, "build", "deps", "libghostty-vt", "lib", "ghostty-vt.dll"),
-            }
-            for _, bin in ipairs(bins) do
-                if os.isfile(bin) then
-                    local dst = path.join(targetdir, path.filename(bin))
-                    if not os.isfile(dst) or os.mtime(bin) > os.mtime(dst) then
-                        os.cp(bin, dst)
-                    end
-                end
-            end
             local qt_dir = config.get("qt") or os.getenv("QT_DIR")
             if qt_dir then
                 local offscreen = path.join(qt_dir, "plugins", "platforms", "qoffscreen.dll")
@@ -278,15 +221,13 @@ target_end()
 
 -- Qt 6 Quick native desktop shell (sole target allowed to link Qt 6 LGPLv3 modules).
 target("castor")
-    add_rules("qt.quickapp")
+    add_rules("qt.quickapp", "castor.ghostty_vt")
     set_kind("binary")
 
     add_deps("castor_core")
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtSvg", "QtTest")
     add_packages("md4c")
-    add_includedirs("src", "build/deps/libghostty-vt/include")
-    add_linkdirs("build/deps/libghostty-vt/lib")
-    add_links("ghostty-vt")
+    add_includedirs("src")
 
     add_files("src/app/main.cpp")
     add_files("src/app/app_bootstrap.h", "src/app/app_bootstrap.cpp")
@@ -335,12 +276,6 @@ target("castor")
 
     before_build(function (target)
         import("core.project.config")
-        import("lib.detect.find_tool")
-
-        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_terminal_deps.py")
-        local py = find_tool("python") or find_tool("python3")
-        assert(py, "Python 3 not found on PATH; required to fetch terminal dependencies")
-        os.execv(py.program, {fetch_script})
 
         local qt_dir = config.get("qt") or os.getenv("QT_DIR")
         assert(qt_dir and os.isdir(qt_dir), "Qt SDK not found: pass --qt=<Qt6Dir> to `xmake f` or set QT_DIR")
@@ -385,12 +320,10 @@ target("castor")
                 end
             end
 
-            -- Copy bundled official ConPTY runtime and libghostty-vt DLL beside castor.exe.
+            -- Copy bundled official ConPTY runtime beside castor.exe.
             local runtime_bins = {
                 path.join(proj_dir, "build", "deps", "conpty", "conpty.dll"),
                 path.join(proj_dir, "build", "deps", "conpty", "OpenConsole.exe"),
-                path.join(proj_dir, "build", "deps", "libghostty-vt", "bin", "ghostty-vt.dll"),
-                path.join(proj_dir, "build", "deps", "libghostty-vt", "lib", "ghostty-vt.dll"),
             }
             for _, bin in ipairs(runtime_bins) do
                 if os.isfile(bin) then
