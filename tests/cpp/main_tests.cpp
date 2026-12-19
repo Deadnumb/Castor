@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <string>
 
+int runOrchestrationTests();
+
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
         if (!(cond)) {                                                         \
@@ -66,6 +68,8 @@ int main()
     TSParser *parser = ts_parser_new();
     CASTOR_CHECK(parser != nullptr);
     ts_parser_delete(parser);
+
+    CASTOR_CHECK(runOrchestrationTests() == 0);
 
     std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter)\n");
     return 0;

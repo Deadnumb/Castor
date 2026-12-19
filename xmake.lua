@@ -79,7 +79,11 @@ target("castor_core")
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
 
-    add_files("src/core/protocol/protocol_v2.cpp")
+    add_files(
+        "src/core/protocol/protocol_v2.cpp",
+        "src/runtime/orchestration/orchestrator.cpp",
+        "src/platform/ipc/win_pipe_client.cpp"
+    )
 
     if is_plat("windows") then
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
@@ -109,7 +113,7 @@ target("castor_tests")
     set_default(false)
     add_deps("castor_core")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
-    add_files("tests/cpp/main_tests.cpp")
+    add_files("tests/cpp/main_tests.cpp", "tests/cpp/test_orchestration.cpp")
 target_end()
 
 -- Native memory/FPS/throughput local benchmark harness.
