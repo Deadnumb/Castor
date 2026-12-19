@@ -1,4 +1,5 @@
 #include "platform/pty/win_conpty_raw.h"
+#include "platform/win_utf8.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -32,26 +33,6 @@ struct ConPtyApi {
     ClosePseudoConsoleFn close = nullptr;
     HMODULE module = nullptr;
 };
-
-std::wstring utf8ToWide(const std::string &s)
-{
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
-
-std::wstring toUpperInvariant(const std::wstring &s)
-{
-    std::wstring out;
-    out.reserve(s.size());
-    for (wchar_t ch : s) {
-        out.push_back(static_cast<wchar_t>(std::towupper(ch)));
-    }
-    return out;
-}
 
 std::filesystem::path executableDir()
 {

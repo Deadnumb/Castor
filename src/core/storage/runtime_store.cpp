@@ -1,45 +1,11 @@
 #include "core/storage/runtime_store.h"
+#include "platform/win_utf8.h"
 
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <system_error>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 namespace castor::core {
-
-namespace {
-
-std::string readEnvUtf8(const char *name)
-{
-#ifdef _WIN32
-    wchar_t wideName[128] = {};
-    const int wn = MultiByteToWideChar(CP_UTF8, 0, name, -1, wideName, 128);
-    if (wn <= 0) return {};
-    const DWORD needed = GetEnvironmentVariableW(wideName, nullptr, 0);
-    if (needed == 0) return {};
-    std::wstring buf(needed, L'\0');
-    const DWORD written = GetEnvironmentVariableW(wideName, buf.data(), needed);
-    if (written == 0) return {};
-    buf.resize(written);
-    const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, buf.c_str(), static_cast<int>(buf.size()), nullptr, 0, nullptr, nullptr);
-    if (utf8Len <= 0) return {};
-    std::string out(static_cast<std::size_t>(utf8Len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, buf.c_str(), static_cast<int>(buf.size()), out.data(), utf8Len, nullptr, nullptr);
-    return out;
-#else
-    const char *val = std::getenv(name);
-    return val ? std::string(val) : std::string();
-#endif
-}
-
-} // namespace
 
 RuntimeStore::RuntimeStore(std::filesystem::path dataDir, AsyncFileWriter &writer)
     : m_dataDir(std::move(dataDir))
@@ -50,23 +16,23 @@ RuntimeStore::RuntimeStore(std::filesystem::path dataDir, AsyncFileWriter &write
 std::filesystem::path RuntimeStore::defaultDataDir()
 {
 #ifdef _WIN32
-    const std::string localAppData = readEnvUtf8("LOCALAPPDATA");
+    const std::string localAppData = castor::platform::getEnvUtf8("LOCALAPPDATA");
     if (!localAppData.empty()) {
-        return std::filesystem::path(localAppData) / "Castor";
+        return castor::platform::utf8ToPath(localAppData) / "Castor";
     }
-    const std::string userProfile = readEnvUtf8("USERPROFILE");
+    const std::string userProfile = castor::platform::getEnvUtf8("USERPROFILE");
     if (!userProfile.empty()) {
-        return std::filesystem::path(userProfile) / "AppData" / "Local" / "Castor";
+        return castor::platform::utf8ToPath(userProfile) / "AppData" / "Local" / "Castor";
     }
     return std::filesystem::temp_directory_path() / "Castor";
 #else
-    const std::string xdg = readEnvUtf8("XDG_DATA_HOME");
+    const std::string xdg = castor::platform::getEnvUtf8("XDG_DATA_HOME");
     if (!xdg.empty()) {
-        return std::filesystem::path(xdg) / "castor";
+        return castor::platform::utf8ToPath(xdg) / "castor";
     }
-    const std::string home = readEnvUtf8("HOME");
+    const std::string home = castor::platform::getEnvUtf8("HOME");
     if (!home.empty()) {
-        return std::filesystem::path(home) / ".local" / "share" / "castor";
+        return castor::platform::utf8ToPath(home) / ".local" / "share" / "castor";
     }
     return std::filesystem::temp_directory_path() / "castor";
 #endif

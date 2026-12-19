@@ -1,4 +1,5 @@
 #include "runtime/drivers/codex_runtime_driver.h"
+#include "platform/win_utf8.h"
 
 #include <cwctype>
 #include <filesystem>
@@ -20,25 +21,8 @@ namespace castor::runtime {
 namespace {
 
 #ifdef _WIN32
-std::wstring utf8ToWide(const std::string &s)
-{
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
-
-std::wstring toUpperInvariant(const std::wstring &s)
-{
-    std::wstring out;
-    out.reserve(s.size());
-    for (wchar_t ch : s) {
-        out.push_back(static_cast<wchar_t>(std::towupper(ch)));
-    }
-    return out;
-}
+using castor::platform::toUpperInvariant;
+using castor::platform::utf8ToWide;
 
 std::wstring findExecutableOnPath(const wchar_t *name)
 {

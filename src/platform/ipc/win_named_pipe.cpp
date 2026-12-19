@@ -1,4 +1,5 @@
 #include "platform/ipc/win_named_pipe.h"
+#include "platform/win_utf8.h"
 
 #ifdef _WIN32
 #include <cwctype>
@@ -11,16 +12,6 @@ namespace castor::platform {
 #ifdef _WIN32
 
 namespace {
-
-std::wstring utf8ToWide(const std::string &utf8)
-{
-    if (utf8.empty()) return {};
-    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-    if (needed <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(needed), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
-    return out;
-}
 
 std::string formatWin32Error(DWORD code)
 {

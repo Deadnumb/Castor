@@ -158,6 +158,7 @@ ZERO_QT_FILE_STEMS = {
     "src/core/git/libgit2_service",
     "src/core/text/treesitter_highlighter",
     "src/platform/pty/win_conpty_raw",
+    "src/platform/win_utf8",
     "src/runtime/scheduler",
     "src/runtime/session_registry",
     "src/runtime/ipc_server",
@@ -166,6 +167,9 @@ ZERO_QT_FILE_STEMS = {
 }
 
 QT_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:Q[A-Z]|Qt)')
+
+WIN_UTF8_API_RE = re.compile(r"\b(MultiByteToWideChar|WideCharToMultiByte)\b")
+WIN_UTF8_ALLOWED_FILES = {"src/platform/win_utf8.h", "src/platform/win_utf8.cpp"}
 
 LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
 
@@ -422,6 +426,22 @@ def check_no_qt_in_core(rel: str, text: str) -> list[str]:
     return violations
 
 
+def check_single_win_utf8(rel: str, text: str) -> list[str]:
+    if rel in WIN_UTF8_ALLOWED_FILES:
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        m = WIN_UTF8_API_RE.search(code)
+        if m:
+            violations.append(
+                f"{rel}:{idx} [single-win-utf8] Direct call to '{m.group(1)}' is banned outside "
+                f"src/platform/win_utf8.h; include \"platform/win_utf8.h\" and use "
+                f"castor::platform::utf8ToWide, wideToUtf8, utf8ToPath, or getEnvUtf8."
+            )
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
@@ -466,6 +486,7 @@ def lint_repo(root: Path) -> list[str]:
                             violations.append(f"{rel}:{idx} [banned-api] {msg}")
                 if path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
                     violations.extend(check_no_qt_in_core(rel, text))
+                    violations.extend(check_single_win_utf8(rel, text))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             violations.extend(check_canonical_terms(rel, text, term_rules))

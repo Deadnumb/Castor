@@ -220,6 +220,28 @@ class TestLintRepo(unittest.TestCase):
         })
         self.assertEqual(v, [])
 
+    def test_catches_duplicate_win32_utf8_helpers(self) -> None:
+        v = self._run_on_tree({
+            "src/runtime/main.cpp": (
+                "int f() { return MultiByteToWideChar(CP_UTF8, 0, \"a\", 1, nullptr, 0); }\n"
+            ),
+            "src/core/storage/runtime_store.cpp": (
+                "int g() { return WideCharToMultiByte(CP_UTF8, 0, L\"a\", 1, nullptr, 0, nullptr, nullptr); }\n"
+            ),
+            "src/platform/win_utf8.h": (
+                "inline int ok() { return MultiByteToWideChar(CP_UTF8, 0, \"a\", 1, nullptr, 0); }\n"
+            ),
+        })
+        self.assertTrue(
+            any("src/runtime/main.cpp:1 [single-win-utf8]" in x and "platform/win_utf8.h" in x for x in v),
+            v,
+        )
+        self.assertTrue(
+            any("src/core/storage/runtime_store.cpp:1 [single-win-utf8]" in x for x in v),
+            v,
+        )
+        self.assertFalse(any(x.startswith("src/platform/win_utf8.h:") for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

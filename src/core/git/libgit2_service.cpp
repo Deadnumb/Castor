@@ -1,16 +1,7 @@
 #include "core/git/libgit2_service.h"
+#include "platform/win_utf8.h"
 
 #include <git2.h>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -83,33 +74,6 @@ std::string normalizeRelPath(const std::string &path)
         out.erase(0, 2);
     }
     return out;
-}
-
-#ifdef _WIN32
-std::wstring utf8ToWide(std::string_view utf8)
-{
-    if (utf8.empty()) {
-        return {};
-    }
-    const int needed = ::MultiByteToWideChar(
-        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-    if (needed <= 0) {
-        return {};
-    }
-    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
-    ::MultiByteToWideChar(
-        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), needed);
-    return wide;
-}
-#endif
-
-std::filesystem::path utf8Path(std::string_view utf8)
-{
-#ifdef _WIN32
-    return std::filesystem::path(utf8ToWide(utf8));
-#else
-    return std::filesystem::path(std::string(utf8));
-#endif
 }
 
 std::string readBranchName(git_repository *repo)
@@ -626,7 +590,7 @@ GitResult<bool> Libgit2Service::removeWorktree(const std::string &repoPath,
     }
     if (force && !wtDir.empty()) {
         std::error_code ec;
-        std::filesystem::remove_all(utf8Path(wtDir), ec);
+        std::filesystem::remove_all(castor::platform::utf8ToPath(wtDir), ec);
     }
     return GitResult<bool>::success(true);
 }
@@ -649,7 +613,9 @@ GitResult<bool> Libgit2Service::stageFile(const std::string &repoPath, const std
 
     const std::string norm = normalizeRelPath(relPath);
     const char *workdir = git_repository_workdir(repo.get());
-    const std::filesystem::path absPath = workdir ? (utf8Path(workdir) / utf8Path(norm)) : utf8Path(norm);
+    const std::filesystem::path absPath = workdir
+        ? (castor::platform::utf8ToPath(workdir) / castor::platform::utf8ToPath(norm))
+        : castor::platform::utf8ToPath(norm);
     std::error_code ec;
     const bool exists = std::filesystem::exists(absPath, ec) && !ec;
     unsigned int statusFlags = 0;
