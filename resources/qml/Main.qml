@@ -29,13 +29,12 @@ Window {
     property bool syncScheduled: false
 
     // New-session Agent picker modal state
-    property bool agentPickerOpen: false
     property string agentPickerProjectId: ""
     property string agentPickerGroupId: ""
     readonly property var agentCatalog: [
-        { id: "codex", name: "OpenAI Codex", subtitle: "codex app-server", icon: "openai", colorKey: "openai" },
-        { id: "claude", name: "Claude Code", subtitle: "claude code", icon: "claude", colorKey: "claude" },
-        { id: "gemini", name: "Gemini CLI", subtitle: "gemini cli", icon: "gemini", colorKey: "gemini" }
+        { id: "codex", name: "OpenAI Codex", subtitle: "codex app-server" },
+        { id: "claude", name: "Claude Code", subtitle: "claude code" },
+        { id: "gemini", name: "Gemini CLI", subtitle: "gemini cli" }
     ]
 
     // Tab drag-to-split overlay state
@@ -77,32 +76,23 @@ Window {
         return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx")
     }
 
+    function hitTestItem(item, wx, wy) {
+        if (!item || !item.visible) return false
+        const pt = windowRoot.mapToItem(item, wx, wy)
+        return pt.x >= 0 && pt.x <= item.width && pt.y >= 0 && pt.y <= item.height
+    }
+
     function handleScopedWheelZoom(steps, wx, wy) {
         if (steps === 0) return
-        if (sidebar.visible) {
-            const ls = windowRoot.mapToItem(sidebar, wx, wy)
-            if (ls.x >= 0 && ls.x <= sidebar.width && ls.y >= 0 && ls.y <= sidebar.height) {
-                layoutStore.adjustCategoryZoom("sidebar", steps)
-                return
-            }
-        }
-        if (rightSidebar.visible) {
-            const rs = windowRoot.mapToItem(rightSidebar, wx, wy)
-            if (rs.x >= 0 && rs.x <= rightSidebar.width && rs.y >= 0 && rs.y <= rightSidebar.height) {
-                layoutStore.adjustCategoryZoom("sidebar", steps)
-                return
-            }
+        if (hitTestItem(sidebar, wx, wy) || hitTestItem(rightSidebar, wx, wy)) {
+            layoutStore.adjustCategoryZoom("sidebar", steps)
+            return
         }
         for (const tid in livePanes) {
             const pane = livePanes[tid]
-            if (!pane || !pane.visible) continue
-            const pt = windowRoot.mapToItem(pane, wx, wy)
-            if (pt.x >= 0 && pt.x <= pane.width && pt.y >= 0 && pt.y <= pane.height) {
-                const cat = pane.zoomCategory || ""
-                if (cat.length > 0) {
-                    layoutStore.adjustCategoryZoom(cat, steps)
-                    return
-                }
+            if (hitTestItem(pane, wx, wy) && pane.zoomCategory && pane.zoomCategory.length > 0) {
+                layoutStore.adjustCategoryZoom(pane.zoomCategory, steps)
+                return
             }
         }
         layoutStore.adjustZoom(steps)
@@ -110,11 +100,8 @@ Window {
 
     function resetAllZoom() {
         layoutStore.resetZoom()
-        layoutStore.resetCategoryZoom("terminal")
-        layoutStore.resetCategoryZoom("chat")
-        layoutStore.resetCategoryZoom("markdown")
-        layoutStore.resetCategoryZoom("code")
-        layoutStore.resetCategoryZoom("sidebar")
+        const cats = ["terminal", "chat", "markdown", "code", "sidebar"]
+        for (let i = 0; i < cats.length; ++i) layoutStore.resetCategoryZoom(cats[i])
     }
 
     function toggleZenMode() {
@@ -146,13 +133,13 @@ Window {
         }
         agentPickerProjectId = projectId || ""
         agentPickerGroupId = targetGroupId || ""
-        agentPickerOpen = true
+        agentPickerPopup.open()
     }
 
     function confirmAgentPick(provider) {
         const pid = agentPickerProjectId
         const gid = agentPickerGroupId
-        agentPickerOpen = false
+        agentPickerPopup.close()
         const sid = agentBridge.startNewTask(pid, provider)
         if (sid && sid.length > 0) {
             layoutStore.openTab("chat", agentBridge.activeSessionTitle || provider, "", sid, agentBridge.workspacePath, gid)
@@ -163,23 +150,16 @@ Window {
         groupRegistry[groupId] = { group: groupItem, slot: slotItem }
         schedulePaneSync()
     }
-
     function unregisterGroup(groupId, groupItem) {
-        if (groupRegistry[groupId] && groupRegistry[groupId].group === groupItem) {
-            delete groupRegistry[groupId]
-        }
+        if (groupRegistry[groupId] && groupRegistry[groupId].group === groupItem) delete groupRegistry[groupId]
         schedulePaneSync()
     }
-
     function registerSplitter(splitId, splitBox, nodeItem) {
         splitterRegistry[splitId] = { box: splitBox, node: nodeItem }
         schedulePaneSync()
     }
-
     function unregisterSplitter(splitId, splitBox) {
-        if (splitterRegistry[splitId] && splitterRegistry[splitId].box === splitBox) {
-            delete splitterRegistry[splitId]
-        }
+        if (splitterRegistry[splitId] && splitterRegistry[splitId].box === splitBox) delete splitterRegistry[splitId]
         schedulePaneSync()
     }
 
@@ -342,19 +322,12 @@ Window {
                 hitGroup = gid
                 const rx = pt.x / Math.max(1, g.width)
                 const ry = (pt.y - Theme.tabBarHeight) / Math.max(1, g.height - Theme.tabBarHeight)
-                if (pt.y <= Theme.tabBarHeight) {
-                    hitZone = "center"
-                } else if (rx < 0.26) {
-                    hitZone = "left"
-                } else if (rx > 0.74) {
-                    hitZone = "right"
-                } else if (ry < 0.25) {
-                    hitZone = "top"
-                } else if (ry > 0.75) {
-                    hitZone = "bottom"
-                } else {
-                    hitZone = "center"
-                }
+                if (pt.y <= Theme.tabBarHeight) hitZone = "center"
+                else if (rx < 0.26) hitZone = "left"
+                else if (rx > 0.74) hitZone = "right"
+                else if (ry < 0.25) hitZone = "top"
+                else if (ry > 0.75) hitZone = "bottom"
+                else hitZone = "center"
 
                 const gPos = g.mapToItem(windowRoot, 0, Theme.tabBarHeight)
                 const gw = g.width
@@ -376,15 +349,10 @@ Window {
         const tid = dragTabId
         const gid = hoveredGroupId
         const zone = hoveredZone
-        dragActive = false
-        dragTabId = ""
-        hoveredGroupId = ""
-        hoveredZone = ""
+        cancelTabDrag()
         if (tid.length > 0 && gid.length > 0 && zone.length > 0) {
             // Defer tree mutation until MouseArea::onReleased unwinds so the active MouseArea is not destroyed mid-handler.
-            Qt.callLater(function() {
-                layoutStore.moveOrSplitTab(tid, gid, zone)
-            })
+            Qt.callLater(function() { layoutStore.moveOrSplitTab(tid, gid, zone) })
         }
     }
 
@@ -412,19 +380,15 @@ Window {
 
     Connections {
         target: layoutStore
+        ignoreUnknownSignals: true
         function onSkinChanged() { mainWindow.syncSkinState() }
+        function onTerminalThemeChanged() { mainWindow.syncSkinState() }
         function onUiFontChanged() { Theme.uiFont = layoutStore.resolvedUiFont }
         function onUiScaleChanged() {
             Theme.uiScale = layoutStore.uiScale
             mainWindow.schedulePaneSync()
         }
-        function onCategoryScalesChanged() {
-            Theme.terminalScale = layoutStore.terminalScale
-            Theme.chatScale = layoutStore.chatScale
-            Theme.markdownScale = layoutStore.markdownScale
-            Theme.codeScale = layoutStore.codeScale
-            Theme.sidebarScale = layoutStore.sidebarScale
-        }
+        function onCategoryScalesChanged() { mainWindow.syncSkinState() }
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
@@ -434,12 +398,6 @@ Window {
         target: windowHost
         function onWindowActiveChanged() { Theme.windowActive = windowHost.windowActive }
         function onScopedWheelZoomRequested(steps, x, y) { mainWindow.handleScopedWheelZoom(steps, x, y) }
-    }
-
-    Connections {
-        target: layoutStore
-        ignoreUnknownSignals: true
-        function onTerminalThemeChanged() { mainWindow.syncSkinState() }
     }
 
     // Global keyboard shortcuts (skin, left/right sidebars, ZenMode, Ctrl +/-/0 zoom)
@@ -514,36 +472,16 @@ Window {
         focus: true
 
         Keys.onPressed: function(ev) {
-            if (mainWindow.agentPickerOpen && ev.key === Qt.Key_Escape) {
-                mainWindow.agentPickerOpen = false
-                ev.accepted = true
-                return
-            }
             const ctrl = (ev.modifiers & Qt.ControlModifier) !== 0
             const shift = (ev.modifiers & Qt.ShiftModifier) !== 0
             const alt = (ev.modifiers & Qt.AltModifier) !== 0
-            if (ctrl && shift && !alt && ev.key === Qt.Key_Z) {
-                mainWindow.toggleZenMode()
-                ev.accepted = true
-            } else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) {
-                layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
-                ev.accepted = true
-            } else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) {
-                layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
-                ev.accepted = true
-            } else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) {
-                layoutStore.cycleSkin()
-                ev.accepted = true
-            } else if (ctrl && (ev.key === Qt.Key_Equal || ev.key === Qt.Key_Plus)) {
-                layoutStore.zoomIn()
-                ev.accepted = true
-            } else if (ctrl && ev.key === Qt.Key_Minus) {
-                layoutStore.zoomOut()
-                ev.accepted = true
-            } else if (ctrl && ev.key === Qt.Key_0) {
-                mainWindow.resetAllZoom()
-                ev.accepted = true
-            }
+            if (ctrl && shift && !alt && ev.key === Qt.Key_Z) { mainWindow.toggleZenMode(); ev.accepted = true }
+            else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) { layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed; ev.accepted = true }
+            else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) { layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen; ev.accepted = true }
+            else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) { layoutStore.cycleSkin(); ev.accepted = true }
+            else if (ctrl && (ev.key === Qt.Key_Equal || ev.key === Qt.Key_Plus)) { layoutStore.zoomIn(); ev.accepted = true }
+            else if (ctrl && ev.key === Qt.Key_Minus) { layoutStore.zoomOut(); ev.accepted = true }
+            else if (ctrl && ev.key === Qt.Key_0) { mainWindow.resetAllZoom(); ev.accepted = true }
         }
 
         // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Collapsible Right Sidebar
@@ -611,217 +549,177 @@ Window {
             }
         }
 
-        // Left sidebar 8px draggable resize sash stacked above live panes
-        Item {
-            id: leftSidebarSash
+        component SidebarResizeSash: Item {
+            id: sashRoot
+            property string accessibleLabel: ""
+            signal draggedTo(real rootX)
+
+            z: 30
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 8
+            Accessible.role: Accessible.Separator
+            Accessible.name: sashRoot.accessibleLabel
+
+            Rectangle {
+                visible: sashMa.containsMouse || sashMa.pressed
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 2
+                color: sashMa.pressed ? Theme.accent : Theme.borderStrong
+            }
+
+            MouseArea {
+                id: sashMa
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: Qt.SplitHCursor
+                onPositionChanged: function(mouse) {
+                    if (!(mouse.buttons & Qt.LeftButton)) return
+                    const pt = sashMa.mapToItem(windowRoot, mouse.x, mouse.y)
+                    sashRoot.draggedTo(pt.x)
+                    mainWindow.schedulePaneSync()
+                }
+            }
+        }
+
+        // Left and right sidebar 8px draggable resize sashes stacked above live panes
+        SidebarResizeSash {
             objectName: "sash_left_sidebar"
+            accessibleLabel: "Resize Left Sidebar"
             visible: !layoutStore.sidebarCollapsed
-            z: 30
             x: sidebar.width - 4
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 8
-            Accessible.role: Accessible.Separator
-            Accessible.name: "Resize Left Sidebar"
-
-            Rectangle {
-                visible: leftSashMa.containsMouse || leftSashMa.pressed
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 2
-                color: leftSashMa.pressed ? Theme.accent : Theme.borderStrong
-            }
-
-            MouseArea {
-                id: leftSashMa
-                anchors.fill: parent
-                hoverEnabled: true
-                preventStealing: true
-                cursorShape: Qt.SplitHCursor
-                onPositionChanged: function(mouse) {
-                    if (!(mouse.buttons & Qt.LeftButton)) return
-                    const pt = leftSashMa.mapToItem(windowRoot, mouse.x, mouse.y)
-                    layoutStore.sidebarWidth = Math.round(pt.x)
-                    mainWindow.schedulePaneSync()
-                }
-            }
+            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX) }
         }
 
-        // Right sidebar 8px draggable resize sash stacked above live panes
-        Item {
-            id: rightSidebarSash
+        SidebarResizeSash {
             objectName: "sash_right_sidebar"
+            accessibleLabel: "Resize Right Sidebar"
             visible: layoutStore.rightSidebarOpen
-            z: 30
             x: rightSidebar.x - 4
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 8
-            Accessible.role: Accessible.Separator
-            Accessible.name: "Resize Right Sidebar"
-
-            Rectangle {
-                visible: rightSashMa.containsMouse || rightSashMa.pressed
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 2
-                color: rightSashMa.pressed ? Theme.accent : Theme.borderStrong
-            }
-
-            MouseArea {
-                id: rightSashMa
-                anchors.fill: parent
-                hoverEnabled: true
-                preventStealing: true
-                cursorShape: Qt.SplitHCursor
-                onPositionChanged: function(mouse) {
-                    if (!(mouse.buttons & Qt.LeftButton)) return
-                    const pt = rightSashMa.mapToItem(windowRoot, mouse.x, mouse.y)
-                    layoutStore.rightSidebarWidth = Math.round(windowRoot.width - pt.x)
-                    mainWindow.schedulePaneSync()
-                }
-            }
+            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX) }
         }
 
-        // Top-level new-session Agent Picker modal overlay
-        Rectangle {
-            id: agentPickerBackdrop
-            objectName: "agent_picker_backdrop"
-            visible: mainWindow.agentPickerOpen
-            anchors.fill: parent
-            z: 175
-            color: Theme.modalScrim
-            Accessible.role: Accessible.Button
-            Accessible.name: "Dismiss Agent Picker"
+        // Top-level new-session Agent Picker modal Popup
+        Popup {
+            id: agentPickerPopup
+            objectName: "agent_picker_popup"
+            modal: true
+            focus: true
+            anchors.centerIn: Overlay.overlay
+            width: Math.min(windowRoot.width - Math.round(48 * Theme.uiScale), Math.round(336 * Theme.uiScale))
+            padding: Math.round(12 * Theme.uiScale)
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-            MouseArea {
-                anchors.fill: parent
-                onClicked: mainWindow.agentPickerOpen = false
-            }
-
-            Rectangle {
-                id: agentPickerCard
-                objectName: "agent_picker_popup"
-                anchors.centerIn: parent
-                width: Math.min(windowRoot.width - Math.round(48 * Theme.uiScale), Math.round(336 * Theme.uiScale))
-                height: pickerCol.implicitHeight + Math.round(24 * Theme.uiScale)
+            Overlay.modal: Rectangle { color: Theme.modalScrim }
+            background: Rectangle {
                 radius: Theme.radiusCard
                 color: Theme.popoverBg
                 border.width: 1
                 border.color: Theme.borderStrong
+            }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onPressed: function(mouse) { mouse.accepted = true }
-                }
+            contentItem: ColumnLayout {
+                spacing: Math.round(8 * Theme.uiScale)
 
-                ColumnLayout {
-                    id: pickerCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Math.round(12 * Theme.uiScale)
-                    spacing: Math.round(8 * Theme.uiScale)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Math.round(6 * Theme.uiScale)
 
-                    RowLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: Math.round(6 * Theme.uiScale)
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: "选择 Agent"
-                            font.family: Theme.uiFont
-                            font.pixelSize: Theme.fontMd
-                            font.weight: Font.DemiBold
-                            color: Theme.textPrimary
-                            renderType: Text.NativeRendering
-                        }
-
-                        CastorIconButton {
-                            objectName: "btn_close_agent_picker"
-                            accessibleName: "Close Agent Picker"
-                            iconName: "close"
-                            iconSize: Math.round(12 * Theme.uiScale)
-                            implicitWidth: Math.round(24 * Theme.uiScale)
-                            implicitHeight: Math.round(24 * Theme.uiScale)
-                            onClicked: mainWindow.agentPickerOpen = false
-                        }
+                        text: "选择 Agent"
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontMd
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                        renderType: Text.NativeRendering
                     }
 
-                    CastorDivider { Layout.fillWidth: true }
+                    CastorIconButton {
+                        objectName: "btn_close_agent_picker"
+                        accessibleName: "Close Agent Picker"
+                        iconName: "close"
+                        iconSize: Math.round(12 * Theme.uiScale)
+                        implicitWidth: Math.round(24 * Theme.uiScale)
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        onClicked: agentPickerPopup.close()
+                    }
+                }
 
-                    Repeater {
-                        model: mainWindow.agentCatalog
-                        delegate: Rectangle {
-                            required property var modelData
-                            objectName: "btn_pick_agent_" + modelData.id
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "New " + modelData.name + " Session"
-                            Layout.fillWidth: true
-                            implicitHeight: Math.round(44 * Theme.uiScale)
-                            radius: Theme.radiusControl
-                            color: pickRowMa.containsMouse ? Theme.sidebarHover : "transparent"
-                            border.width: 1
-                            border.color: pickRowMa.containsMouse ? Theme.borderStrong : "transparent"
+                CastorDivider { Layout.fillWidth: true }
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                                anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                                spacing: Math.round(10 * Theme.uiScale)
+                Repeater {
+                    model: mainWindow.agentCatalog
+                    delegate: Rectangle {
+                        id: pickRow
+                        required property var modelData
+                        readonly property var vendor: Theme.vendorMeta(modelData.id)
+                        objectName: "btn_pick_agent_" + modelData.id
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "New " + modelData.name + " Session"
+                        Layout.fillWidth: true
+                        implicitHeight: Math.round(44 * Theme.uiScale)
+                        radius: Theme.radiusControl
+                        color: pickRowMa.containsMouse ? Theme.sidebarHover : "transparent"
+                        border.width: 1
+                        border.color: pickRowMa.containsMouse ? Theme.borderStrong : "transparent"
 
-                                VectorIcon {
-                                    width: Math.round(18 * Theme.uiScale)
-                                    height: Math.round(18 * Theme.uiScale)
-                                    name: modelData.icon
-                                    color: modelData.colorKey === "claude"
-                                           ? Theme.vendorClaude
-                                           : (modelData.colorKey === "gemini" ? Theme.vendorGemini : Theme.vendorOpenAI)
-                                }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Math.round(10 * Theme.uiScale)
+                            anchors.rightMargin: Math.round(10 * Theme.uiScale)
+                            spacing: Math.round(10 * Theme.uiScale)
 
-                                ColumnLayout {
+                            VectorIcon {
+                                width: Math.round(18 * Theme.uiScale)
+                                height: Math.round(18 * Theme.uiScale)
+                                name: pickRow.vendor.icon
+                                color: pickRow.vendor.color
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Text {
                                     Layout.fillWidth: true
-                                    spacing: 1
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.name
-                                        font.family: Theme.uiFont
-                                        font.pixelSize: Theme.fontSm
-                                        font.weight: Font.Medium
-                                        color: Theme.textPrimary
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.subtitle
-                                        font.family: terminalPrefs.fontFamily
-                                        font.pixelSize: Theme.fontXs
-                                        color: Theme.textMuted
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
-                                    }
+                                    text: pickRow.modelData.name
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: Theme.fontSm
+                                    font.weight: Font.Medium
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                    renderType: Text.NativeRendering
                                 }
 
-                                VectorIcon {
-                                    width: Math.round(12 * Theme.uiScale)
-                                    height: Math.round(12 * Theme.uiScale)
-                                    name: "chevronRight"
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: pickRow.modelData.subtitle
+                                    font.family: terminalPrefs.fontFamily
+                                    font.pixelSize: Theme.fontXs
                                     color: Theme.textMuted
+                                    elide: Text.ElideRight
+                                    renderType: Text.NativeRendering
                                 }
                             }
 
-                            MouseArea {
-                                id: pickRowMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: mainWindow.confirmAgentPick(modelData.id)
+                            VectorIcon {
+                                width: Math.round(12 * Theme.uiScale)
+                                height: Math.round(12 * Theme.uiScale)
+                                name: "chevronRight"
+                                color: Theme.textMuted
                             }
+                        }
+
+                        MouseArea {
+                            id: pickRowMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mainWindow.confirmAgentPick(pickRow.modelData.id)
                         }
                     }
                 }

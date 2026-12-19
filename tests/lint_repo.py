@@ -177,16 +177,12 @@ ENTRYPOINT_MAX_LINES = 220
 FILE_SIZE_MAX_LINES = 800
 # Existing oversized source files are capped at their current line counts until split below 800 lines.
 FILE_SIZE_RATCHET: dict[str, int] = {
-    "resources/qml/Main.qml": 882,
-    "resources/qml/components/MarkdownBlockView.qml": 862,
-    "resources/qml/panels/Sidebar.qml": 916,
+    "resources/qml/components/MarkdownBlockView.qml": 838,
+    "resources/qml/panels/Sidebar.qml": 820,
     "src/app/terminal/terminal_buffer.cpp": 973,
     "src/app/terminal/terminal_item.cpp": 920,
     "src/core/storage/workspace_layout.cpp": 909,
     "src/runtime/drivers/codex_driver.cpp": 843,
-    "src/runtime/ipc_server.cpp": 1007,
-    "src/runtime/orchestration/orchestrator.cpp": 1179,
-    "src/runtime/session_registry.cpp": 811,
 }
 
 HANDROLLED_CLI_RE = re.compile(r"\bargv\s*\[\s*[^\]]")
@@ -231,10 +227,6 @@ PLATFORM_IMPL_IMPORT_RATCHET: dict[str, int] = {
 }
 
 OS_HEADER_RATCHET: dict[str, int] = {
-    "src/cli/cli_output.h": 2,
-    "src/core/protocol/protocol_v2.cpp": 2,
-    "src/runtime/ipc_server.cpp": 2,
-    "src/runtime/main.cpp": 2,
     "src/runtime/orchestration/child_worker_registry.h": 1,
 }
 
@@ -242,14 +234,10 @@ OS_IFDEF_RATCHET: dict[str, int] = {
     "src/app/app_bootstrap.cpp": 2,
     "src/app/terminal/terminal_buffer.cpp": 1,
     "src/app/terminal/terminal_profile.cpp": 1,
-    "src/cli/cli_output.h": 2,
-    "src/core/protocol/protocol_v2.cpp": 3,
     "src/core/storage/runtime_store.cpp": 1,
     "src/core/storage/workspace_layout.cpp": 1,
     "src/core/text/markdown_helpers.cpp": 1,
     "src/runtime/drivers/codex_driver.cpp": 1,
-    "src/runtime/ipc_server.cpp": 3,
-    "src/runtime/main.cpp": 3,
     "src/runtime/orchestration/child_worker_registry.cpp": 5,
     "src/runtime/orchestration/child_worker_registry.h": 2,
 }

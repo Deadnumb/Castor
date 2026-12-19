@@ -89,20 +89,6 @@ Rectangle {
         return orderedFilteredSessions(proj).length > 0
     }
 
-    function vendorIconName(vendor) {
-        const v = (vendor || "").toLowerCase()
-        if (v === "claude" || v === "anthropic") return "claude"
-        if (v === "gemini" || v === "google") return "gemini"
-        return "openai"
-    }
-
-    function vendorIconColor(vendor) {
-        const v = (vendor || "").toLowerCase()
-        if (v === "claude" || v === "anthropic") return Theme.vendorClaude
-        if (v === "gemini" || v === "google") return Theme.vendorGemini
-        return Theme.vendorOpenAI
-    }
-
     function sessionStatusKind(sess) {
         if (!sess) return ""
         if (sess.live && agentBridge.streaming && agentBridge.activeSessionId === sess.id) {
@@ -319,66 +305,29 @@ Rectangle {
                     spacing: Math.round(6 * Theme.uiScale)
 
                     // Collapsible "项目" section header with permanent '+' add-project action on right
-                    Item {
+                    CastorSectionHeader {
+                        toggleObjectName: "section_projects"
+                        accessibleName: "Toggle Projects Section"
                         Layout.fillWidth: true
                         implicitHeight: Math.round(24 * Theme.uiScale)
+                        expanded: sidebar.projectsExpanded
+                        title: "项目"
+                        titlePixelSize: Theme.fontXs
+                        titleColor: Theme.textMuted
+                        chevronSize: Math.round(10 * Theme.uiScale)
+                        leftMargin: 0
+                        rightMargin: 0
+                        innerPadding: Math.round(6 * Theme.uiScale)
+                        onToggled: sidebar.projectsExpanded = !sidebar.projectsExpanded
 
-                        RowLayout {
-                            anchors.fill: parent
-                            spacing: Math.round(4 * Theme.uiScale)
-
-                            Rectangle {
-                                objectName: "section_projects"
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                radius: Theme.radiusControl
-                                color: secMa.containsMouse ? Theme.sidebarHover : "transparent"
-
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Toggle Projects Section"
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                                    spacing: Math.round(5 * Theme.uiScale)
-
-                                    VectorIcon {
-                                        width: Math.round(10 * Theme.uiScale)
-                                        height: Math.round(10 * Theme.uiScale)
-                                        name: sidebar.projectsExpanded ? "chevronDown" : "chevronRight"
-                                        color: Theme.textMuted
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "项目"
-                                        font.family: Theme.uiFont
-                                        font.pixelSize: Theme.fontXs
-                                        font.weight: Font.DemiBold
-                                        color: Theme.textMuted
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: secMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: sidebar.projectsExpanded = !sidebar.projectsExpanded
-                                }
-                            }
-
-                            CastorIconButton {
-                                objectName: "btn_add_project"
-                                accessibleName: "Add Project Folder"
-                                iconName: "plus"
-                                iconSize: Math.round(12 * Theme.uiScale)
-                                implicitWidth: Math.round(22 * Theme.uiScale)
-                                implicitHeight: Math.round(22 * Theme.uiScale)
-                                onClicked: sidebar.openFolderRequested()
-                            }
+                        CastorIconButton {
+                            objectName: "btn_add_project"
+                            accessibleName: "Add Project Folder"
+                            iconName: "plus"
+                            iconSize: Math.round(12 * Theme.uiScale)
+                            implicitWidth: Math.round(22 * Theme.uiScale)
+                            implicitHeight: Math.round(22 * Theme.uiScale)
+                            onClicked: sidebar.openFolderRequested()
                         }
                     }
 
@@ -658,11 +607,12 @@ Rectangle {
                                             }
 
                                             CastorTreeRow {
+                                                readonly property var vendor: Theme.vendorMeta(sessWrap.modelData.vendor)
                                                 objectName: "sess_" + sessWrap.modelData.id
                                                 Layout.fillWidth: true
                                                 leftIndent: sessWrap.isNonMainWt ? 30 : 22
-                                                iconName: sidebar.vendorIconName(sessWrap.modelData.vendor)
-                                                iconColor: sidebar.vendorIconColor(sessWrap.modelData.vendor)
+                                                iconName: vendor.icon
+                                                iconColor: vendor.color
                                                 statusKind: sidebar.sessionStatusKind(sessWrap.modelData)
                                                 label: sessWrap.modelData.title
                                                 meta: sessWrap.modelData.updatedAt || ""
@@ -679,6 +629,26 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        component PrefRow: RowLayout {
+            id: prefRow
+            property string label: ""
+            default property alias controls: controlRow.data
+            Layout.fillWidth: true
+
+            Text {
+                text: prefRow.label
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontXs
+                color: Theme.textSecondary
+                renderType: Text.NativeRendering
+            }
+            Item { Layout.fillWidth: true }
+            RowLayout {
+                id: controlRow
+                spacing: Math.round(4 * Theme.uiScale)
             }
         }
 
@@ -699,52 +669,24 @@ Rectangle {
                 anchors.margins: Math.round(8 * Theme.uiScale)
                 spacing: Math.round(8 * Theme.uiScale)
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "皮肤"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
-                    CastorButton {
-                        objectName: "btn_skin_light"
-                        text: "浅"
-                        variant: Theme.skin === "light" ? "accent" : "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(30 * Theme.uiScale)
-                        onClicked: layoutStore.skin = "light"
-                    }
-                    CastorButton {
-                        objectName: "btn_skin_dark"
-                        text: "深"
-                        variant: Theme.skin === "dark" ? "accent" : "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(30 * Theme.uiScale)
-                        onClicked: layoutStore.skin = "dark"
-                    }
-                    CastorButton {
-                        objectName: "btn_skin_pure"
-                        text: "透"
-                        variant: Theme.skin === "pure" ? "accent" : "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(30 * Theme.uiScale)
-                        onClicked: layoutStore.skin = "pure"
+                PrefRow {
+                    label: "皮肤"
+                    Repeater {
+                        model: [{ id: "light", label: "浅" }, { id: "dark", label: "深" }, { id: "pure", label: "透" }]
+                        delegate: CastorButton {
+                            required property var modelData
+                            objectName: "btn_skin_" + modelData.id
+                            text: modelData.label
+                            variant: Theme.skin === modelData.id ? "accent" : "ghost"
+                            implicitHeight: Math.round(24 * Theme.uiScale)
+                            implicitWidth: Math.round(30 * Theme.uiScale)
+                            onClicked: layoutStore.skin = modelData.id
+                        }
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "缩放"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
+                PrefRow {
+                    label: "缩放"
                     CastorButton {
                         objectName: "btn_zoom_out"
                         text: "-"
@@ -770,16 +712,8 @@ Rectangle {
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "界面字体"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
+                PrefRow {
+                    label: "界面字体"
                     CastorButton {
                         objectName: "btn_cycle_ui_font"
                         accessibleName: "Cycle UI Font"
@@ -790,24 +724,13 @@ Rectangle {
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: {
                             const list = layoutStore.availableUiFonts
-                            if (list.length > 0) {
-                                const idx = list.indexOf(layoutStore.uiFont)
-                                layoutStore.uiFont = list[(idx + 1) % list.length]
-                            }
+                            if (list.length > 0) layoutStore.uiFont = list[(list.indexOf(layoutStore.uiFont) + 1) % list.length]
                         }
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "终端字体"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
+                PrefRow {
+                    label: "终端字体"
                     CastorButton {
                         objectName: "btn_cycle_font"
                         accessibleName: "Cycle Terminal Font"
@@ -816,24 +739,13 @@ Rectangle {
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: {
                             const list = terminalPrefs.availableMonoFonts
-                            if (list.length > 0) {
-                                const idx = list.indexOf(terminalPrefs.fontFamily)
-                                terminalPrefs.fontFamily = list[(idx + 1) % list.length]
-                            }
+                            if (list.length > 0) terminalPrefs.fontFamily = list[(list.indexOf(terminalPrefs.fontFamily) + 1) % list.length]
                         }
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "终端"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
+                PrefRow {
+                    label: "终端"
                     CastorButton {
                         objectName: "btn_term_theme_dark"
                         text: "深色"
@@ -852,16 +764,8 @@ Rectangle {
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "Worktree"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textSecondary
-                        renderType: Text.NativeRendering
-                    }
-                    Item { Layout.fillWidth: true }
+                PrefRow {
+                    label: "Worktree"
                     CastorButton {
                         objectName: "btn_toggle_worktree"
                         text: layoutStore.worktreesEnabled ? "开" : "关"

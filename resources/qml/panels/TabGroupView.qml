@@ -217,22 +217,16 @@ Rectangle {
                                         }
                                         return ""
                                     }
+                                    readonly property var vendorInfo: tabKind === "chat" ? Theme.vendorMeta(tabVendor) : null
                                     readonly property string tabIcon: {
-                                        if (tabKind === "chat") {
-                                            const v = tabVendor.toLowerCase()
-                                            if (v === "claude" || v === "anthropic") return "claude"
-                                            if (v === "gemini" || v === "google") return "gemini"
-                                            return "openai"
-                                        }
+                                        if (tabKind === "chat") return vendorInfo.icon
                                         if (tabKind === "terminal") return "terminal"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
                                     readonly property color tabIconColor: {
                                         if (tabKind === "chat") {
-                                            const v = tabVendor.toLowerCase()
-                                            if (v === "claude" || v === "anthropic") return Theme.vendorClaude
-                                            if (v === "gemini" || v === "google") return Theme.vendorGemini
-                                            return tabPill.isActive ? Theme.vendorOpenAI : Theme.textSecondary
+                                            return (vendorInfo.icon === "openai" && !tabPill.isActive)
+                                                   ? Theme.textSecondary : vendorInfo.color
                                         }
                                         return tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
                                     }

@@ -166,81 +166,36 @@ Rectangle {
             spacing: 0
 
             // Collapsible project files section header
-            Item {
+            CastorSectionHeader {
+                toggleObjectName: "btn_files_section_toggle"
+                accessibleName: "Toggle Project Files"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Theme.paneHeaderHeight
+                expanded: rightBar.filesExpanded
+                title: agentBridge.fileBrowserRelPath.length > 0
+                       ? agentBridge.fileBrowserRelPath
+                       : (agentBridge.workspaceName.length > 0 ? agentBridge.workspaceName : "文件")
+                titleElide: Text.ElideLeft
+                onToggled: rightBar.filesExpanded = !rightBar.filesExpanded
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                    spacing: Math.round(4 * Theme.uiScale)
+                CastorIconButton {
+                    visible: agentBridge.fileBrowserRelPath.length > 0
+                    objectName: "btn_files_up"
+                    accessibleName: "Parent Directory"
+                    iconName: "back"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(24 * Theme.uiScale)
+                    implicitHeight: Math.round(24 * Theme.uiScale)
+                    onClicked: agentBridge.browseProjectUp()
+                }
 
-                    Rectangle {
-                        objectName: "btn_files_section_toggle"
-                        Accessible.role: Accessible.Button
-                        Accessible.name: "Toggle Project Files"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: Theme.radiusControl
-                        color: filesHeaderMa.containsMouse ? Theme.sidebarHover : "transparent"
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(4 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                            spacing: Math.round(5 * Theme.uiScale)
-
-                            VectorIcon {
-                                width: Math.round(11 * Theme.uiScale)
-                                height: Math.round(11 * Theme.uiScale)
-                                name: rightBar.filesExpanded ? "chevronDown" : "chevronRight"
-                                color: Theme.textMuted
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: agentBridge.fileBrowserRelPath.length > 0
-                                      ? agentBridge.fileBrowserRelPath
-                                      : (agentBridge.workspaceName.length > 0 ? agentBridge.workspaceName : "文件")
-                                font.family: Theme.uiFont
-                                font.pixelSize: Theme.fontSm
-                                font.weight: Font.DemiBold
-                                color: Theme.textPrimary
-                                elide: Text.ElideLeft
-                                renderType: Text.NativeRendering
-                            }
-                        }
-
-                        MouseArea {
-                            id: filesHeaderMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: rightBar.filesExpanded = !rightBar.filesExpanded
-                        }
-                    }
-
-                    CastorIconButton {
-                        visible: agentBridge.fileBrowserRelPath.length > 0
-                        objectName: "btn_files_up"
-                        accessibleName: "Parent Directory"
-                        iconName: "back"
-                        iconSize: Math.round(12 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: agentBridge.browseProjectUp()
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_files_refresh"
-                        accessibleName: "Refresh Files"
-                        iconName: "refresh"
-                        iconSize: Math.round(12 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: agentBridge.refreshProjectFiles()
-                    }
+                CastorIconButton {
+                    objectName: "btn_files_refresh"
+                    accessibleName: "Refresh Files"
+                    iconName: "refresh"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(24 * Theme.uiScale)
+                    implicitHeight: Math.round(24 * Theme.uiScale)
+                    onClicked: agentBridge.refreshProjectFiles()
                 }
             }
 
@@ -296,89 +251,16 @@ Rectangle {
             spacing: 0
 
             // CollapsibleSection 1: Changes
-            Item {
+            CastorSectionHeader {
+                toggleObjectName: "btn_git_changes_toggle"
+                accessibleName: "Toggle Changes Section"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Theme.paneHeaderHeight
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(8 * Theme.uiScale)
-                    spacing: Math.round(4 * Theme.uiScale)
-
-                    Rectangle {
-                        objectName: "btn_git_changes_toggle"
-                        Accessible.role: Accessible.Button
-                        Accessible.name: "Toggle Changes Section"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: Theme.radiusControl
-                        color: changesHeaderMa.containsMouse ? Theme.sidebarHover : "transparent"
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(4 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                            spacing: Math.round(6 * Theme.uiScale)
-
-                            VectorIcon {
-                                width: Math.round(11 * Theme.uiScale)
-                                height: Math.round(11 * Theme.uiScale)
-                                name: rightBar.changesExpanded ? "chevronDown" : "chevronRight"
-                                color: Theme.textMuted
-                            }
-
-                            Text {
-                                text: "更改"
-                                font.family: Theme.uiFont
-                                font.pixelSize: Theme.fontSm
-                                font.weight: Font.DemiBold
-                                color: Theme.textPrimary
-                                renderType: Text.NativeRendering
-                            }
-
-                            Rectangle {
-                                visible: agentBridge.gitDirtyCount > 0
-                                height: Math.round(16 * Theme.uiScale)
-                                width: Math.max(height, changesCountText.implicitWidth + Math.round(10 * Theme.uiScale))
-                                radius: height / 2
-                                color: Theme.sidebarActiveBg
-
-                                Text {
-                                    id: changesCountText
-                                    anchors.centerIn: parent
-                                    text: String(agentBridge.gitDirtyCount)
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: Math.max(10, Theme.fontXs - 1)
-                                    font.weight: Font.Medium
-                                    color: Theme.textSecondary
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            Text {
-                                visible: agentBridge.gitBranch.length > 0
-                                Layout.maximumWidth: Math.round(96 * Theme.uiScale)
-                                text: agentBridge.gitBranch
-                                font.family: terminalPrefs.fontFamily
-                                font.pixelSize: Theme.fontXs
-                                color: Theme.textMuted
-                                elide: Text.ElideRight
-                                renderType: Text.NativeRendering
-                            }
-                        }
-
-                        MouseArea {
-                            id: changesHeaderMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: rightBar.changesExpanded = !rightBar.changesExpanded
-                        }
-                    }
-                }
+                rightMargin: Math.round(8 * Theme.uiScale)
+                expanded: rightBar.changesExpanded
+                title: "更改"
+                badgeCount: agentBridge.gitDirtyCount
+                trailingMeta: agentBridge.gitBranch
+                onToggled: rightBar.changesExpanded = !rightBar.changesExpanded
             }
 
             ColumnLayout {
@@ -402,20 +284,15 @@ Rectangle {
                     border.width: 1
                     border.color: gitCommitInput.activeFocus ? Theme.accent : Theme.borderStrong
 
-                    Flickable {
-                        id: commitFlick
+                    ScrollView {
                         anchors.fill: parent
                         anchors.margins: Math.round(6 * Theme.uiScale)
                         clip: true
-                        contentWidth: width
-                        contentHeight: gitCommitInput.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         TextArea {
                             id: gitCommitInput
                             objectName: "git_commit_input"
-                            width: commitFlick.width
-                            height: Math.max(commitFlick.height, implicitHeight)
                             Accessible.role: Accessible.EditableText
                             Accessible.name: "Commit Message"
                             placeholderText: "消息（Ctrl+Enter 提交）"
@@ -577,69 +454,24 @@ Rectangle {
             }
 
             // CollapsibleSection 2: Commit Graph
-            Item {
+            CastorSectionHeader {
+                toggleObjectName: "btn_git_graph_toggle"
+                accessibleName: "Toggle Commit Graph Section"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Theme.paneHeaderHeight
+                expanded: rightBar.graphExpanded
+                title: "提交图"
+                onToggled: rightBar.graphExpanded = !rightBar.graphExpanded
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                    spacing: Math.round(4 * Theme.uiScale)
-
-                    Rectangle {
-                        objectName: "btn_git_graph_toggle"
-                        Accessible.role: Accessible.Button
-                        Accessible.name: "Toggle Commit Graph Section"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: Theme.radiusControl
-                        color: graphHeaderMa.containsMouse ? Theme.sidebarHover : "transparent"
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(4 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                            spacing: Math.round(6 * Theme.uiScale)
-
-                            VectorIcon {
-                                width: Math.round(11 * Theme.uiScale)
-                                height: Math.round(11 * Theme.uiScale)
-                                name: rightBar.graphExpanded ? "chevronDown" : "chevronRight"
-                                color: Theme.textMuted
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "提交图"
-                                font.family: Theme.uiFont
-                                font.pixelSize: Theme.fontSm
-                                font.weight: Font.DemiBold
-                                color: Theme.textPrimary
-                                renderType: Text.NativeRendering
-                            }
-                        }
-
-                        MouseArea {
-                            id: graphHeaderMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: rightBar.graphExpanded = !rightBar.graphExpanded
-                        }
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_git_refresh"
-                        accessibleName: "Refresh Git"
-                        iconName: "refresh"
-                        iconSize: Math.round(12 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: {
-                            rightBar.gitFeedback = ""
-                            agentBridge.refreshGitStatus()
-                        }
+                CastorIconButton {
+                    objectName: "btn_git_refresh"
+                    accessibleName: "Refresh Git"
+                    iconName: "refresh"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(24 * Theme.uiScale)
+                    implicitHeight: Math.round(24 * Theme.uiScale)
+                    onClicked: {
+                        rightBar.gitFeedback = ""
+                        agentBridge.refreshGitStatus()
                     }
                 }
             }

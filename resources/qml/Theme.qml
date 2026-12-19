@@ -215,6 +215,17 @@ QtObject {
     readonly property color vendorClaude: "#D97757"
     readonly property color vendorGemini: "#4285F4"
 
+    function vendorMeta(agentType) {
+        const v = String(agentType || "").toLowerCase()
+        if (v === "claude" || v === "anthropic") {
+            return { icon: "claude", color: vendorClaude }
+        }
+        if (v === "gemini" || v === "google") {
+            return { icon: "gemini", color: vendorGemini }
+        }
+        return { icon: "openai", color: vendorOpenAI }
+    }
+
     // Git Commit Graph Lane Palette
     readonly property color gitLaneMain: "#2563EB"
     readonly property color gitLaneBranch: "#10B981"

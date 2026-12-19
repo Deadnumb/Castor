@@ -81,66 +81,25 @@ Rectangle {
                             width: parent.width
                             spacing: 0
 
-                            Rectangle {
-                                id: traceHeader
-                                objectName: "chat_trace_toggle_" + msgDelegate.index
-                                Accessible.role: Accessible.Button
-                                Accessible.name: msgDelegate.traceExpanded ? "Collapse tool trace" : "Expand tool trace"
+                            CastorSectionHeader {
+                                toggleObjectName: "chat_trace_toggle_" + msgDelegate.index
+                                accessibleName: msgDelegate.traceExpanded ? "Collapse tool trace" : "Expand tool trace"
                                 Layout.fillWidth: true
-                                implicitHeight: traceRow.implicitHeight + Math.round(10 * Theme.uiScale)
-                                color: traceMa.containsMouse ? Theme.btnHover : "transparent"
-
-                                RowLayout {
-                                    id: traceRow
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                                    anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                                    spacing: Math.round(6 * Theme.uiScale)
-
-                                    VectorIcon {
-                                        width: Math.round(11 * Theme.uiScale)
-                                        height: Math.round(11 * Theme.uiScale)
-                                        name: msgDelegate.traceExpanded ? "chevronDown" : "chevronRight"
-                                        color: Theme.textMuted
-                                    }
-
-                                    VectorIcon {
-                                        width: Math.round(13 * Theme.uiScale)
-                                        height: Math.round(13 * Theme.uiScale)
-                                        name: msgDelegate.modelData.traceIcon || "zap"
-                                        color: Theme.textMuted
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: msgDelegate.modelData.traceText || ""
-                                        font.family: terminalPrefs.fontFamily
-                                        font.pixelSize: Theme.fontXs
-                                        color: Theme.textSecondary
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 1
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        visible: (msgDelegate.modelData.traceMs || "").length > 0
-                                        text: msgDelegate.modelData.traceMs || ""
-                                        font.family: terminalPrefs.fontFamily
-                                        font.pixelSize: Theme.fontXs
-                                        color: Theme.textMuted
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: traceMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: msgDelegate.traceExpanded = !msgDelegate.traceExpanded
-                                }
+                                implicitHeight: Math.round(28 * Theme.uiScale)
+                                expanded: msgDelegate.traceExpanded
+                                leadingIcon: msgDelegate.modelData.traceIcon || "zap"
+                                title: msgDelegate.modelData.traceText || ""
+                                titleFontFamily: terminalPrefs.fontFamily
+                                titlePixelSize: Theme.fontXs
+                                titleWeight: Font.Normal
+                                titleColor: Theme.textSecondary
+                                trailingMeta: msgDelegate.modelData.traceMs || ""
+                                hoverColor: Theme.btnHover
+                                radius: 0
+                                leftMargin: 0
+                                rightMargin: 0
+                                innerPadding: Math.round(10 * Theme.uiScale)
+                                onToggled: msgDelegate.traceExpanded = !msgDelegate.traceExpanded
                             }
 
                             Rectangle {
@@ -243,20 +202,16 @@ Rectangle {
                     anchors.bottomMargin: Math.round(8 * Theme.uiScale)
                     spacing: Math.round(6 * Theme.uiScale)
 
-                    Flickable {
-                        id: inputFlick
+                    ScrollView {
+                        id: inputScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        contentWidth: width
-                        contentHeight: promptInput.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         TextArea {
                             id: promptInput
                             objectName: "chat_input"
-                            width: inputFlick.width
-                            height: Math.max(inputFlick.height, implicitHeight)
                             Accessible.role: Accessible.EditableText
                             Accessible.name: "Chat Input"
                             placeholderText: ""
@@ -307,15 +262,12 @@ Rectangle {
                                 spacing: Math.round(6 * Theme.uiScale)
 
                                 VectorIcon {
+                                    readonly property var vendor: Theme.vendorMeta(agentBridge.activeProvider)
                                     objectName: "chat_provider_icon"
                                     width: Math.round(13 * Theme.uiScale)
                                     height: Math.round(13 * Theme.uiScale)
-                                    name: agentBridge.activeProvider === "claude"
-                                          ? "claude"
-                                          : (agentBridge.activeProvider === "gemini" ? "gemini" : "openai")
-                                    color: agentBridge.activeProvider === "claude"
-                                           ? Theme.vendorClaude
-                                           : (agentBridge.activeProvider === "gemini" ? Theme.vendorGemini : Theme.vendorOpenAI)
+                                    name: vendor.icon
+                                    color: vendor.color
                                 }
 
                                 Rectangle {

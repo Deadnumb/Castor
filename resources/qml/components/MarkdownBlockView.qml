@@ -139,6 +139,114 @@ Item {
         return maxUnits
     }
 
+    component TableCell: Item {
+        id: cell
+        property string html: ""
+        property int cellAlign: Text.AlignLeft
+        property int fontWeight: Font.Normal
+        property int padH: 12
+        property int padV: 8
+        property int minHeight: Math.round(32 * Theme.uiScale)
+
+        height: Math.max(minHeight, cellText.implicitHeight + padV * 2)
+
+        Text {
+            id: cellText
+            x: cell.padH
+            y: cell.padV
+            width: Math.max(20, parent.width - cell.padH * 2)
+            wrapMode: Text.Wrap
+            textFormat: Text.RichText
+            horizontalAlignment: cell.cellAlign
+            text: cell.html
+            font.family: Theme.uiFont
+            font.pixelSize: root.sf(Theme.fontSm)
+            font.weight: cell.fontWeight
+            color: Theme.textPrimary
+            renderType: Text.NativeRendering
+            onLinkActivated: function(link) { root.openSafeLink(link) }
+        }
+    }
+
+    component CardHeaderBar: Rectangle {
+        id: hdr
+        property string title: ""
+        property int addedCount: 0
+        property int removedCount: 0
+        property string copyObjectName: "btn_copy_code"
+        property string copyAccessibleName: "Copy Code"
+        property string copyText: ""
+        property bool copied: false
+
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.round(28 * Theme.uiScale)
+        color: Theme.codeHeaderBg
+
+        Timer {
+            id: resetTimer
+            interval: 1400
+            onTriggered: hdr.copied = false
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Math.round(12 * Theme.uiScale)
+            anchors.rightMargin: Math.round(6 * Theme.uiScale)
+            spacing: Math.round(8 * Theme.uiScale)
+
+            Text {
+                text: hdr.title
+                font.family: terminalPrefs.fontFamily
+                font.pixelSize: root.sf(Theme.fontXs)
+                font.weight: Font.Medium
+                color: Theme.textSecondary
+                renderType: Text.NativeRendering
+            }
+
+            Text {
+                visible: hdr.addedCount > 0
+                text: "+" + hdr.addedCount
+                font.family: terminalPrefs.fontFamily
+                font.pixelSize: root.sf(Theme.fontXs)
+                font.weight: Font.Medium
+                color: Theme.diffAddFg
+                renderType: Text.NativeRendering
+            }
+
+            Text {
+                visible: hdr.removedCount > 0
+                text: "-" + hdr.removedCount
+                font.family: terminalPrefs.fontFamily
+                font.pixelSize: root.sf(Theme.fontXs)
+                font.weight: Font.Medium
+                color: Theme.diffDelFg
+                renderType: Text.NativeRendering
+            }
+
+            Item { Layout.fillWidth: true }
+
+            CastorIconButton {
+                objectName: hdr.copyObjectName
+                accessibleName: hdr.copyAccessibleName
+                iconName: hdr.copied ? "check" : "copy"
+                iconSize: Math.round(12 * Theme.uiScale)
+                implicitWidth: Math.round(22 * Theme.uiScale)
+                implicitHeight: Math.round(22 * Theme.uiScale)
+                onClicked: {
+                    agentBridge.copyToClipboard(hdr.copyText)
+                    hdr.copied = true
+                    resetTimer.restart()
+                }
+            }
+        }
+
+        CastorDivider {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+        }
+    }
+
     Loader {
         id: blockLoader
         width: root.width
@@ -499,29 +607,16 @@ Item {
                             spacing: 0
                             Repeater {
                                 model: tableCard.headers
-                                delegate: Item {
-                                    id: hCellItem
+                                delegate: TableCell {
                                     required property var modelData
                                     required property int index
                                     width: tableCard.colWidthAt(index)
-                                    height: Math.max(tableCard.minRowH, hCellText.implicitHeight + tableCard.cellPadV * 2)
-
-                                    Text {
-                                        id: hCellText
-                                        x: tableCard.cellPadH
-                                        y: tableCard.cellPadV
-                                        width: Math.max(20, parent.width - tableCard.cellPadH * 2)
-                                        wrapMode: Text.Wrap
-                                        textFormat: Text.RichText
-                                        horizontalAlignment: root.textAlignFor(tableCard.alignments, hCellItem.index)
-                                        text: String(hCellItem.modelData || "")
-                                        font.family: Theme.uiFont
-                                        font.pixelSize: root.sf(Theme.fontSm)
-                                        font.weight: Font.DemiBold
-                                        color: Theme.textPrimary
-                                        renderType: Text.NativeRendering
-                                        onLinkActivated: function(link) { root.openSafeLink(link) }
-                                    }
+                                    padH: tableCard.cellPadH
+                                    padV: tableCard.cellPadV
+                                    minHeight: tableCard.minRowH
+                                    cellAlign: root.textAlignFor(tableCard.alignments, index)
+                                    html: String(modelData || "")
+                                    fontWeight: Font.DemiBold
                                 }
                             }
                         }
@@ -553,28 +648,15 @@ Item {
                                 spacing: 0
                                 Repeater {
                                     model: bodyRowBox.modelData || []
-                                    delegate: Item {
-                                        id: bCellItem
+                                    delegate: TableCell {
                                         required property var modelData
                                         required property int index
                                         width: tableCard.colWidthAt(index)
-                                        height: Math.max(tableCard.minRowH, bCellText.implicitHeight + tableCard.cellPadV * 2)
-
-                                        Text {
-                                            id: bCellText
-                                            x: tableCard.cellPadH
-                                            y: tableCard.cellPadV
-                                            width: Math.max(20, parent.width - tableCard.cellPadH * 2)
-                                            wrapMode: Text.Wrap
-                                            textFormat: Text.RichText
-                                            horizontalAlignment: root.textAlignFor(tableCard.alignments, bCellItem.index)
-                                            text: String(bCellItem.modelData || "")
-                                            font.family: Theme.uiFont
-                                            font.pixelSize: root.sf(Theme.fontSm)
-                                            color: Theme.textPrimary
-                                            renderType: Text.NativeRendering
-                                            onLinkActivated: function(link) { root.openSafeLink(link) }
-                                        }
+                                        padH: tableCard.cellPadH
+                                        padV: tableCard.cellPadV
+                                        minHeight: tableCard.minRowH
+                                        cellAlign: root.textAlignFor(tableCard.alignments, index)
+                                        html: String(modelData || "")
                                     }
                                 }
                             }
@@ -612,7 +694,6 @@ Item {
             readonly property int addedCount: (root.block && root.block.addedCount) ? root.block.addedCount : 0
             readonly property int removedCount: (root.block && root.block.removedCount) ? root.block.removedCount : 0
             readonly property real maxDiffUnits: root.computeMaxDiffUnits(diffLines)
-            property bool copied: false
 
             FontMetrics {
                 id: diffFontMetrics
@@ -620,79 +701,18 @@ Item {
                 font.pixelSize: root.sf(Theme.fontCode)
             }
 
-            Timer {
-                id: diffCopyResetTimer
-                interval: 1400
-                onTriggered: diffCard.copied = false
-            }
-
             ColumnLayout {
                 id: diffCol
                 width: parent.width
                 spacing: 0
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(28 * Theme.uiScale)
-                    color: Theme.codeHeaderBg
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(12 * Theme.uiScale)
-                        anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                        spacing: Math.round(8 * Theme.uiScale)
-
-                        Text {
-                            text: (root.block && root.block.language) || "diff"
-                            font.family: terminalPrefs.fontFamily
-                            font.pixelSize: root.sf(Theme.fontXs)
-                            font.weight: Font.Medium
-                            color: Theme.textSecondary
-                            renderType: Text.NativeRendering
-                        }
-
-                        Text {
-                            visible: diffCard.addedCount > 0
-                            text: "+" + diffCard.addedCount
-                            font.family: terminalPrefs.fontFamily
-                            font.pixelSize: root.sf(Theme.fontXs)
-                            font.weight: Font.Medium
-                            color: Theme.diffAddFg
-                            renderType: Text.NativeRendering
-                        }
-
-                        Text {
-                            visible: diffCard.removedCount > 0
-                            text: "-" + diffCard.removedCount
-                            font.family: terminalPrefs.fontFamily
-                            font.pixelSize: root.sf(Theme.fontXs)
-                            font.weight: Font.Medium
-                            color: Theme.diffDelFg
-                            renderType: Text.NativeRendering
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        CastorIconButton {
-                            objectName: "btn_copy_diff"
-                            accessibleName: "Copy Diff"
-                            iconName: diffCard.copied ? "check" : "copy"
-                            iconSize: Math.round(12 * Theme.uiScale)
-                            implicitWidth: Math.round(22 * Theme.uiScale)
-                            implicitHeight: Math.round(22 * Theme.uiScale)
-                            onClicked: {
-                                agentBridge.copyToClipboard((root.block && root.block.rawCode) || "")
-                                diffCard.copied = true
-                                diffCopyResetTimer.restart()
-                            }
-                        }
-                    }
-
-                    CastorDivider {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                    }
+                CardHeaderBar {
+                    title: (root.block && root.block.language) || "diff"
+                    addedCount: diffCard.addedCount
+                    removedCount: diffCard.removedCount
+                    copyObjectName: "btn_copy_diff"
+                    copyAccessibleName: "Copy Diff"
+                    copyText: (root.block && root.block.rawCode) || ""
                 }
 
                 Flickable {
@@ -770,60 +790,16 @@ Item {
             border.color: Theme.border
             clip: true
 
-            property bool copied: false
-            Timer {
-                id: copyResetTimer
-                interval: 1400
-                onTriggered: codeCard.copied = false
-            }
-
             ColumnLayout {
                 id: codeCol
                 width: parent.width
                 spacing: 0
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(28 * Theme.uiScale)
-                    color: Theme.codeHeaderBg
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(12 * Theme.uiScale)
-                        anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                        spacing: 6
-
-                        Text {
-                            text: (root.block && root.block.language) || "text"
-                            font.family: terminalPrefs.fontFamily
-                            font.pixelSize: root.sf(Theme.fontXs)
-                            font.weight: Font.Medium
-                            color: Theme.textSecondary
-                            renderType: Text.NativeRendering
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        CastorIconButton {
-                            objectName: "btn_copy_code"
-                            accessibleName: "Copy Code"
-                            iconName: codeCard.copied ? "check" : "copy"
-                            iconSize: Math.round(12 * Theme.uiScale)
-                            implicitWidth: Math.round(22 * Theme.uiScale)
-                            implicitHeight: Math.round(22 * Theme.uiScale)
-                            onClicked: {
-                                agentBridge.copyToClipboard((root.block && root.block.rawCode) || "")
-                                codeCard.copied = true
-                                copyResetTimer.restart()
-                            }
-                        }
-                    }
-
-                    CastorDivider {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                    }
+                CardHeaderBar {
+                    title: (root.block && root.block.language) || "text"
+                    copyObjectName: "btn_copy_code"
+                    copyAccessibleName: "Copy Code"
+                    copyText: (root.block && root.block.rawCode) || ""
                 }
 
                 Flickable {
