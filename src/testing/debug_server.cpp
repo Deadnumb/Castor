@@ -1,7 +1,7 @@
 #include "debug_server.h"
 
 #include "app/bridge/agent_bridge.h"
-#include "platform/desktop/win_acrylic.h"
+#include "platform/desktop/window_host.h"
 #include "app/terminal/terminal_item.h"
 
 #include <QCoreApplication>
@@ -113,14 +113,14 @@ QQuickItem *findVisualByText(QQuickItem *root, const QString &label)
 } // namespace
 
 CastorDebugServer::CastorDebugServer(QQuickWindow *window,
-                                     WinAcrylicController *acrylic,
+                                     castor::platform::WindowHost *windowHost,
                                      AgentBridge *agentBridge,
                                      const QString &dataDir,
                                      const QString &workDir,
                                      QObject *parent)
     : QObject(parent)
     , m_window(window)
-    , m_acrylic(acrylic)
+    , m_windowHost(windowHost)
     , m_agentBridge(agentBridge)
     , m_dataDir(dataDir)
     , m_workDir(workDir)
@@ -333,10 +333,10 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             {QStringLiteral("width"), m_window ? m_window->width() : 0},
             {QStringLiteral("height"), m_window ? m_window->height() : 0},
             {QStringLiteral("dpr"), m_window ? m_window->effectiveDevicePixelRatio() : 1.0},
-            {QStringLiteral("darkMode"), m_acrylic ? m_acrylic->darkMode() : false},
-            {QStringLiteral("privateWsMb"), m_acrylic ? m_acrylic->privateWsMb() : 0.0},
-            {QStringLiteral("privateBytesMb"), m_acrylic ? m_acrylic->privateBytesMb() : 0.0},
-            {QStringLiteral("memoryText"), m_acrylic ? m_acrylic->memoryText() : QString()},
+            {QStringLiteral("darkMode"), m_windowHost ? m_windowHost->darkMode() : false},
+            {QStringLiteral("privateWsMb"), m_windowHost ? m_windowHost->privateWsMb() : 0.0},
+            {QStringLiteral("privateBytesMb"), m_windowHost ? m_windowHost->privateBytesMb() : 0.0},
+            {QStringLiteral("memoryText"), m_windowHost ? m_windowHost->memoryText() : QString()},
             {QStringLiteral("activeWorkspace"), m_agentBridge ? m_agentBridge->workspaceName() : QString()},
             {QStringLiteral("streaming"), m_agentBridge ? m_agentBridge->streaming() : false},
             {QStringLiteral("messageCount"), m_agentBridge ? static_cast<int>(m_agentBridge->messages().size()) : 0},

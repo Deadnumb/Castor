@@ -1,0 +1,289 @@
+#include "platform/desktop/window_host.h"
+
+#include "platform/desktop/window_backdrop.h"
+
+#include <QDir>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <dwmapi.h>
+#include <psapi.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+
+namespace castor::platform {
+
+namespace {
+
+// Fallback struct layout matching PROCESS_MEMORY_COUNTERS_EX2 across Windows SDK versions.
+struct CastorProcessMemoryCountersEx2 {
+    DWORD cb;
+    DWORD PageFaultCount;
+    SIZE_T PeakWorkingSetSize;
+    SIZE_T WorkingSetSize;
+    SIZE_T QuotaPeakPagedPoolUsage;
+    SIZE_T QuotaPagedPoolUsage;
+    SIZE_T QuotaPeakNonPagedPoolUsage;
+    SIZE_T QuotaNonPagedPoolUsage;
+    SIZE_T PagefileUsage;
+    SIZE_T PeakPagefileUsage;
+    SIZE_T PrivateUsage;
+    SIZE_T PrivateWorkingSetSize;
+    ULONG64 SharedCommitUsage;
+};
+
+} // namespace
+
+void WindowHost::attachNativeWindow() {
+    HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle);
+    if (!hwnd) {
+        return;
+    }
+
+    // Restore native Win11 resizable, snap, and rounded frame styles with full client-area control.
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    style |= WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+    style &= ~WS_BORDER;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+
+    // Extend DWM glass across the entire client area.
+    MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void WindowHost::minimizeWindow() {
+    if (HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle)) {
+        ShowWindow(hwnd, SW_MINIMIZE);
+        return;
+    }
+    if (m_window) {
+        m_window->showMinimized();
+    }
+}
+
+void WindowHost::toggleMaximizeWindow() {
+    if (HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle)) {
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        syncMaximizedState();
+        return;
+    }
+    if (!m_window) {
+        return;
+    }
+    if (m_window->windowState() & Qt::WindowMaximized) {
+        m_window->showNormal();
+    } else {
+        m_window->showMaximized();
+    }
+}
+
+void WindowHost::syncMaximizedState() {
+    bool isMax = false;
+    if (HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle)) {
+        isMax = IsZoomed(hwnd) != FALSE;
+    }
+    if (m_maximized != isMax) {
+        m_maximized = isMax;
+        updateWindowCornerRounding(m_nativeHandle, m_maximized);
+        emit maximizedChanged();
+    }
+}
+
+QString WindowHost::pickFolderDialog(const QString &initialDir) {
+    const HRESULT initHr =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool didInit = SUCCEEDED(initHr);
+
+    QString chosen;
+    IFileDialog *dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&dlg))) &&
+        dlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opts))) {
+            dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        }
+        dlg->SetTitle(L"打开本地项目文件夹");
+        if (!initialDir.isEmpty()) {
+            const std::wstring wInit = QDir::toNativeSeparators(initialDir).toStdWString();
+            IShellItem *initItem = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(wInit.c_str(), nullptr,
+                                                      IID_PPV_ARGS(&initItem))) &&
+                initItem) {
+                dlg->SetFolder(initItem);
+                initItem->Release();
+            }
+        }
+        HWND owner = reinterpret_cast<HWND>(m_nativeHandle);
+        if (SUCCEEDED(dlg->Show(owner))) {
+            IShellItem *item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR pathStr = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pathStr)) && pathStr) {
+                    chosen = QDir::cleanPath(QString::fromWCharArray(pathStr));
+                    CoTaskMemFree(pathStr);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+    }
+    if (didInit) {
+        CoUninitialize();
+    }
+    return chosen;
+}
+
+double WindowHost::samplePrivateWorkingSetMb() const {
+    CastorProcessMemoryCountersEx2 pmc2{};
+    pmc2.cb = sizeof(pmc2);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc2),
+                             sizeof(pmc2))) {
+        m_privateWsMb = static_cast<double>(pmc2.PrivateWorkingSetSize) / (1024.0 * 1024.0);
+        m_privateBytesMb = static_cast<double>(pmc2.PrivateUsage) / (1024.0 * 1024.0);
+        m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
+        return m_privateWsMb;
+    }
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc),
+                             sizeof(pmc))) {
+        m_privateWsMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+        m_privateBytesMb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+        m_memoryText = QStringLiteral("%1 MB").arg(qRound(m_privateWsMb));
+        return m_privateWsMb;
+    }
+    return m_privateWsMb;
+}
+
+bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) {
+    if (eventType != "windows_generic_MSG" && eventType != "windows_dispatcher_MSG") {
+        return false;
+    }
+    MSG *msg = static_cast<MSG *>(message);
+    if (!msg || m_nativeHandle == 0 ||
+        reinterpret_cast<std::uintptr_t>(msg->hwnd) != m_nativeHandle) {
+        return false;
+    }
+
+    switch (msg->message) {
+    case WM_NCCALCSIZE: {
+        // Remove the standard frame while clamping maximized client area to monitor work area.
+        // Do not clamp WM_GETMINMAXINFO::ptMaxSize on WS_THICKFRAME windows, or Windows subtracts
+        // non-client frame width (~18px at 125% DPI) from the client swapchain width.
+        if (msg->wParam == TRUE) {
+            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
+            if (IsZoomed(msg->hwnd)) {
+                HMONITOR mon = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (mon && GetMonitorInfoW(mon, &mi)) {
+                    params->rgrc[0] = mi.rcWork;
+                    // Leave 1px at the bottom edge when taskbar is auto-hidden for hover-reveal.
+                    if (mi.rcWork.left == mi.rcMonitor.left && mi.rcWork.top == mi.rcMonitor.top &&
+                        mi.rcWork.right == mi.rcMonitor.right &&
+                        mi.rcWork.bottom == mi.rcMonitor.bottom) {
+                        params->rgrc[0].bottom -= 1;
+                    }
+                } else {
+                    const UINT dpi = GetDpiForWindow(msg->hwnd);
+                    const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    const int fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+                    const int fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+                    params->rgrc[0].left += fx;
+                    params->rgrc[0].right -= fx;
+                    params->rgrc[0].top += fy;
+                    params->rgrc[0].bottom -= fy;
+                }
+            }
+            *result = 0;
+            return true;
+        }
+        break;
+    }
+
+    case WM_NCHITTEST: {
+        // Expose native resize borders on non-maximized windows; QML handles TitleBar drag.
+        RECT winRect{};
+        GetWindowRect(msg->hwnd, &winRect);
+        const int x = GET_X_LPARAM(msg->lParam);
+        const int y = GET_Y_LPARAM(msg->lParam);
+
+        const UINT dpi = GetDpiForWindow(msg->hwnd);
+        const qreal dpr = dpi > 0 ? (static_cast<qreal>(dpi) / 96.0) : 1.0;
+        const int border = qMax(6, qRound(6.0 * dpr));
+
+        if (!IsZoomed(msg->hwnd)) {
+            const bool left = x >= winRect.left && x < winRect.left + border;
+            const bool right = x <= winRect.right && x > winRect.right - border;
+            const bool top = y >= winRect.top && y < winRect.top + border;
+            const bool bottom = y <= winRect.bottom && y > winRect.bottom - border;
+
+            if (top && left) {
+                *result = HTTOPLEFT;
+                return true;
+            }
+            if (top && right) {
+                *result = HTTOPRIGHT;
+                return true;
+            }
+            if (bottom && left) {
+                *result = HTBOTTOMLEFT;
+                return true;
+            }
+            if (bottom && right) {
+                *result = HTBOTTOMRIGHT;
+                return true;
+            }
+            if (left) {
+                *result = HTLEFT;
+                return true;
+            }
+            if (right) {
+                *result = HTRIGHT;
+                return true;
+            }
+            if (top) {
+                *result = HTTOP;
+                return true;
+            }
+            if (bottom) {
+                *result = HTBOTTOM;
+                return true;
+            }
+        }
+        break;
+    }
+
+    case WM_ACTIVATE: {
+        const bool active = LOWORD(msg->wParam) != WA_INACTIVE;
+        setWindowActiveState(active);
+        break;
+    }
+
+    case WM_SIZE: {
+        syncMaximizedState();
+        break;
+    }
+
+    case WM_DWMCOMPOSITIONCHANGED: {
+        applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    return false;
+}
+
+} // namespace castor::platform

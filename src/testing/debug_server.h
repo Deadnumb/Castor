@@ -6,7 +6,10 @@
 #include <QTcpServer>
 
 class AgentBridge;
-class WinAcrylicController;
+
+namespace castor::platform {
+class WindowHost;
+}
 
 // Localhost-only JSON-lines UI automation bridge backed by Qt6Test.
 // Instantiated strictly when `--debug-port <port>` is passed on the CLI.
@@ -15,7 +18,7 @@ class CastorDebugServer : public QObject {
 
 public:
     CastorDebugServer(QQuickWindow *window,
-                      WinAcrylicController *acrylic,
+                      castor::platform::WindowHost *windowHost,
                       AgentBridge *agentBridge,
                       const QString &dataDir,
                       const QString &workDir,
@@ -38,7 +41,7 @@ private:
 
     QTcpServer m_server;
     QPointer<QQuickWindow> m_window;
-    QPointer<WinAcrylicController> m_acrylic;
+    QPointer<castor::platform::WindowHost> m_windowHost;
     QPointer<AgentBridge> m_agentBridge;
     QString m_dataDir;
     QString m_workDir;

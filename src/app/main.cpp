@@ -1,7 +1,8 @@
 #include "app/app_bootstrap.h"
 #include "app/bridge/agent_bridge.h"
 #include "core/storage/workspace_layout.h"
-#include "platform/desktop/win_acrylic.h"
+#include "platform/desktop/system_tray.h"
+#include "platform/desktop/window_host.h"
 #include "app/terminal/terminal_item.h"
 #include "app/terminal/terminal_profile.h"
 #include "app/viewer/code_document_model.h"
@@ -95,7 +96,8 @@ int main(int argc, char *argv[])
     qmlRegisterType<CodeDocumentModel>("Castor", 1, 0, "CodeDocumentModel");
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/Theme.qml")), "Castor", 1, 0, "Theme");
 
-    WinAcrylicController acrylic;
+    castor::platform::WindowHost windowHost;
+    castor::platform::SystemTray systemTray;
     AgentBridge agentBridge(opts.dataDir);
     TerminalProfile terminalPrefs(opts.dataDir);
     WorkspaceLayoutStore layoutStore(opts.dataDir);
@@ -104,9 +106,12 @@ int main(int argc, char *argv[])
     QObject::connect(&layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app, [&app, &layoutStore]() {
         castor::app::applyAppUiFont(app, layoutStore.resolvedUiFont());
     });
-    QObject::connect(&app, &QGuiApplication::aboutToQuit, &acrylic, &WinAcrylicController::detachWindow);
+    QObject::connect(&app, &QGuiApplication::aboutToQuit, &systemTray,
+                     &castor::platform::SystemTray::detachWindow);
+    QObject::connect(&app, &QGuiApplication::aboutToQuit, &windowHost,
+                     &castor::platform::WindowHost::detachWindow);
     auto runtimeQuitPending = std::make_shared<bool>(false);
-    QObject::connect(&acrylic, &WinAcrylicController::trayQuitRuntimeRequested, &app,
+    QObject::connect(&systemTray, &castor::platform::SystemTray::quitRuntimeRequested, &app,
                      [&app, &agentBridge, runtimeQuitPending]() {
         if (*runtimeQuitPending) return;
         *runtimeQuitPending = true;
@@ -125,7 +130,7 @@ int main(int argc, char *argv[])
     // Expose backend services to QML and wire the native window + optional debug bridge.
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("castor-icon"), new CastorIconProvider());
-    engine.rootContext()->setContextProperty(QStringLiteral("acrylic"), &acrylic);
+    engine.rootContext()->setContextProperty(QStringLiteral("windowHost"), &windowHost);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
     engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);
     engine.rootContext()->setContextProperty(QStringLiteral("layoutStore"), &layoutStore);
@@ -145,18 +150,20 @@ int main(int argc, char *argv[])
                     win->setFlags(win->flags() | Qt::WindowDoesNotAcceptFocus);
                     win->setPosition(-3200, 100);
                 }
-                acrylic.attachWindow(win);
-                QObject::connect(&acrylic, &WinAcrylicController::trayRestoreRequested, win, [win]() {
-                    win->showNormal();
-                    win->raise();
-                    win->requestActivate();
-                });
+                windowHost.attachWindow(win);
                 if (!opts.checkQmlOnly && !opts.verifyOffscreen) {
+                    systemTray.attachWindow(win);
+                    QObject::connect(&systemTray, &castor::platform::SystemTray::restoreRequested,
+                                     win, [win]() {
+                        win->showNormal();
+                        win->raise();
+                        win->requestActivate();
+                    });
                     QTimer::singleShot(0, &agentBridge, &AgentBridge::ensureRuntimeDaemon);
                 }
                 if (opts.debugPort > 0) {
                     debugServer = std::make_unique<CastorDebugServer>(
-                        win, &acrylic, &agentBridge, opts.dataDir, opts.workDir);
+                        win, &windowHost, &agentBridge, opts.dataDir, opts.workDir);
                     debugServer->listen(opts.debugPort);
                 }
             }

@@ -99,8 +99,8 @@ Rectangle {
             MouseArea {
                 visible: groupRoot.isTopEdge
                 anchors.fill: parent
-                onPressed: acrylic.startSystemMove()
-                onDoubleClicked: acrylic.toggleMaximizeWindow()
+                onPressed: windowHost.startSystemMove()
+                onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
             MouseArea {
@@ -165,8 +165,8 @@ Rectangle {
                         objectName: "title_drag_area_" + groupRoot.groupId
                         visible: groupRoot.isTopEdge
                         anchors.fill: parent
-                        onPressed: acrylic.startSystemMove()
-                        onDoubleClicked: acrylic.toggleMaximizeWindow()
+                        onPressed: windowHost.startSystemMove()
+                        onDoubleClicked: windowHost.toggleMaximizeWindow()
                     }
 
                     MouseArea {

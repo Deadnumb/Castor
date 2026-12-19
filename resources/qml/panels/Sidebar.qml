@@ -133,8 +133,8 @@ Rectangle {
 
             MouseArea {
                 anchors.fill: parent
-                onPressed: acrylic.startSystemMove()
-                onDoubleClicked: acrylic.toggleMaximizeWindow()
+                onPressed: windowHost.startSystemMove()
+                onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
             RowLayout {

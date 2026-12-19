@@ -3,14 +3,18 @@
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointF>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QString>
 #include <QTimer>
+#include <cstdint>
 
-// Manages the Windows 11 DWM Acrylic backdrop, frameless non-client hit-testing
-// (WM_NCCALCSIZE / WM_NCHITTEST), system tray icon, native folder picker, and
-// on-demand process memory telemetry without idle polling timers.
-class WinAcrylicController : public QObject, public QAbstractNativeEventFilter {
+namespace castor::platform {
+
+// Platform-neutral host managing native frameless window integration, backdrop updates,
+// folder selection, Ctrl+Wheel zoom coalescing, and on-demand process memory sampling.
+class WindowHost : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     Q_PROPERTY(bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)
     Q_PROPERTY(bool maximized READ maximized NOTIFY maximizedChanged)
@@ -20,8 +24,8 @@ class WinAcrylicController : public QObject, public QAbstractNativeEventFilter {
     Q_PROPERTY(double privateBytesMb READ privateBytesMb NOTIFY memoryTextChanged)
 
 public:
-    explicit WinAcrylicController(QObject *parent = nullptr);
-    ~WinAcrylicController() override;
+    explicit WindowHost(QObject *parent = nullptr);
+    ~WindowHost() override;
 
     void attachWindow(QQuickWindow *window);
     Q_INVOKABLE void detachWindow();
@@ -35,7 +39,7 @@ public:
     double privateWsMb() const { return m_privateWsMb; }
     double privateBytesMb() const { return m_privateBytesMb; }
 
-    // On-demand honest Win32 process memory sample (never trims working set).
+    // On-demand honest OS process memory sample without trimming working set.
     Q_INVOKABLE double samplePrivateWorkingSetMb() const;
 
     Q_INVOKABLE void minimizeWindow();
@@ -54,35 +58,26 @@ signals:
     void memoryTextChanged();
     void zoomRequested(int steps);
     void scopedWheelZoomRequested(int steps, qreal x, qreal y);
-    void trayRestoreRequested();
-    void trayQuitRuntimeRequested();
 
 private:
-    void applyDwmAttributes();
-    void updateDwmBorderColor();
+    void attachNativeWindow();
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
-    void installTrayIcon();
-    void removeTrayIcon();
-    void restoreMainWindowFromTray();
-    void showTrayContextMenu();
 
     QPointer<QQuickWindow> m_window;
-    quintptr m_hwnd = 0;
+    std::uintptr_t m_nativeHandle = 0;
     bool m_darkMode = false;
     bool m_maximized = false;
     bool m_windowActive = true;
     mutable QString m_memoryText = QStringLiteral("Castor --MB");
     mutable double m_privateWsMb = 0.0;
     mutable double m_privateBytesMb = 0.0;
-    bool m_trayAdded = false;
-    bool m_trayEnabled = true;
-    void *m_trayIcon = nullptr;
-    unsigned int m_taskbarCreatedMsg = 0;
     QTimer m_zoomCoalesceTimer;
     QElapsedTimer m_zoomLastEventTimer;
     int m_zoomAngleAccum = 0;
     int m_pendingZoomSteps = 0;
     QPointF m_pendingZoomPos;
 };
+
+} // namespace castor::platform

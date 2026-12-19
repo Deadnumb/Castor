@@ -66,8 +66,8 @@ Window {
         Theme.codeScale = layoutStore.codeScale
         Theme.sidebarScale = layoutStore.sidebarScale
         Theme.uiFont = layoutStore.resolvedUiFont
-        Theme.windowActive = acrylic.windowActive
-        acrylic.darkMode = Theme.dark
+        Theme.windowActive = windowHost.windowActive
+        windowHost.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
     }
 
@@ -132,7 +132,7 @@ Window {
     }
 
     function openFolderAction() {
-        const picked = acrylic.pickFolderDialog(agentBridge.workspacePath)
+        const picked = windowHost.pickFolderDialog(agentBridge.workspacePath)
         if (picked && picked.length > 0) {
             agentBridge.openProjectFolder(picked)
             layoutStore.rightSidebarOpen = true
@@ -396,7 +396,7 @@ Window {
     }
 
     Component.onCompleted: {
-        // WinAcrylicController::attachWindow centers normal windows on the single primary monitor.
+        // WindowHost::attachWindow centers normal windows on the single primary monitor.
         if (!castorHeadlessCheck && castorVerifyOffscreen) {
             width = 1440
             height = 880
@@ -431,8 +431,8 @@ Window {
     }
 
     Connections {
-        target: acrylic
-        function onWindowActiveChanged() { Theme.windowActive = acrylic.windowActive }
+        target: windowHost
+        function onWindowActiveChanged() { Theme.windowActive = windowHost.windowActive }
         function onScopedWheelZoomRequested(steps, x, y) { mainWindow.handleScopedWheelZoom(steps, x, y) }
     }
 

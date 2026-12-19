@@ -61,19 +61,19 @@ RowLayout {
             width: 38
             height: parent.height
             radius: 0
-            onClicked: acrylic.minimizeWindow()
+            onClicked: windowHost.minimizeWindow()
         }
 
         CastorIconButton {
             objectName: "btn_win_maximize"
             accessibleName: "Toggle Maximize"
-            iconName: acrylic.maximized ? "restore" : "maximize"
+            iconName: windowHost.maximized ? "restore" : "maximize"
             iconSize: 10
             strokeWidth: 1.4
             width: 38
             height: parent.height
             radius: 0
-            onClicked: acrylic.toggleMaximizeWindow()
+            onClicked: windowHost.toggleMaximizeWindow()
         }
 
         CastorIconButton {
@@ -86,7 +86,7 @@ RowLayout {
             width: 40
             height: parent.height
             radius: 0
-            onClicked: acrylic.closeWindow()
+            onClicked: windowHost.closeWindow()
         }
     }
 }
