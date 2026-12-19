@@ -2,6 +2,7 @@
 #include "core/text/treesitter_highlighter.h"
 #include "platform/fs/win_dir_watcher.h"
 #include "platform/fs/win_mmap_file.h"
+#include "platform/win_utf8.h"
 
 #include <git2.h>
 
@@ -317,20 +318,6 @@ bool testWinDirWatcher()
     return true;
 }
 
-#ifdef _WIN32
-std::string wideToUtf8(std::wstring_view wide)
-{
-    if (wide.empty()) return {};
-    const int needed = ::WideCharToMultiByte(
-        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-    if (needed <= 0) return {};
-    std::string utf8(static_cast<std::size_t>(needed), '\0');
-    ::WideCharToMultiByte(
-        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), needed, nullptr, nullptr);
-    return utf8;
-}
-#endif
-
 bool testLibgit2NonAsciiAndGuards()
 {
 #ifdef _WIN32
@@ -340,9 +327,9 @@ bool testLibgit2NonAsciiAndGuards()
     fs::remove_all(tempDir, ec);
     fs::create_directories(tempDir, ec);
 
-    const std::string repoUtf8 = wideToUtf8(tempDir.wstring());
+    const std::string repoUtf8 = castor::platform::wideToUtf8(tempDir.wstring());
     const std::wstring fileWide = L"\u4e2d\u6587\u6587\u4ef6.txt";
-    const std::string fileUtf8 = wideToUtf8(fileWide);
+    const std::string fileUtf8 = castor::platform::wideToUtf8(fileWide);
 
     castor::core::Libgit2Service git;
     git_repository *rawRepo = nullptr;

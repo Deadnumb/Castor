@@ -163,14 +163,6 @@ GitStatusSnapshot GitClient::readStatusAndLog(const QString &repoPath, int maxCo
     return snap;
 }
 
-QString GitClient::readDiff(const QString &repoPath, bool staged, const QString &relPath)
-{
-    if (repoPath.isEmpty()) return QString();
-    const auto res = gitService().diff(repoPath.toStdString(), staged, relPath.toStdString());
-    if (!res.ok) return QString();
-    return QString::fromStdString(res.value);
-}
-
 QString GitClient::commitAllChanges(const QString &repoPath, const QString &message)
 {
     const QString trimmed = message.trimmed();

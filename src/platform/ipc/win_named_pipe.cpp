@@ -500,45 +500,4 @@ std::unique_ptr<IpcServerTransport> createLocalIpcServer(asio::io_context &io,
 #endif
 }
 
-std::uint64_t fnv1a64Lower(std::wstring_view s) noexcept
-{
-    std::uint64_t hash = 14695981039346656037ull;
-    for (wchar_t ch : s) {
-        const auto lower = static_cast<std::uint16_t>(std::towlower(ch));
-        hash ^= static_cast<std::uint64_t>(lower & 0xFFu);
-        hash *= 1099511628211ull;
-        hash ^= static_cast<std::uint64_t>((lower >> 8) & 0xFFu);
-        hash *= 1099511628211ull;
-    }
-    return hash;
-}
-
-std::wstring hexUint64(std::uint64_t v)
-{
-    static constexpr wchar_t kHex[] = L"0123456789abcdef";
-    std::wstring out(16, L'0');
-    for (int i = 15; i >= 0; --i) {
-        out[static_cast<std::size_t>(i)] = kHex[v & 0xFu];
-        v >>= 4;
-    }
-    return out;
-}
-
-std::wstring sanitizeMutexSegment(std::wstring_view raw)
-{
-    std::wstring out;
-    out.reserve(std::min<std::size_t>(raw.size(), 64));
-    for (wchar_t ch : raw) {
-        if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
-            (ch >= L'0' && ch <= L'9') || ch == L'-' || ch == L'_') {
-            out.push_back(ch);
-            if (out.size() >= 64) break;
-        } else {
-            out.push_back(L'_');
-            if (out.size() >= 64) break;
-        }
-    }
-    return out.empty() ? L"default" : out;
-}
-
 } // namespace castor::platform

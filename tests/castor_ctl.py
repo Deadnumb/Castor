@@ -36,19 +36,13 @@ def now_iso() -> str:
 
 
 def find_ffmpeg() -> str:
-    env_ff = os.environ.get("FFMPEG_PATH", "").strip()
+    env_ff = (os.environ.get("CASTOR_FFMPEG") or "").strip()
     if env_ff and Path(env_ff).exists():
         return env_ff
     found = shutil.which("ffmpeg")
     if found:
         return found
-    for cand in (
-        Path(r"D:\CppLib\ffmpeg-8.0.1-full_build-shared\bin\ffmpeg.exe"),
-        Path(r"C:\ffmpeg\bin\ffmpeg.exe"),
-    ):
-        if cand.exists():
-            return str(cand)
-    raise RuntimeError("ffmpeg not found (set FFMPEG_PATH or add ffmpeg to PATH)")
+    raise RuntimeError("ffmpeg not found (set CASTOR_FFMPEG or add ffmpeg to PATH)")
 
 
 def find_free_port() -> int:

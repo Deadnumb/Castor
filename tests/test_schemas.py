@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Schema integrity and payload contract tests for Castor's schema/ directory.
 
-Uses a zero-dependency recursive JSON Schema draft-2020-12 subset validator so
-tests run anywhere with standard Python 3, and cross-checks with `jsonschema`
-when installed.
+Validates all persisted JSON and JSON-RPC schemas with `jsonschema.Draft202012Validator`.
 """
 
 from __future__ import annotations
@@ -16,8 +14,10 @@ from typing import Any
 
 try:
     import jsonschema  # type: ignore[import-not-found]
-except ImportError:
-    jsonschema = None
+except ImportError as exc:
+    raise ImportError(
+        "jsonschema is required to run Castor schema tests; install it with `pip install jsonschema`"
+    ) from exc
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO_ROOT / "schema"
@@ -32,52 +32,6 @@ EXPECTED_SCHEMAS = (
 )
 
 
-def _json_equal(a: Any, b: Any) -> bool:
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool) and a == b
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return a == b
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, list):
-        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
-    return a == b
-
-
-def _matches_type(value: Any, schema_type: str) -> bool:
-    if schema_type == "object":
-        return isinstance(value, dict)
-    if schema_type == "array":
-        return isinstance(value, list)
-    if schema_type == "string":
-        return isinstance(value, str)
-    if schema_type == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if schema_type == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if schema_type == "boolean":
-        return isinstance(value, bool)
-    if schema_type == "null":
-        return value is None
-    raise ValueError(f"Unsupported JSON Schema type: {schema_type!r}")
-
-
-def _resolve_ref(root_schema: dict[str, Any], ref: str) -> dict[str, Any]:
-    if not ref.startswith("#/"):
-        raise ValueError(f"Unsupported external $ref: {ref!r}")
-    node: Any = root_schema
-    for raw_part in ref[2:].split("/"):
-        part = raw_part.replace("~1", "/").replace("~0", "~")
-        if not isinstance(node, dict) or part not in node:
-            raise KeyError(f"Unresolvable $ref pointer: {ref!r}")
-        node = node[part]
-    if not isinstance(node, dict):
-        raise ValueError(f"$ref target is not a schema object: {ref!r}")
-    return node
-
-
 def _is_valid_rfc3339_datetime(value: str) -> bool:
     if "T" not in value and "t" not in value:
         return False
@@ -88,99 +42,6 @@ def _is_valid_rfc3339_datetime(value: str) -> bool:
     return dt.tzinfo is not None
 
 
-def validate_instance(
-    instance: Any,
-    schema: dict[str, Any],
-    root_schema: dict[str, Any] | None = None,
-    path: str = "$",
-) -> list[str]:
-    """Validate `instance` against a JSON Schema draft-2020-12 subset."""
-    root = root_schema if root_schema is not None else schema
-    errors: list[str] = []
-
-    if "$ref" in schema:
-        target = _resolve_ref(root, schema["$ref"])
-        errors.extend(validate_instance(instance, target, root, path))
-
-    if "const" in schema:
-        if not _json_equal(instance, schema["const"]):
-            errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
-
-    if "enum" in schema:
-        if not any(_json_equal(instance, option) for option in schema["enum"]):
-            errors.append(f"{path}: value {instance!r} not in enum {schema['enum']!r}")
-
-    if "type" in schema:
-        expected = schema["type"]
-        allowed = [expected] if isinstance(expected, str) else list(expected)
-        if not any(_matches_type(instance, t) for t in allowed):
-            errors.append(f"{path}: expected type {expected!r}, got {type(instance).__name__}")
-            return errors
-
-    if isinstance(instance, str):
-        if "minLength" in schema and len(instance) < schema["minLength"]:
-            errors.append(f"{path}: string length {len(instance)} < minLength {schema['minLength']}")
-        if schema.get("format") == "date-time" and not _is_valid_rfc3339_datetime(instance):
-            errors.append(f"{path}: invalid RFC 3339 date-time {instance!r}")
-
-    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
-        if "minimum" in schema and instance < schema["minimum"]:
-            errors.append(f"{path}: value {instance} < minimum {schema['minimum']}")
-        if "maximum" in schema and instance > schema["maximum"]:
-            errors.append(f"{path}: value {instance} > maximum {schema['maximum']}")
-
-    if isinstance(instance, list):
-        if "minItems" in schema and len(instance) < schema["minItems"]:
-            errors.append(f"{path}: array length {len(instance)} < minItems {schema['minItems']}")
-        if "items" in schema and isinstance(schema["items"], dict):
-            item_schema = schema["items"]
-            for idx, item in enumerate(instance):
-                errors.extend(validate_instance(item, item_schema, root, f"{path}[{idx}]"))
-
-    if isinstance(instance, dict):
-        for req_key in schema.get("required", ()):
-            if req_key not in instance:
-                errors.append(f"{path}: missing required property {req_key!r}")
-
-        props = schema.get("properties", {})
-        for key, prop_schema in props.items():
-            if key in instance:
-                errors.extend(validate_instance(instance[key], prop_schema, root, f"{path}.{key}"))
-
-        if "additionalProperties" in schema:
-            addl = schema["additionalProperties"]
-            for key, val in instance.items():
-                if key in props:
-                    continue
-                if addl is False:
-                    errors.append(f"{path}: unexpected additional property {key!r}")
-                elif isinstance(addl, dict):
-                    errors.extend(validate_instance(val, addl, root, f"{path}.{key}"))
-
-    if "oneOf" in schema:
-        branch_errors: list[list[str]] = [
-            validate_instance(instance, sub, root, path) for sub in schema["oneOf"]
-        ]
-        matched = sum(1 for errs in branch_errors if not errs)
-        if matched != 1:
-            errors.append(f"{path}: expected exactly 1 oneOf match, got {matched}")
-
-    return errors
-
-
-def _collect_refs(node: Any) -> list[str]:
-    refs: list[str] = []
-    if isinstance(node, dict):
-        if "$ref" in node and isinstance(node["$ref"], str):
-            refs.append(node["$ref"])
-        for val in node.values():
-            refs.extend(_collect_refs(val))
-    elif isinstance(node, list):
-        for item in node:
-            refs.extend(_collect_refs(item))
-    return refs
-
-
 def load_schema(filename: str) -> dict[str, Any]:
     path = SCHEMA_DIR / filename
     return json.loads(path.read_text(encoding="utf-8"))
@@ -188,7 +49,7 @@ def load_schema(filename: str) -> dict[str, Any]:
 
 class TestCastorSchemas(unittest.TestCase):
     @staticmethod
-    def _make_jsonschema_validator(schema: dict[str, Any]) -> Any:
+    def _make_validator(schema: dict[str, Any]) -> Any:
         checker = jsonschema.FormatChecker()
         checker.checks("date-time", ValueError)(
             lambda val: isinstance(val, str) and _is_valid_rfc3339_datetime(val)
@@ -196,20 +57,14 @@ class TestCastorSchemas(unittest.TestCase):
         return jsonschema.Draft202012Validator(schema, format_checker=checker)
 
     def assertValid(self, schema: dict[str, Any], payload: Any) -> None:
-        errors = validate_instance(payload, schema)
+        validator = self._make_validator(schema)
+        errors = [e.message for e in validator.iter_errors(payload)]
         self.assertEqual(errors, [], f"Expected valid payload, got errors: {errors}")
-        if jsonschema is not None:
-            validator = self._make_jsonschema_validator(schema)
-            js_errors = [e.message for e in validator.iter_errors(payload)]
-            self.assertEqual(js_errors, [], f"jsonschema reported errors: {js_errors}")
 
     def assertInvalid(self, schema: dict[str, Any], payload: Any) -> None:
-        errors = validate_instance(payload, schema)
+        validator = self._make_validator(schema)
+        errors = list(validator.iter_errors(payload))
         self.assertTrue(len(errors) > 0, f"Expected payload to fail validation: {payload!r}")
-        if jsonschema is not None:
-            validator = self._make_jsonschema_validator(schema)
-            js_errors = list(validator.iter_errors(payload))
-            self.assertTrue(len(js_errors) > 0, f"jsonschema unexpectedly accepted payload: {payload!r}")
 
     def test_all_schemas_are_well_formed_draft_2020_12(self) -> None:
         actual = sorted(p.name for p in SCHEMA_DIR.glob("*.schema.json"))
@@ -221,10 +76,7 @@ class TestCastorSchemas(unittest.TestCase):
             self.assertTrue(str(schema.get("$id", "")).startswith("https://castor.dev/schema/"), name)
             self.assertTrue(bool(schema.get("title")), name)
             self.assertTrue(bool(schema.get("description")), name)
-            for ref in _collect_refs(schema):
-                _resolve_ref(schema, ref)
-            if jsonschema is not None:
-                jsonschema.Draft202012Validator.check_schema(schema)
+            jsonschema.Draft202012Validator.check_schema(schema)
 
     def test_workspace_layout_v2_valid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")

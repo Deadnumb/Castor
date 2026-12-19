@@ -10,7 +10,7 @@
 
 namespace castor::core {
 
-// JSON persistence layer for runtime projects, sessions, events, and manifests.
+// JSON persistence layer for runtime sessions, events, and manifests.
 // All writes flow through AsyncFileWriter so disk fsync never stalls event loops.
 class RuntimeStore {
 public:
@@ -24,9 +24,6 @@ public:
     nlohmann::json loadJson(const std::filesystem::path &relativePath,
                             const nlohmann::json &fallback = nlohmann::json::object()) const;
     void saveJson(const std::filesystem::path &relativePath, const nlohmann::json &value);
-
-    nlohmann::json loadProjects() const;
-    void saveProjects(const nlohmann::json &projects);
 
     nlohmann::json loadSessions() const;
     void saveSessions(const nlohmann::json &sessions);

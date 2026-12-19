@@ -85,16 +85,6 @@ void RuntimeStore::saveJson(const std::filesystem::path &relativePath, const nlo
     m_writer.enqueue(fullPath, value.dump(2));
 }
 
-nlohmann::json RuntimeStore::loadProjects() const
-{
-    return loadJson("projects.json", nlohmann::json::array());
-}
-
-void RuntimeStore::saveProjects(const nlohmann::json &projects)
-{
-    saveJson("projects.json", projects);
-}
-
 nlohmann::json RuntimeStore::loadSessions() const
 {
     return loadJson("runtime-sessions.json", nlohmann::json::array());

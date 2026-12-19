@@ -16,7 +16,6 @@ match the pinned versions recorded in build/deps/.stamp.json.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import hashlib
 import json
 import os
@@ -116,74 +115,6 @@ def is_cached() -> bool:
     return current == expected_stamp()
 
 
-def _download_range_chunk(url: str, start: int, end: int) -> bytes:
-    expected_len = end - start + 1
-    last_err: Exception | None = None
-    for _ in range(3):
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"},
-            )
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = resp.read()
-            if len(data) == expected_len:
-                return data
-            last_err = RuntimeError(
-                f"Short range read for {url}: got {len(data)}, expected {expected_len}"
-            )
-        except Exception as exc:
-            last_err = exc
-    raise RuntimeError(f"Chunk {start}-{end} failed: {last_err}")
-
-
-def _probe_range_support(url: str) -> int:
-    try:
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"},
-        )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            if resp.status == 206:
-                cr = resp.headers.get("Content-Range", "")
-                if "/" in cr:
-                    total_str = cr.rsplit("/", 1)[-1].strip()
-                    if total_str.isdigit():
-                        return int(total_str)
-    except Exception:
-        pass
-    return 0
-
-
-def _try_parallel_download(url: str, tmp: Path, total_size: int, workers: int = 8) -> bool:
-    chunk_size = 2 * 1024 * 1024
-    ranges = [
-        (offset, min(offset + chunk_size - 1, total_size - 1))
-        for offset in range(0, total_size, chunk_size)
-    ]
-    with tmp.open("wb") as out:
-        out.truncate(total_size)
-    done_bytes = 0
-    next_pct = 20
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        future_map = {
-            pool.submit(_download_range_chunk, url, start, end): start
-            for start, end in ranges
-        }
-        with tmp.open("r+b") as out:
-            for fut in concurrent.futures.as_completed(future_map):
-                start = future_map[fut]
-                chunk = fut.result()
-                out.seek(start)
-                out.write(chunk)
-                done_bytes += len(chunk)
-                pct = int(done_bytes * 100 // total_size)
-                if pct >= next_pct:
-                    print(f"[deps]   {pct}% ({done_bytes // (1024 * 1024)}/{total_size // (1024 * 1024)} MB)", flush=True)
-                    next_pct = min(100, ((pct // 20) + 1) * 20)
-    return True
-
-
 def _verify_sha256(path: Path, expected_sha256: str) -> None:
     hasher = hashlib.sha256()
     with path.open("rb") as f:
@@ -203,34 +134,31 @@ def _download_with_curl(url: str, tmp: Path) -> bool:
     if not curl_bin:
         return False
 
-    for attempt in range(1, 6):
-        cmd = [
-            curl_bin,
-            "-fL",
-            "--http1.1",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "180",
-            "--speed-time",
-            "20",
-            "--speed-limit",
-            "1024",
-            "-A",
-            USER_AGENT,
-            "-C",
-            "-",
-            "-o",
-            str(tmp),
-            url,
-        ]
-        res = subprocess.run(cmd)
+    base_cmd = [
+        curl_bin,
+        "-fL",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--http1.1",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "180",
+        "-A",
+        USER_AGENT,
+    ]
+    res = subprocess.run([*base_cmd, "-C", "-", "-o", str(tmp), url])
+    if res.returncode == 0:
+        return True
+    # Exit 33 = HTTP server rejects byte-range resume; restart cleanly without -C -.
+    if res.returncode == 33:
+        tmp.unlink(missing_ok=True)
+        res = subprocess.run([*base_cmd, "-o", str(tmp), url])
         if res.returncode == 0:
             return True
-        # Exit 33 = HTTP server doesn't support byte ranges; restart cleanly without -C -.
-        if res.returncode == 33 and tmp.exists():
-            tmp.unlink(missing_ok=True)
-        print(f"[deps] curl attempt {attempt}/5 exited {res.returncode} for {url}", flush=True)
+    print(f"[deps] curl exited {res.returncode} for {url}", flush=True)
     return False
 
 
@@ -239,26 +167,10 @@ def download_file(url: str, dst: Path, expected_sha256: str | None = None) -> No
     tmp = dst.with_suffix(dst.suffix + ".part")
     print(f"[deps] downloading {url}", flush=True)
     try:
-        total_size = _probe_range_support(url)
-        downloaded = False
-        if total_size >= 2 * 1024 * 1024:
-            try:
-                downloaded = _try_parallel_download(url, tmp, total_size, workers=8)
-            except Exception as exc:
-                print(f"[deps] parallel range fallback: {exc}", flush=True)
-                downloaded = False
-
-        if not downloaded:
-            downloaded = _download_with_curl(url, tmp)
-
-        if not downloaded:
+        if not _download_with_curl(url, tmp):
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=30) as resp, tmp.open("wb") as out:
-                while True:
-                    chunk = resp.read(1024 * 256)
-                    if not chunk:
-                        break
-                    out.write(chunk)
+            with urllib.request.urlopen(req, timeout=60) as resp, tmp.open("wb") as out:
+                shutil.copyfileobj(resp, out, 1024 * 256)
 
         if expected_sha256:
             _verify_sha256(tmp, expected_sha256)

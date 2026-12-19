@@ -46,9 +46,8 @@ struct TextEdit {
 };
 
 /**
- * Incremental AST syntax highlighter powered by tree-sitter.
- * Embeds built-in grammars for mainstream languages and supports loading
- * external tree_sitter_<lang>() grammar DLLs at runtime.
+ * Incremental AST syntax highlighter powered by tree-sitter
+ * with statically linked grammars for built-in languages.
  */
 class TreeSitterHighlighter {
 public:
@@ -71,19 +70,8 @@ public:
     /** Returns the canonical IDs of all statically linked built-in grammars. */
     static std::vector<std::string> builtinLanguages();
 
-    /** Returns true if a built-in or dynamically loaded grammar is registered for lang. */
+    /** Returns true if a built-in grammar is registered for language. */
     static bool hasLanguage(std::string_view language);
-
-    /**
-     * Loads a dynamic grammar plugin DLL exporting `const TSLanguage *tree_sitter_<lang>()`.
-     * The module handle remains pinned for the process lifetime so active trees stay valid.
-     */
-    static bool loadGrammarPlugin(const std::string &langName,
-                                  const std::filesystem::path &dllPath,
-                                  std::string *errorOut = nullptr);
-
-    /** Scans dir for grammar DLLs (`tree-sitter-<lang>.dll`, `tree_sitter_<lang>.dll`, or `<lang>.dll`). */
-    static std::size_t registerPluginDirectory(const std::filesystem::path &dir);
 
     /** Parses a full UTF-8 source buffer using the requested language grammar. */
     bool parse(std::string_view langId, std::string_view utf8Source);

@@ -2,22 +2,9 @@
 
 #include <tree_sitter/api.h>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 #include <algorithm>
 #include <cctype>
-#include <cstring>
-#include <mutex>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -41,8 +28,6 @@ namespace castor::text {
 
 namespace {
 
-using LanguageFactory = const TSLanguage *(*)();
-
 std::string toLowerAscii(std::string_view input)
 {
     std::string out;
@@ -64,20 +49,6 @@ std::string trimAscii(std::string_view input)
         --end;
     }
     return std::string(input.substr(start, end - start));
-}
-
-struct PluginRegistry {
-    std::mutex mutex;
-    std::unordered_map<std::string, const TSLanguage *> languages;
-#ifdef _WIN32
-    std::vector<HMODULE> modules;
-#endif
-};
-
-PluginRegistry &pluginRegistry()
-{
-    static PluginRegistry reg;
-    return reg;
 }
 
 const TSLanguage *lookupBuiltinLanguage(std::string_view id)
@@ -104,13 +75,7 @@ const TSLanguage *resolveLanguage(std::string_view rawId)
     if (id.empty()) {
         return nullptr;
     }
-    if (const TSLanguage *builtin = lookupBuiltinLanguage(id)) {
-        return builtin;
-    }
-    auto &reg = pluginRegistry();
-    std::lock_guard<std::mutex> lock(reg.mutex);
-    const auto it = reg.languages.find(id);
-    return (it != reg.languages.end()) ? it->second : nullptr;
+    return lookupBuiltinLanguage(id);
 }
 
 bool isAtomicStringNode(std::string_view type)
@@ -539,19 +504,6 @@ void collectLineSpans(TSTreeCursor *cursor,
     }
 }
 
-std::string deriveLangFromPluginFilename(const std::filesystem::path &path)
-{
-    std::string stem = toLowerAscii(path.stem().string());
-    if (stem.starts_with("libtree-sitter-")) {
-        stem.erase(0, std::strlen("libtree-sitter-"));
-    } else if (stem.starts_with("tree-sitter-")) {
-        stem.erase(0, std::strlen("tree-sitter-"));
-    } else if (stem.starts_with("tree_sitter_")) {
-        stem.erase(0, std::strlen("tree_sitter_"));
-    }
-    return stem;
-}
-
 } // namespace
 
 TreeSitterHighlighter::TreeSitterHighlighter()
@@ -639,85 +591,6 @@ std::vector<std::string> TreeSitterHighlighter::builtinLanguages()
 bool TreeSitterHighlighter::hasLanguage(std::string_view language)
 {
     return resolveLanguage(language) != nullptr;
-}
-
-bool TreeSitterHighlighter::loadGrammarPlugin(const std::string &langName,
-                                              const std::filesystem::path &dllPath,
-                                              std::string *errorOut)
-{
-#ifdef _WIN32
-    const std::string normId = normalizeLanguage(langName);
-    if (normId.empty()) {
-        if (errorOut) *errorOut = "Language name must not be empty";
-        return false;
-    }
-
-    HMODULE mod = ::LoadLibraryW(dllPath.wstring().c_str());
-    if (!mod) {
-        if (errorOut) {
-            *errorOut = "LoadLibraryW failed (err=" + std::to_string(::GetLastError()) + ")";
-        }
-        return false;
-    }
-
-    std::string symName = "tree_sitter_" + normId;
-    std::replace(symName.begin(), symName.end(), '-', '_');
-    auto *factory = reinterpret_cast<LanguageFactory>(::GetProcAddress(mod, symName.c_str()));
-    if (!factory) {
-        ::FreeLibrary(mod);
-        if (errorOut) *errorOut = "Missing exported symbol: " + symName;
-        return false;
-    }
-
-    const TSLanguage *tsLang = factory();
-    if (!tsLang) {
-        ::FreeLibrary(mod);
-        if (errorOut) *errorOut = "Grammar factory returned null: " + symName;
-        return false;
-    }
-
-    const uint32_t abi = ts_language_abi_version(tsLang);
-    if (abi < TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION || abi > TREE_SITTER_LANGUAGE_VERSION) {
-        ::FreeLibrary(mod);
-        if (errorOut) {
-            *errorOut = "Incompatible grammar ABI version " + std::to_string(abi);
-        }
-        return false;
-    }
-
-    auto &reg = pluginRegistry();
-    std::lock_guard<std::mutex> lock(reg.mutex);
-    reg.modules.push_back(mod);
-    reg.languages[normId] = tsLang;
-    return true;
-#else
-    (void)langName;
-    (void)dllPath;
-    if (errorOut) *errorOut = "Dynamic DLL plugin loading is only supported on Windows";
-    return false;
-#endif
-}
-
-std::size_t TreeSitterHighlighter::registerPluginDirectory(const std::filesystem::path &dir)
-{
-    std::error_code ec;
-    if (!std::filesystem::is_directory(dir, ec)) {
-        return 0;
-    }
-    std::size_t loaded = 0;
-    for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (!entry.is_regular_file(ec)) {
-            continue;
-        }
-        if (toLowerAscii(entry.path().extension().string()) != ".dll") {
-            continue;
-        }
-        const std::string langName = deriveLangFromPluginFilename(entry.path());
-        if (!langName.empty() && loadGrammarPlugin(langName, entry.path(), nullptr)) {
-            ++loaded;
-        }
-    }
-    return loaded;
 }
 
 bool TreeSitterHighlighter::parse(std::string_view langId, std::string_view utf8Source)

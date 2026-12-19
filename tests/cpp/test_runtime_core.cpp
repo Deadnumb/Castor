@@ -363,73 +363,13 @@ bool testSchedulerRunBlocking()
 }
 
 #ifdef _WIN32
-class TestPipeClient {
-public:
-    ~TestPipeClient() { close(); }
-
-    bool connect(const std::string &pipeName)
-    {
-        const std::wstring wide(pipeName.begin(), pipeName.end());
-        for (int i = 0; i < 40; ++i) {
-            m_handle = CreateFileW(
-                wide.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (m_handle != INVALID_HANDLE_VALUE) {
-                return true;
-            }
-            const DWORD err = GetLastError();
-            if (err == ERROR_PIPE_BUSY) {
-                WaitNamedPipeW(wide.c_str(), 100);
-            } else {
-                std::this_thread::sleep_for(std::chrono::milliseconds(15));
-            }
-        }
-        return false;
-    }
-
-    bool writeAll(const std::vector<std::uint8_t> &bytes)
-    {
-        std::size_t off = 0;
-        while (off < bytes.size()) {
-            DWORD written = 0;
-            if (!WriteFile(m_handle, bytes.data() + off,
-                           static_cast<DWORD>(bytes.size() - off), &written, nullptr) || written == 0) {
-                return false;
-            }
-            off += written;
-        }
-        return true;
-    }
-
-    std::optional<castor::protocol::Frame> readFrame()
-    {
-        while (true) {
-            if (auto f = m_decoder.popFrame()) {
-                return f;
-            }
-            std::uint8_t buf[8192];
-            DWORD readBytes = 0;
-            if (!ReadFile(m_handle, buf, sizeof(buf), &readBytes, nullptr) || readBytes == 0) {
-                return std::nullopt;
-            }
-            m_decoder.feed(buf, readBytes);
-            if (m_decoder.hasError()) {
-                return std::nullopt;
-            }
-        }
-    }
-
-    void close()
-    {
-        if (m_handle != INVALID_HANDLE_VALUE) {
-            CloseHandle(m_handle);
-            m_handle = INVALID_HANDLE_VALUE;
-        }
-    }
-
-private:
-    HANDLE m_handle = INVALID_HANDLE_VALUE;
-    castor::protocol::FrameStreamDecoder m_decoder;
-};
+castor::protocol::Frame makeProtocolFrame(castor::protocol::FrameType type,
+                                          std::string_view payload) {
+    castor::protocol::Frame frame;
+    frame.type = type;
+    frame.payload.assign(payload.begin(), payload.end());
+    return frame;
+}
 #endif
 
 bool testIpcServerLivePipe()
@@ -472,38 +412,44 @@ bool testIpcServerLivePipe()
         auto run = [&]() -> bool {
             // 1. Wrong token must be rejected with FrameType::Error and closed.
             {
-                TestPipeClient bad;
-                RT_CHECK(bad.connect(pipeName));
+                castor::ipc::PipeEndpointConfig badCfg;
+                badCfg.pipePath = pipeName;
+                castor::ipc::WinPipeClient bad(badCfg);
+                std::string badErr;
+                bool timedOut = false;
+                RT_CHECK(bad.connect(badErr));
                 const nlohmann::json badHello = {{"version", 2}, {"token", "wrong-token"}};
-                RT_CHECK(bad.writeAll(castor::protocol::encodeJsonFrame(
-                    castor::protocol::FrameType::Hello, badHello.dump())));
-                const auto resp = bad.readFrame();
+                RT_CHECK(bad.sendFrame(
+                    makeProtocolFrame(castor::protocol::FrameType::Hello, badHello.dump()),
+                    badErr));
+                const auto resp = bad.recvFrame(5000, timedOut, badErr);
                 RT_CHECK(resp.has_value());
                 RT_CHECK(resp->type == castor::protocol::FrameType::Error);
-                const auto after = bad.readFrame();
-                RT_CHECK(!after.has_value());
+                const auto after = bad.recvFrame(5000, timedOut, badErr);
+                RT_CHECK(!after.has_value() && !timedOut);
             }
 
             // 2. Valid session end-to-end.
-            TestPipeClient cli;
-            RT_CHECK(cli.connect(pipeName));
+            castor::ipc::PipeEndpointConfig cliCfg;
+            cliCfg.pipePath = pipeName;
+            cliCfg.token = token;
+            castor::ipc::WinPipeClient cli(cliCfg);
+            std::string cliErr;
+            bool timedOut = false;
+            RT_CHECK(cli.connect(cliErr));
             const nlohmann::json hello = {{"version", 2}, {"token", token}};
-            RT_CHECK(cli.writeAll(castor::protocol::encodeJsonFrame(
-                castor::protocol::FrameType::Hello, hello.dump())));
-            const auto ack = cli.readFrame();
+            RT_CHECK(cli.sendFrame(
+                makeProtocolFrame(castor::protocol::FrameType::Hello, hello.dump()), cliErr));
+            const auto ack = cli.recvFrame(5000, timedOut, cliErr);
             RT_CHECK(ack.has_value() && ack->type == castor::protocol::FrameType::HelloAck);
             const auto ackJson = nlohmann::json::parse(ack->payloadAsString());
             RT_CHECK(ackJson["version"] == 2);
 
             // Ping / Pong
             const std::string pingPayload = "ping-body";
-            RT_CHECK(cli.writeAll(castor::protocol::encodeRawFrame(
-                castor::protocol::FrameType::Ping,
-                reinterpret_cast<const std::uint8_t *>(pingPayload.data()),
-                pingPayload.size(),
-                0,
-                castor::protocol::kFlagNone)));
-            const auto pong = cli.readFrame();
+            RT_CHECK(cli.sendFrame(
+                makeProtocolFrame(castor::protocol::FrameType::Ping, pingPayload), cliErr));
+            const auto pong = cli.recvFrame(5000, timedOut, cliErr);
             RT_CHECK(pong.has_value() && pong->type == castor::protocol::FrameType::Pong);
             RT_CHECK(pong->payloadAsString() == pingPayload);
 
@@ -511,11 +457,12 @@ bool testIpcServerLivePipe()
                                const std::string &overrideToken = {}) -> std::optional<nlohmann::json> {
                 nlohmann::json req = {{"id", id}, {"method", method}, {"params", params}};
                 if (!overrideToken.empty()) req["token"] = overrideToken;
-                if (!cli.writeAll(castor::protocol::encodeJsonFrame(
-                        castor::protocol::FrameType::RpcRequest, req.dump()))) {
+                if (!cli.sendFrame(
+                        makeProtocolFrame(castor::protocol::FrameType::RpcRequest, req.dump()),
+                        cliErr)) {
                     return std::nullopt;
                 }
-                const auto f = cli.readFrame();
+                const auto f = cli.recvFrame(5000, timedOut, cliErr);
                 if (!f.has_value() || f->type != castor::protocol::FrameType::RpcResponse) {
                     return std::nullopt;
                 }
@@ -555,8 +502,9 @@ bool testIpcServerLivePipe()
                 {"streamId", streamId},
                 {"subscribeTerminal", true},
             };
-            RT_CHECK(cli.writeAll(castor::protocol::encodeJsonFrame(
-                castor::protocol::FrameType::Subscribe, subPayload.dump())));
+            RT_CHECK(cli.sendFrame(
+                makeProtocolFrame(castor::protocol::FrameType::Subscribe, subPayload.dump()),
+                cliErr));
 
             // Round-trip sync ensures Subscribe has been processed on the server before pushing.
             const auto syncResp = rpcCall(6, "runtime.status", nlohmann::json::object());
@@ -569,7 +517,7 @@ bool testIpcServerLivePipe()
             bool gotEvent = false;
             bool gotTerminal = false;
             for (int i = 0; i < 4 && !(gotEvent && gotTerminal); ++i) {
-                const auto pushed = cli.readFrame();
+                const auto pushed = cli.recvFrame(5000, timedOut, cliErr);
                 RT_CHECK(pushed.has_value());
                 if (pushed->type == castor::protocol::FrameType::EventPush) {
                     const auto ev = nlohmann::json::parse(pushed->payloadAsString());
@@ -811,15 +759,19 @@ int runRuntimeCoreTests()
             auto run = [&]() -> bool {
                 // P0-1: Malformed Hello JSON types rejected cleanly, server stays alive.
                 {
-                    TestPipeClient bad;
-                    RT_CHECK(bad.connect(pipeName));
+                    castor::ipc::PipeEndpointConfig badCfg;
+                    badCfg.pipePath = pipeName;
+                    castor::ipc::WinPipeClient bad(badCfg);
+                    std::string badErr;
+                    bool timedOut = false;
+                    RT_CHECK(bad.connect(badErr));
                     const std::string badHello = R"({"version":"2","token":123})";
-                    RT_CHECK(bad.writeAll(castor::protocol::encodeJsonFrame(
-                        castor::protocol::FrameType::Hello, badHello)));
-                    const auto f = bad.readFrame();
+                    RT_CHECK(bad.sendFrame(
+                        makeProtocolFrame(castor::protocol::FrameType::Hello, badHello), badErr));
+                    const auto f = bad.recvFrame(5000, timedOut, badErr);
                     RT_CHECK(f.has_value() && f->type == castor::protocol::FrameType::Error);
-                    const auto closed = bad.readFrame();
-                    RT_CHECK(!closed.has_value());
+                    const auto closed = bad.recvFrame(5000, timedOut, badErr);
+                    RT_CHECK(!closed.has_value() && !timedOut);
                 }
 
                 // Root client confirms daemon survived malformed Hello.
