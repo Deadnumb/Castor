@@ -294,4 +294,10 @@ void AsyncFileWriter::workerLoop()
     }
 }
 
+AsyncFileWriter &sharedAsyncFileWriter()
+{
+    static AsyncFileWriter instance;
+    return instance;
+}
+
 } // namespace castor::core

@@ -8,6 +8,7 @@ Rectangle {
     id: docPane
     property string paneId: ""
     property string filePath: ""
+    property string zoomCategory: "markdown"
     property var docData: ({})
     color: Theme.centerBg
 

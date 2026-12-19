@@ -35,6 +35,7 @@ class IpcServer {
 public:
     using RpcHandler = std::function<nlohmann::json(const nlohmann::json &params, const std::string &callerToken)>;
     using StopHandler = std::function<void()>;
+    using TokenValidator = std::function<bool(std::string_view token)>;
 
     IpcServer(Scheduler &scheduler,
               SessionRegistry &sessions,
@@ -50,6 +51,9 @@ public:
 
     // Invoked after a `runtime.stop` RPC response has finished writing over the pipe.
     void setStopHandler(StopHandler handler);
+
+    // Optional validator admitting scoped non-root tokens (e.g., depth-1 child orchestration tokens).
+    void setExtraTokenValidator(TokenValidator validator);
 
     bool start(std::string &errorOut);
     void stop();
@@ -73,6 +77,7 @@ private:
         asio::steady_timer writeSignal;
         std::deque<PendingWrite> writeQueue;
         bool authenticated = false;
+        bool isRootToken = false;
         std::string authToken;
         std::atomic<bool> closed{false};
 
@@ -99,7 +104,9 @@ private:
                       bool stopServerAfter = false);
     void closeConnection(const std::shared_ptr<ConnectionState> &state);
 
-    asio::awaitable<RpcOutcome> dispatchRpc(const nlohmann::json &req, const std::string &defaultToken);
+    asio::awaitable<RpcOutcome> dispatchRpc(const nlohmann::json &req,
+                                            const std::string &defaultToken,
+                                            bool isRootToken);
     asio::awaitable<nlohmann::json> dispatchBuiltinRpc(const std::string &method,
                                                        const nlohmann::json &params,
                                                        bool &outTriggerStop);
@@ -123,6 +130,7 @@ private:
     std::map<std::string, RpcHandler> m_customHandlers;
     std::map<std::uint64_t, std::shared_ptr<ConnectionState>> m_connections;
     StopHandler m_stopHandler;
+    TokenValidator m_extraTokenValidator;
 };
 
 } // namespace castor::runtime

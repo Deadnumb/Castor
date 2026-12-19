@@ -1,6 +1,7 @@
 #include "project_store.h"
 
 #include "core/git/git_client.h"
+#include "core/storage/async_writer.h"
 #include "core/text/markdown_renderer.h"
 
 #include <QDateTime>
@@ -10,7 +11,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
@@ -19,6 +19,7 @@
 #include <QUuid>
 #include <QtGlobal>
 #include <cstdint>
+#include <filesystem>
 
 namespace {
 
@@ -137,6 +138,11 @@ ProjectStore::ProjectStore(const QString &dataDir, QObject *parent)
     : QObject(parent)
     , m_dataDir(dataDir)
 {
+}
+
+ProjectStore::~ProjectStore()
+{
+    castor::core::sharedAsyncFileWriter().flush();
 }
 
 QString ProjectStore::baseDataDir() const
@@ -273,11 +279,11 @@ void ProjectStore::save() const
     root.insert(QStringLiteral("nextSessionNum"), m_nextSessionNum);
     root.insert(QStringLiteral("projects"), persistedProjects);
 
-    QSaveFile f(path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-        f.commit();
-    }
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    const std::filesystem::path targetPath(path.toStdWString());
+    castor::core::sharedAsyncFileWriter().enqueue(
+        targetPath,
+        std::string_view(payload.constData(), static_cast<std::size_t>(payload.size())));
 }
 
 void ProjectStore::setActiveProjectName(const QString &name)

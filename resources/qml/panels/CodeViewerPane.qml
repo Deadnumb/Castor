@@ -10,9 +10,10 @@ Rectangle {
     id: viewer
     property string paneId: ""
     property string filePath: ""
-    property real codeScale: 1.0
+    property string zoomCategory: "code"
+    property real codeScale: Theme.codeScale
 
-    readonly property int codePixelSize: Math.max(9, Math.round(Theme.fontCode * codeScale))
+    readonly property int codePixelSize: Theme.codeFontSize
     readonly property int lineHeightPx: Math.max(15, Math.round(codePixelSize * 1.55))
     readonly property string monoFont: "Cascadia Mono"
     readonly property int gutterWidth: Math.ceil(gutterMetrics.width) + Math.round(22 * Theme.uiScale)
@@ -28,15 +29,15 @@ Rectangle {
     function applyThemePalette() {
         codeDoc.setPalette({
             text: Theme.codeText.toString(),
-            keyword: Theme.calloutImportantAccent.toString(),
-            type: Theme.calloutNoteAccent.toString(),
-            string: Theme.calloutTipAccent.toString(),
-            number: Theme.calloutWarningAccent.toString(),
-            comment: Theme.textMuted.toString(),
-            function: Theme.accent.toString(),
-            operator: Theme.calloutDangerAccent.toString(),
-            property: Theme.calloutNoteAccent.toString(),
-            constant: Theme.calloutWarningAccent.toString(),
+            keyword: Theme.syntaxKeyword.toString(),
+            type: Theme.syntaxType.toString(),
+            string: Theme.syntaxString.toString(),
+            number: Theme.syntaxNumber.toString(),
+            comment: Theme.syntaxComment.toString(),
+            function: Theme.syntaxFunction.toString(),
+            operator: Theme.syntaxOperator.toString(),
+            property: Theme.syntaxProperty.toString(),
+            constant: Theme.syntaxNumber.toString(),
             punctuation: Theme.textSecondary.toString()
         })
     }
@@ -249,12 +250,12 @@ Rectangle {
 
                     width: Math.max(codeList.width, codeTextItem.implicitWidth + viewer.gutterWidth + Math.round(28 * Theme.uiScale))
                     height: viewer.lineHeightPx
-                    color: codeRow.isHighlightedLine ? Theme.accentSelection : "transparent"
+                    color: codeRow.isHighlightedLine ? Theme.lineHighlightBg : "transparent"
 
                     Rectangle {
                         width: viewer.gutterWidth
                         height: parent.height
-                        color: Theme.centerSubtleBg
+                        color: Theme.gutterBg
 
                         Text {
                             anchors.right: parent.right
@@ -263,7 +264,7 @@ Rectangle {
                             text: codeRow.lineNumber
                             font.family: viewer.monoFont
                             font.pixelSize: viewer.codePixelSize
-                            color: codeRow.isHighlightedLine ? Theme.accent : Theme.textMuted
+                            color: codeRow.isHighlightedLine ? Theme.accent : Theme.gutterText
                             renderType: Text.NativeRendering
                         }
 
@@ -306,23 +307,6 @@ Rectangle {
                         selectByMouse: true
                         renderType: Text.NativeRendering
                         onTextEdited: codeDoc.setLineText(codeRow.index, text)
-                    }
-                }
-            }
-
-            // Ctrl+Wheel adjusts codeScale locally without intercepting normal list scrolling.
-            MouseArea {
-                objectName: "code_viewer_zoom_area"
-                Accessible.name: "Code Viewer Zoom Area"
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                onWheel: function(wheel) {
-                    if (wheel.modifiers & Qt.ControlModifier) {
-                        const delta = wheel.angleDelta.y > 0 ? 0.1 : -0.1
-                        viewer.codeScale = Math.max(0.6, Math.min(2.5, viewer.codeScale + delta))
-                        wheel.accepted = true
-                    } else {
-                        wheel.accepted = false
                     }
                 }
             }

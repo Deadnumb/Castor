@@ -1,15 +1,86 @@
 #include "agent_bridge.h"
 
-#include "core/text/markdown_renderer.h"
+#include "core/protocol/protocol_v2.h"
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
+#include "core/text/markdown_renderer.h"
+#include "platform/ipc/win_pipe_client.h"
 #include "runtime/agent_runtime.h"
 
 #include <QClipboard>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QStandardPaths>
+#include <chrono>
+#include <thread>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+QString runtimeManifestPath(const QString &dataDir, const QString &instance)
+{
+    QString base = dataDir;
+    if (base.isEmpty()) {
+        base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+        if (!base.isEmpty()) {
+            base = QDir(base).filePath(QStringLiteral("Castor"));
+        }
+    }
+    return QDir(base).filePath(QStringLiteral("runtime-%1.json").arg(instance));
+}
+
+bool loadManifestEndpoint(const QString &manifestPath, std::string &pipeOut, std::string &tokenOut)
+{
+    QFile f(manifestPath);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return false;
+    const QJsonObject obj = doc.object();
+    const QString pipe = obj.value(QStringLiteral("pipe")).toString();
+    const QString token = obj.value(QStringLiteral("token")).toString();
+    if (pipe.isEmpty() || token.isEmpty()) return false;
+    pipeOut = pipe.toStdString();
+    tokenOut = token.toStdString();
+    return true;
+}
+
+bool probeRuntimeStatus(const std::string &pipe, const std::string &token, int &pidOut)
+{
+    castor::ipc::PipeEndpointConfig cfg;
+    cfg.pipePath = pipe;
+    cfg.token = token;
+    cfg.connectTimeoutMs = 500;
+    castor::ipc::WinPipeClient client(cfg);
+    std::string err;
+    if (!client.connect(err) || !client.hello("castor-shell", err, 1000)) {
+        return false;
+    }
+    const auto res = client.rpcCall("runtime.status", nlohmann::json::object(), 1500);
+    if (!res.ok) return false;
+    pidOut = res.result.value("pid", 0);
+    return true;
+}
+
+} // namespace
 
 AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     : QObject(parent)
+    , m_dataDir(dataDir)
     , m_projectStore(std::make_unique<ProjectStore>(dataDir))
     , m_sessionStore(std::make_unique<SessionStore>(dataDir))
     , m_runtime(std::make_unique<AgentRuntime>(m_projectStore.get(), m_sessionStore.get()))
@@ -159,3 +230,98 @@ void AgentBridge::copyToClipboard(const QString &text) const
 
 void AgentBridge::sendUserMessage(const QString &prompt) { m_runtime->sendUserMessage(prompt); }
 void AgentBridge::stopStreaming() { m_runtime->stopStreaming(); }
+
+bool AgentBridge::ensureRuntimeDaemon()
+{
+    const QString instance = m_dataDir.isEmpty() ? QStringLiteral("default") : QStringLiteral("sandbox");
+    const QString manifestPath = runtimeManifestPath(m_dataDir, instance);
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString dataDirCopy = m_dataDir;
+
+    QPointer<AgentBridge> self(this);
+    std::thread([self, instance, manifestPath, appDir, dataDirCopy]() {
+        std::string pipe;
+        std::string token;
+        int pid = 0;
+        bool connected = false;
+
+        if (loadManifestEndpoint(manifestPath, pipe, token) && probeRuntimeStatus(pipe, token, pid)) {
+            connected = true;
+        } else {
+#ifdef Q_OS_WIN
+            const QString runtimeExe = QDir(appDir).filePath(QStringLiteral("castor-runtime.exe"));
+            if (QFileInfo::exists(runtimeExe)) {
+                QString cmdLine = QStringLiteral("\"%1\" --instance \"%2\"").arg(runtimeExe, instance);
+                if (!dataDirCopy.isEmpty()) {
+                    cmdLine += QStringLiteral(" --data-dir \"%1\"").arg(dataDirCopy);
+                }
+                std::wstring wideCmd = cmdLine.toStdWString();
+                STARTUPINFOW si{};
+                si.cb = sizeof(si);
+                PROCESS_INFORMATION pi{};
+                if (CreateProcessW(
+                        nullptr,
+                        wideCmd.data(),
+                        nullptr,
+                        nullptr,
+                        FALSE,
+                        DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                        nullptr,
+                        nullptr,
+                        &si,
+                        &pi)) {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    for (int attempt = 0; attempt < 25; ++attempt) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                        if (loadManifestEndpoint(manifestPath, pipe, token)
+                            && probeRuntimeStatus(pipe, token, pid)) {
+                            connected = true;
+                            break;
+                        }
+                    }
+                }
+            }
+#endif
+        }
+
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, connected, pid]() {
+            if (!self) return;
+            if (self->m_runtimeConnected != connected || self->m_runtimePid != pid) {
+                self->m_runtimeConnected = connected;
+                self->m_runtimePid = pid;
+                emit self->runtimeStateChanged();
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+    return true;
+}
+
+bool AgentBridge::stopBackgroundRuntime()
+{
+    const QString instance = m_dataDir.isEmpty() ? QStringLiteral("default") : QStringLiteral("sandbox");
+    const QString manifestPath = runtimeManifestPath(m_dataDir, instance);
+    std::string pipe;
+    std::string token;
+    if (!loadManifestEndpoint(manifestPath, pipe, token)) {
+        return false;
+    }
+
+    castor::ipc::PipeEndpointConfig cfg;
+    cfg.pipePath = pipe;
+    cfg.token = token;
+    cfg.connectTimeoutMs = 800;
+    castor::ipc::WinPipeClient client(cfg);
+    std::string err;
+    if (!client.connect(err) || !client.hello("castor-shell", err, 1000)) {
+        return false;
+    }
+    const auto res = client.rpcCall("runtime.stop", nlohmann::json::object(), 2000);
+    if (res.ok) {
+        m_runtimeConnected = false;
+        m_runtimePid = 0;
+        emit runtimeStateChanged();
+    }
+    return res.ok;
+}

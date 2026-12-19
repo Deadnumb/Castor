@@ -142,6 +142,12 @@ void Orchestrator::registerRootToken(std::string token, std::string ownerTaskId)
     };
 }
 
+bool Orchestrator::hasToken(std::string_view token) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return authenticateLocked(token).has_value();
+}
+
 bool Orchestrator::constantTimeEquals(std::string_view a, std::string_view b) noexcept
 {
     if (a.size() != b.size()) return false;

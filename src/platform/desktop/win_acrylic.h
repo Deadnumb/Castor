@@ -51,6 +51,7 @@ signals:
     void windowActiveChanged();
     void memoryTextChanged();
     void zoomRequested(int steps);
+    void scopedWheelZoomRequested(int steps, qreal x, qreal y);
     void trayRestoreRequested();
     void trayQuitRuntimeRequested();
 
@@ -77,4 +78,5 @@ private:
     void *m_trayIcon = nullptr;
     QTimer m_zoomCoalesceTimer;
     int m_pendingZoomSteps = 0;
+    QPointF m_pendingZoomPos;
 };

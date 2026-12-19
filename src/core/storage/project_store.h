@@ -24,16 +24,16 @@ struct ProjectSessionInfo {
  * Local project registry, workspace file browser, document loader, and
  * lightweight native Git repository inspector.
  *
- * Persists registered workspaces to `<dataDir>/projects.json` (schema v1),
- * inspects `.git/HEAD` and `.git/worktrees/` directly, runs bounded read-only
- * Git status/log commands via QProcess for the active repository, and exposes
- * file-tree browsing and Markdown/source document loading using QtCore.
+ * Persists registered workspaces to `<dataDir>/projects.json` (schema v1)
+ * via AsyncFileWriter, inspects Git status/worktrees/commits in-process via
+ * libgit2, and exposes file-tree browsing and Markdown/source document loading.
  */
 class ProjectStore : public QObject {
     Q_OBJECT
 
 public:
     explicit ProjectStore(const QString &dataDir = QString(), QObject *parent = nullptr);
+    ~ProjectStore() override;
 
     QString baseDataDir() const;
     QString projectsStorePath() const;

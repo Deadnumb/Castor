@@ -37,6 +37,8 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QString gitBranch READ gitBranch NOTIFY gitChanged)
     Q_PROPERTY(QVariantList gitChangedFiles READ gitChangedFiles NOTIFY gitChanged)
     Q_PROPERTY(QVariantList gitCommits READ gitCommits NOTIFY gitChanged)
+    Q_PROPERTY(bool runtimeConnected READ runtimeConnected NOTIFY runtimeStateChanged)
+    Q_PROPERTY(int runtimePid READ runtimePid NOTIFY runtimeStateChanged)
 
 public:
     explicit AgentBridge(const QString &dataDir = QString(), QObject *parent = nullptr);
@@ -70,6 +72,8 @@ public:
     QString gitBranch() const;
     QVariantList gitChangedFiles() const;
     QVariantList gitCommits() const;
+    bool runtimeConnected() const { return m_runtimeConnected; }
+    int runtimePid() const { return m_runtimePid; }
 
     // Workspace and session management
     Q_INVOKABLE QString openProjectFolder(const QString &folderPath);
@@ -93,9 +97,11 @@ public:
     Q_INVOKABLE QVariantList renderMarkdownBlocks(const QString &markdown) const;
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
 
-    // Agent turn control
+    // Agent turn control and headless runtime daemon bridge
     Q_INVOKABLE void sendUserMessage(const QString &prompt);
     Q_INVOKABLE void stopStreaming();
+    Q_INVOKABLE bool ensureRuntimeDaemon();
+    Q_INVOKABLE bool stopBackgroundRuntime();
 
 signals:
     void workspaceChanged();
@@ -107,8 +113,10 @@ signals:
     void darkModeChanged();
     void streamingChanged();
     void messagesChanged();
+    void runtimeStateChanged();
 
 private:
+    QString m_dataDir;
     std::unique_ptr<ProjectStore> m_projectStore;
     std::unique_ptr<SessionStore> m_sessionStore;
     std::unique_ptr<AgentRuntime> m_runtime;
@@ -116,4 +124,6 @@ private:
     QString m_lastStreamingSessionId;
     bool m_wasStreaming = false;
     bool m_darkMode = false;
+    bool m_runtimeConnected = false;
+    int m_runtimePid = 0;
 };

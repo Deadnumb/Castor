@@ -79,8 +79,10 @@ WinAcrylicController::WinAcrylicController(QObject *parent)
     m_zoomCoalesceTimer.setInterval(16);
     connect(&m_zoomCoalesceTimer, &QTimer::timeout, this, [this]() {
         const int steps = m_pendingZoomSteps;
+        const QPointF pos = m_pendingZoomPos;
         m_pendingZoomSteps = 0;
         if (steps != 0) {
+            emit scopedWheelZoomRequested(steps, pos.x(), pos.y());
             emit zoomRequested(steps);
         }
     });
@@ -294,6 +296,7 @@ bool WinAcrylicController::eventFilter(QObject *watched, QEvent *event)
             const int dy = we->angleDelta().y();
             if (dy != 0) {
                 m_pendingZoomSteps += (dy > 0 ? 1 : -1);
+                m_pendingZoomPos = we->position();
                 if (!m_zoomCoalesceTimer.isActive()) {
                     m_zoomCoalesceTimer.start();
                 }

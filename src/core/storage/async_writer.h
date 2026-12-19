@@ -67,4 +67,7 @@ private:
     std::thread m_worker;
 };
 
+// Returns the process-wide serial AsyncFileWriter shared by desktop UI stores.
+AsyncFileWriter &sharedAsyncFileWriter();
+
 } // namespace castor::core

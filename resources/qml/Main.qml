@@ -60,10 +60,52 @@ Window {
         Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
                               ? layoutStore.terminalTheme : "dark"
         Theme.uiScale = layoutStore.uiScale
+        Theme.terminalScale = layoutStore.terminalScale
+        Theme.chatScale = layoutStore.chatScale
+        Theme.markdownScale = layoutStore.markdownScale
+        Theme.codeScale = layoutStore.codeScale
+        Theme.sidebarScale = layoutStore.sidebarScale
         Theme.uiFont = layoutStore.resolvedUiFont
         Theme.windowActive = acrylic.windowActive
         acrylic.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
+    }
+
+    function isMarkdownFilePath(filePath) {
+        if (!filePath) return false
+        const lower = String(filePath).toLowerCase()
+        return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx")
+    }
+
+    function handleScopedWheelZoom(steps, wx, wy) {
+        if (steps === 0) return
+        if (sidebar.visible) {
+            const ls = windowRoot.mapToItem(sidebar, wx, wy)
+            if (ls.x >= 0 && ls.x <= sidebar.width && ls.y >= 0 && ls.y <= sidebar.height) {
+                layoutStore.adjustCategoryZoom("sidebar", steps)
+                return
+            }
+        }
+        if (rightSidebar.visible) {
+            const rs = windowRoot.mapToItem(rightSidebar, wx, wy)
+            if (rs.x >= 0 && rs.x <= rightSidebar.width && rs.y >= 0 && rs.y <= rightSidebar.height) {
+                layoutStore.adjustCategoryZoom("sidebar", steps)
+                return
+            }
+        }
+        for (const tid in livePanes) {
+            const pane = livePanes[tid]
+            if (!pane || !pane.visible) continue
+            const pt = windowRoot.mapToItem(pane, wx, wy)
+            if (pt.x >= 0 && pt.x <= pane.width && pt.y >= 0 && pt.y <= pane.height) {
+                const cat = pane.zoomCategory || ""
+                if (cat.length > 0) {
+                    layoutStore.adjustCategoryZoom(cat, steps)
+                    return
+                }
+            }
+        }
+        layoutStore.adjustZoom(steps)
     }
 
     function toggleZenMode() {
@@ -152,13 +194,16 @@ Window {
             validIds[tid] = true
             if (!livePanes[tid]) {
                 let comp = chatPaneComp
-                let props = { paneId: tid, sessionId: meta.sessionId || "" }
+                let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat" }
                 if (meta.kind === "terminal") {
                     comp = termPaneComp
-                    props = { paneId: tid, projectPath: meta.projectPath || "" }
-                } else if (meta.kind === "file" || meta.kind === "markdown") {
+                    props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal" }
+                } else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) {
                     comp = filePaneComp
-                    props = { paneId: tid, filePath: meta.filePath || "" }
+                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown" }
+                } else if (meta.kind === "file") {
+                    comp = codePaneComp
+                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code" }
                 }
                 const initGid = layoutStore.groupIdForTab(tid)
                 const initEntry = initGid ? groupRegistry[initGid] : null
@@ -361,6 +406,13 @@ Window {
             Theme.uiScale = layoutStore.uiScale
             mainWindow.schedulePaneSync()
         }
+        function onCategoryScalesChanged() {
+            Theme.terminalScale = layoutStore.terminalScale
+            Theme.chatScale = layoutStore.chatScale
+            Theme.markdownScale = layoutStore.markdownScale
+            Theme.codeScale = layoutStore.codeScale
+            Theme.sidebarScale = layoutStore.sidebarScale
+        }
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
@@ -369,6 +421,7 @@ Window {
     Connections {
         target: acrylic
         function onWindowActiveChanged() { Theme.windowActive = acrylic.windowActive }
+        function onScopedWheelZoomRequested(steps, x, y) { mainWindow.handleScopedWheelZoom(steps, x, y) }
     }
 
     Connections {
@@ -389,6 +442,7 @@ Window {
     Component { id: termPaneComp; TerminalPane {} }
     Component { id: chatPaneComp; AgentChatPane {} }
     Component { id: filePaneComp; MarkdownPane {} }
+    Component { id: codePaneComp; CodeViewerPane {} }
 
     Component {
         id: splitHandleComp

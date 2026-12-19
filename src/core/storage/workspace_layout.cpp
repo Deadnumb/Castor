@@ -1,5 +1,7 @@
 #include "workspace_layout.h"
 
+#include "core/storage/async_writer.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,10 +10,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 namespace {
 
@@ -137,6 +139,7 @@ WorkspaceLayoutStore::~WorkspaceLayoutStore()
         m_saveTimer.stop();
         saveNow();
     }
+    castor::core::sharedAsyncFileWriter().flush();
 }
 
 void WorkspaceLayoutStore::scheduleSave()
@@ -230,11 +233,11 @@ void WorkspaceLayoutStore::saveNow()
     obj.insert(QStringLiteral("rootNode"), QJsonObject::fromVariantMap(m_rootNode));
     obj.insert(QStringLiteral("allTabs"), QJsonArray::fromVariantList(m_allTabs));
 
-    QSaveFile f(path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-        f.commit();
-    }
+    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    const std::filesystem::path targetPath(path.toStdWString());
+    castor::core::sharedAsyncFileWriter().enqueue(
+        targetPath,
+        std::string_view(payload.constData(), static_cast<std::size_t>(payload.size())));
 }
 
 void WorkspaceLayoutStore::setSkin(const QString &skin)

@@ -11,12 +11,10 @@ struct GitStatusSnapshot {
 };
 
 /**
- * Lightweight native Git repository reader and commit helper using QtCore.
+ * In-process native Git repository inspector and commit helper backed by libgit2.
  *
- * Inspects `.git/HEAD` and `.git/worktrees/` directly without spawning child
- * processes, and runs bounded `QProcess` invocations with `GIT_TERMINAL_PROMPT=0`
- * and explicit argument lists (zero shell interpolation) for status, commit
- * history, and commits.
+ * Performs local branch, worktree, status, diff, commit history, and commit
+ * operations directly inside the process without spawning git subprocesses.
  */
 class GitClient {
 public:
@@ -24,5 +22,6 @@ public:
     static QString readBranchDirect(const QString &repoPath);
     static QVariantList readWorktreesDirect(const QString &repoPath, const QString &mainBranch);
     static GitStatusSnapshot readStatusAndLog(const QString &repoPath, int maxCommits = 15);
+    static QString readDiff(const QString &repoPath, bool staged = false, const QString &relPath = QString());
     static QString commitAllChanges(const QString &repoPath, const QString &message);
 };

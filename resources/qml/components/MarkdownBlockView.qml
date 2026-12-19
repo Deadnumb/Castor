@@ -11,6 +11,11 @@ Item {
     property var block: null
     property int blockIndex: 0
     property bool compact: false
+    readonly property real categoryScale: compact ? Theme.chatScale : Theme.markdownScale
+
+    function sf(px) {
+        return Math.max(9, Math.round(px * categoryScale))
+    }
 
     readonly property string kind: (block && block.kind) ? String(block.kind) : "paragraph"
     readonly property bool hasStructuredTable: kind === "table" && Boolean(
@@ -87,7 +92,7 @@ Item {
         const colCount = colUnits ? colUnits.length : 0
         if (colCount <= 0) return []
 
-        const charPx = Theme.fontSm * 0.62
+        const charPx = root.sf(Theme.fontSm) * 0.62
         const cellPad = Math.round(24 * Theme.uiScale)
         const minColW = Math.round(76 * Theme.uiScale)
         const maxColW = Math.round(320 * Theme.uiScale)
@@ -200,10 +205,10 @@ Item {
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.uiFont
                     font.pixelSize: {
-                        if (headingBlock.level === 1) return Theme.fontH1
-                        if (headingBlock.level === 2) return Theme.fontH2
-                        if (headingBlock.level === 3) return Theme.fontH3
-                        return Theme.fontH4
+                        if (headingBlock.level === 1) return root.sf(Theme.fontH1)
+                        if (headingBlock.level === 2) return root.sf(Theme.fontH2)
+                        if (headingBlock.level === 3) return root.sf(Theme.fontH3)
+                        return root.sf(Theme.fontH4)
                     }
                     font.weight: {
                         if (headingBlock.level === 1) return Font.Bold
@@ -239,7 +244,7 @@ Item {
             selectionColor: Theme.accentSelection
             selectedTextColor: Theme.textPrimary
             font.family: Theme.uiFont
-            font.pixelSize: Theme.fontMd
+            font.pixelSize: root.sf(Theme.fontMd)
             font.weight: Font.Normal
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
@@ -331,7 +336,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
                         font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontSm
+                        font.pixelSize: root.sf(Theme.fontSm)
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
                     }
@@ -346,7 +351,7 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontXs
+                    font.pixelSize: root.sf(Theme.fontXs)
                     color: Theme.textMuted
                     renderType: Text.NativeRendering
                 }
@@ -397,7 +402,7 @@ Item {
                     Layout.fillWidth: true
                     text: quoteCard.calloutTitle
                     font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontSm
+                    font.pixelSize: root.sf(Theme.fontSm)
                     font.weight: Font.DemiBold
                     color: quoteCard.accentColor
                     renderType: Text.NativeRendering
@@ -414,7 +419,7 @@ Item {
                     textFormat: TextEdit.RichText
                     text: bodyHtml
                     font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontMd
+                    font.pixelSize: root.sf(Theme.fontMd)
                     color: Theme.textSecondary
                     selectionColor: Theme.accentSelection
                     selectedTextColor: Theme.textPrimary
@@ -511,7 +516,7 @@ Item {
                                         horizontalAlignment: root.textAlignFor(tableCard.alignments, hCellItem.index)
                                         text: String(hCellItem.modelData || "")
                                         font.family: Theme.uiFont
-                                        font.pixelSize: Theme.fontSm
+                                        font.pixelSize: root.sf(Theme.fontSm)
                                         font.weight: Font.DemiBold
                                         color: Theme.textPrimary
                                         renderType: Text.NativeRendering
@@ -565,7 +570,7 @@ Item {
                                             horizontalAlignment: root.textAlignFor(tableCard.alignments, bCellItem.index)
                                             text: String(bCellItem.modelData || "")
                                             font.family: Theme.uiFont
-                                            font.pixelSize: Theme.fontSm
+                                            font.pixelSize: root.sf(Theme.fontSm)
                                             color: Theme.textPrimary
                                             renderType: Text.NativeRendering
                                             onLinkActivated: function(link) { root.openSafeLink(link) }
@@ -612,7 +617,7 @@ Item {
             FontMetrics {
                 id: diffFontMetrics
                 font.family: terminalPrefs.fontFamily
-                font.pixelSize: Theme.fontCode
+                font.pixelSize: root.sf(Theme.fontCode)
             }
 
             Timer {
@@ -640,7 +645,7 @@ Item {
                         Text {
                             text: (root.block && root.block.language) || "diff"
                             font.family: terminalPrefs.fontFamily
-                            font.pixelSize: Theme.fontXs
+                            font.pixelSize: root.sf(Theme.fontXs)
                             font.weight: Font.Medium
                             color: Theme.textSecondary
                             renderType: Text.NativeRendering
@@ -650,7 +655,7 @@ Item {
                             visible: diffCard.addedCount > 0
                             text: "+" + diffCard.addedCount
                             font.family: terminalPrefs.fontFamily
-                            font.pixelSize: Theme.fontXs
+                            font.pixelSize: root.sf(Theme.fontXs)
                             font.weight: Font.Medium
                             color: Theme.diffAddFg
                             renderType: Text.NativeRendering
@@ -660,7 +665,7 @@ Item {
                             visible: diffCard.removedCount > 0
                             text: "-" + diffCard.removedCount
                             font.family: terminalPrefs.fontFamily
-                            font.pixelSize: Theme.fontXs
+                            font.pixelSize: root.sf(Theme.fontXs)
                             font.weight: Font.Medium
                             color: Theme.diffDelFg
                             renderType: Text.NativeRendering
@@ -735,7 +740,7 @@ Item {
                                     textFormat: Text.PlainText
                                     text: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
                                     font.family: terminalPrefs.fontFamily
-                                    font.pixelSize: Theme.fontCode
+                                    font.pixelSize: root.sf(Theme.fontCode)
                                     color: {
                                         if (diffRow.rowType === "add") return Theme.diffAddFg
                                         if (diffRow.rowType === "del") return Theme.diffDelFg
@@ -791,7 +796,7 @@ Item {
                         Text {
                             text: (root.block && root.block.language) || "text"
                             font.family: terminalPrefs.fontFamily
-                            font.pixelSize: Theme.fontXs
+                            font.pixelSize: root.sf(Theme.fontXs)
                             font.weight: Font.Medium
                             color: Theme.textSecondary
                             renderType: Text.NativeRendering
@@ -844,7 +849,7 @@ Item {
                         textFormat: TextEdit.RichText
                         text: "<pre style=\"margin:0;white-space:pre;line-height:150%;\">" + ((root.block && root.block.html) || "") + "</pre>"
                         font.family: terminalPrefs.fontFamily
-                        font.pixelSize: Theme.fontCode
+                        font.pixelSize: root.sf(Theme.fontCode)
                         color: Theme.codeText
                         selectionColor: Theme.accentSelection
                         selectedTextColor: Theme.textPrimary

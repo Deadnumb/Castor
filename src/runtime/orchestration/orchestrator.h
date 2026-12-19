@@ -151,6 +151,9 @@ public:
     // Registers an additional root capability token (e.g., the IPC daemon manifest token).
     void registerRootToken(std::string token, std::string ownerTaskId = "root");
 
+    // Constant-time check whether a capability token (root or scoped child) is recognized.
+    bool hasToken(std::string_view token) const;
+
     // Spawns a child task under a root caller. Any caller with depth >= 1 or !canSpawn
     // is rejected with ERR_MAX_DEPTH_EXCEEDED regardless of prompt contents.
     SpawnResult spawn(std::string_view callerToken, const SpawnRequest &request);

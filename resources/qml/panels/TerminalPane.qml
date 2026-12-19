@@ -6,6 +6,7 @@ Rectangle {
     id: root
     property string paneId: "term_primary_0"
     property string projectPath: ""
+    property string zoomCategory: "terminal"
     signal titleUpdated(string newTitle)
 
     color: Theme.terminalSurfaceBg
@@ -18,6 +19,7 @@ Rectangle {
         shellCommand: terminalPrefs.shellCommand
         fontFamily: terminalPrefs.fontFamily
         fontSize: Math.max(9, Math.round(terminalPrefs.fontSizePx * Theme.uiScale))
+        terminalScale: Theme.terminalScale
         fontWeight: terminalPrefs.qtFontWeight
         cursorShape: terminalPrefs.cursorShape
         defaultForeground: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary

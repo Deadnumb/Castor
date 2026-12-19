@@ -1,4 +1,5 @@
 #include "runtime/ipc_server.h"
+#include "runtime/orchestration/orchestrator.h"
 #include "runtime/scheduler.h"
 #include "runtime/session_registry.h"
 #include "core/git/libgit2_service.h"
@@ -32,11 +33,15 @@ namespace {
 std::atomic<bool> g_stopRequested{false};
 castor::runtime::Scheduler *g_scheduler = nullptr;
 castor::runtime::IpcServer *g_server = nullptr;
+castor::orchestration::Orchestrator *g_orchestrator = nullptr;
 
 void requestGracefulStop()
 {
     if (g_stopRequested.exchange(true, std::memory_order_acq_rel)) {
         return;
+    }
+    if (g_orchestrator) {
+        g_orchestrator->shutdown();
     }
     if (g_server) {
         g_server->stop();
@@ -143,8 +148,62 @@ int main(int argc, char *argv[])
     cfg.instanceName = instance;
 
     castor::runtime::IpcServer server(scheduler, sessions, git, cfg);
+
+    castor::orchestration::TaskBackend orchBackend;
+    orchBackend.onSpawn = [&sessions](const castor::orchestration::TaskRecord &task, std::string & /*errorOut*/) {
+        const std::string vendor = (task.agentType == "claude") ? "anthropic" : "openai";
+        const std::string title = task.prompt.size() > 64 ? task.prompt.substr(0, 64) : task.prompt;
+        sessions.createChatSession(title.empty() ? task.taskId : title, task.cwd, task.cwd, vendor, task.sessionId);
+        sessions.updateStatus(task.sessionId, "running");
+        sessions.appendEvent(task.sessionId, "orch.spawn", {
+            {"taskId", task.taskId},
+            {"mode", castor::orchestration::toString(task.mode)},
+            {"agentType", task.agentType},
+            {"prompt", task.prompt},
+        });
+        return true;
+    };
+    orchBackend.onSend = [&sessions](const castor::orchestration::TaskRecord &task,
+                                     std::string_view message,
+                                     std::string & /*errorOut*/) {
+        sessions.appendEvent(task.sessionId, "orch.message", {
+            {"taskId", task.taskId},
+            {"message", std::string(message)},
+        });
+        return true;
+    };
+    orchBackend.onStop = [&sessions](const castor::orchestration::TaskRecord &task, std::string & /*errorOut*/) {
+        sessions.stopSession(task.sessionId);
+        return true;
+    };
+    orchBackend.onKill = [&sessions](const castor::orchestration::TaskRecord &task, std::string & /*errorOut*/) {
+        sessions.killSession(task.sessionId);
+        return true;
+    };
+    orchBackend.onStateChanged = [&sessions](const castor::orchestration::TaskRecord &task) {
+        sessions.updateStatus(task.sessionId, castor::orchestration::toString(task.state));
+        sessions.appendEvent(task.sessionId, "orch.state", {
+            {"taskId", task.taskId},
+            {"state", castor::orchestration::toString(task.state)},
+            {"resultSummary", task.resultSummary},
+            {"errorMessage", task.errorMessage},
+        });
+    };
+
+    castor::orchestration::Orchestrator orchestrator(std::move(orchBackend), token);
+    server.setExtraTokenValidator([&orchestrator](std::string_view tok) {
+        return orchestrator.hasToken(tok);
+    });
+    for (const char *method : {"orch.spawn", "orch.send", "orch.wait", "orch.status", "orch.stop", "orch.kill"}) {
+        const std::string m(method);
+        server.registerRpcHandler(m, [&orchestrator, m](const nlohmann::json &params, const std::string &callerToken) {
+            return orchestrator.handleRpc(m, params, callerToken);
+        });
+    }
+
     g_scheduler = &scheduler;
     g_server = &server;
+    g_orchestrator = &orchestrator;
     server.setStopHandler([]() { requestGracefulStop(); });
 
     std::string err;
@@ -178,12 +237,14 @@ int main(int argc, char *argv[])
     // Stay alive indefinitely until explicit `runtime.stop` RPC or OS termination signal.
     scheduler.run();
 
+    orchestrator.shutdown();
     server.stop();
     sessions.stopAll();
     store.removeManifest(instance);
     store.flush();
     writer.stop();
 
+    g_orchestrator = nullptr;
     g_server = nullptr;
     g_scheduler = nullptr;
     return 0;

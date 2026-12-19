@@ -72,6 +72,12 @@ void IpcServer::setStopHandler(StopHandler handler)
     m_stopHandler = std::move(handler);
 }
 
+void IpcServer::setExtraTokenValidator(TokenValidator validator)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_extraTokenValidator = std::move(validator);
+}
+
 bool IpcServer::constantTimeEquals(std::string_view a, std::string_view b) noexcept
 {
     if (a.empty() || b.empty()) return false;
@@ -296,8 +302,20 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                 }
                 const int version = hello.value("version", 0);
                 const std::string token = hello.value("token", std::string());
+                const bool isRoot = constantTimeEquals(token, m_config.token);
+                bool isExtraValid = false;
+                if (!isRoot && !token.empty()) {
+                    TokenValidator validator;
+                    {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        validator = m_extraTokenValidator;
+                    }
+                    if (validator) {
+                        isExtraValid = validator(token);
+                    }
+                }
                 if (version != static_cast<int>(castor::protocol::kProtocolVersion) ||
-                    !constantTimeEquals(token, m_config.token)) {
+                    (!isRoot && !isExtraValid)) {
                     const nlohmann::json err = {
                         {"code", "ERR_UNAUTHORIZED"},
                         {"message", "Unsupported protocol version or invalid capability token"},
@@ -306,6 +324,7 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     co_return;
                 }
                 state->authenticated = true;
+                state->isRootToken = isRoot;
                 state->authToken = token;
                 const nlohmann::json ack = {
                     {"version", castor::protocol::kProtocolVersion},
@@ -334,7 +353,7 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::RpcResponse, resp.dump()));
                     break;
                 }
-                const RpcOutcome outcome = co_await dispatchRpc(req, state->authToken);
+                const RpcOutcome outcome = co_await dispatchRpc(req, state->authToken, state->isRootToken);
                 enqueueFrame(state,
                              castor::protocol::encodeJsonFrame(castor::protocol::FrameType::RpcResponse, outcome.envelope.dump()),
                              false,
@@ -432,7 +451,8 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
 }
 
 asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::json &req,
-                                                              const std::string &defaultToken)
+                                                              const std::string &defaultToken,
+                                                              bool isRootToken)
 {
     RpcOutcome outcome;
     const nlohmann::json id = req.contains("id") ? req["id"] : nlohmann::json(nullptr);
@@ -464,10 +484,19 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
             nlohmann::json res = co_await m_scheduler.runBlocking([custom, params, callerToken]() {
                 return custom(params, callerToken);
             });
-            outcome.envelope = {{"id", id}, {"result", std::move(res)}};
+            if (res.is_object() && res.size() == 1 && res.contains("error") && res["error"].is_object()) {
+                outcome.envelope = {{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(res["error"])}};
+            } else {
+                outcome.envelope = {{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(res)}};
+            }
         } catch (const std::exception &ex) {
             outcome.envelope = makeRpcErrorEnvelope(id, "ERR_INTERNAL", ex.what());
         }
+        co_return outcome;
+    }
+
+    if (method == "runtime.stop" && !isRootToken) {
+        outcome.envelope = makeRpcErrorEnvelope(id, "ERR_UNAUTHORIZED", "Scoped child tokens cannot stop runtime");
         co_return outcome;
     }
 

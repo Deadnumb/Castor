@@ -10,6 +10,7 @@ Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
     property string sessionId: ""
+    property string zoomCategory: "chat"
     color: Theme.centerBg
 
     readonly property int sidePad: Math.round(20 * Theme.uiScale)
@@ -192,7 +193,7 @@ Rectangle {
                             wrapMode: TextEdit.Wrap
                             text: msgDelegate.modelData.text || ""
                             font.family: Theme.uiFont
-                            font.pixelSize: Theme.fontMd
+                            font.pixelSize: Theme.chatFontSize
                             color: Theme.textPrimary
                             renderType: Text.NativeRendering
                             selectionColor: Theme.accentSelection
@@ -262,7 +263,7 @@ Rectangle {
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
                             font.family: Theme.uiFont
-                            font.pixelSize: Theme.fontMd
+                            font.pixelSize: Theme.chatFontSize
                             wrapMode: TextArea.Wrap
                             renderType: Text.NativeRendering
                             selectionColor: Theme.accentSelection

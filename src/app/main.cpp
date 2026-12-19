@@ -19,6 +19,7 @@
 #include <QQuickWindow>
 #include <QSurfaceFormat>
 #include <QTextStream>
+#include <QTimer>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -153,7 +154,10 @@ int main(int argc, char *argv[])
     QObject::connect(&layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app, [&app, &layoutStore]() {
         applyAppUiFont(app, layoutStore.resolvedUiFont());
     });
-    QObject::connect(&acrylic, &WinAcrylicController::zoomRequested, &layoutStore, &WorkspaceLayoutStore::adjustZoom);
+    QObject::connect(&acrylic, &WinAcrylicController::trayQuitRuntimeRequested, &app, [&app, &agentBridge]() {
+        agentBridge.stopBackgroundRuntime();
+        app.quit();
+    });
 
     if (!opts.openDir.isEmpty() && QDir(opts.openDir).exists()) {
         agentBridge.openProjectFolder(opts.openDir);
@@ -185,6 +189,14 @@ int main(int argc, char *argv[])
                     win->setPosition(-3200, 100);
                 }
                 acrylic.attachWindow(win);
+                QObject::connect(&acrylic, &WinAcrylicController::trayRestoreRequested, win, [win]() {
+                    win->showNormal();
+                    win->raise();
+                    win->requestActivate();
+                });
+                if (!opts.checkQmlOnly && !opts.verifyOffscreen) {
+                    QTimer::singleShot(0, &agentBridge, &AgentBridge::ensureRuntimeDaemon);
+                }
                 if (opts.debugPort > 0) {
                     debugServer = std::make_unique<CastorDebugServer>(
                         win, &acrylic, &agentBridge, opts.dataDir, opts.workDir);
