@@ -97,13 +97,14 @@ std::uint64_t AsyncFileWriter::enqueue(std::filesystem::path path, std::string_v
     return enqueue(std::move(path), std::move(bytes));
 }
 
-void AsyncFileWriter::flush()
+bool AsyncFileWriter::flush()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
     const std::uint64_t target = (m_nextSeq > 0) ? (m_nextSeq - 1) : 0;
     m_cvDone.wait(lock, [this, target]() {
         return m_doneSeq >= target || (m_stopping && m_queue.empty());
     });
+    return m_doneSeq >= target && m_failedCount.load(std::memory_order_acquire) == 0;
 }
 
 void AsyncFileWriter::stop()
@@ -111,6 +112,7 @@ void AsyncFileWriter::stop()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_stopping = true;
+        m_stoppingFlag.store(true, std::memory_order_release);
     }
     m_cvWork.notify_all();
     if (m_worker.joinable()) {
@@ -130,6 +132,16 @@ bool AsyncFileWriter::writeFileAtomic(const std::filesystem::path &path,
                                       std::size_t size,
                                       std::uint64_t tempTag,
                                       std::string &errorOut)
+{
+    return writeFileAtomicImpl(path, data, size, tempTag, nullptr, errorOut);
+}
+
+bool AsyncFileWriter::writeFileAtomicImpl(const std::filesystem::path &path,
+                                          const std::uint8_t *data,
+                                          std::size_t size,
+                                          std::uint64_t tempTag,
+                                          const std::atomic<bool> *cancelFlag,
+                                          std::string &errorOut)
 {
     errorOut.clear();
     if (path.empty()) {
@@ -193,10 +205,12 @@ bool AsyncFileWriter::writeFileAtomic(const std::filesystem::path &path,
         return false;
     }
 
-    // Brief retry handles transient sharing locks from indexers or concurrent readers.
+    // Exponential backoff handles transient sharing locks from indexers or concurrent readers.
+    static constexpr int kBackoffMs[] = {5, 10, 20, 40, 80, 160, 285};
     bool moved = false;
     DWORD lastErr = 0;
-    for (int attempt = 0; attempt < 8; ++attempt) {
+    constexpr int kMaxAttempts = static_cast<int>(sizeof(kBackoffMs) / sizeof(kBackoffMs[0])) + 1;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
         if (MoveFileExW(tmpW.c_str(), dstW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             moved = true;
             break;
@@ -205,7 +219,13 @@ bool AsyncFileWriter::writeFileAtomic(const std::filesystem::path &path,
         if (lastErr != ERROR_ACCESS_DENIED && lastErr != ERROR_SHARING_VIOLATION) {
             break;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2 + attempt * 2));
+        if (attempt >= kMaxAttempts - 1) {
+            break;
+        }
+        if (attempt >= 3 && cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kBackoffMs[attempt]));
     }
 
     if (!moved) {
@@ -271,11 +291,12 @@ void AsyncFileWriter::workerLoop()
         }
 
         std::string err;
-        const bool ok = writeFileAtomic(
+        const bool ok = writeFileAtomicImpl(
             task.path,
             task.bytes.empty() ? nullptr : task.bytes.data(),
             task.bytes.size(),
             task.seq,
+            &m_stoppingFlag,
             err);
 
         {

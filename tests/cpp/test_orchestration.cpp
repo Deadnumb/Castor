@@ -199,13 +199,15 @@ int testEventDrivenWaitAndRpcRoundtrip()
     Orchestrator orch;
     const std::string rootTok = orch.rootToken();
 
-    // Spawn via handleRpc and confirm scopedToken is never leaked in RPC JSON output.
+    // Spawn via handleRpc: scopedToken is top-level on orch.spawn only, never on taskRecord.
     const auto spawnJson = orch.handleRpc(
         "orch.spawn",
         {{"prompt", "Run fast check"}, {"mode", "attached"}, {"agentType", "codex"}, {"cwd", "."}},
         rootTok);
     ORCH_CHECK(spawnJson.contains("task"));
     ORCH_CHECK(!spawnJson["task"].contains("scopedToken"));
+    ORCH_CHECK(spawnJson.contains("scopedToken") && spawnJson["scopedToken"].is_string());
+    ORCH_CHECK(!spawnJson["scopedToken"].get<std::string>().empty());
     const std::string taskId = spawnJson["task"]["taskId"].get<std::string>();
     ORCH_CHECK(spawnJson["task"]["state"] == "running");
     ORCH_CHECK(spawnJson["task"]["depth"] == 1);
@@ -492,6 +494,52 @@ int testWinPipeClientRoundtrip()
     const auto resolved = castor::ipc::resolveEndpointConfig(overrides);
     ORCH_CHECK(resolved.pipePath == R"(\\.\pipe\explicit-override)");
     ORCH_CHECK(resolved.token == "abc123");
+
+    // Verify CASTOR_ORCH_SCOPED=1 refuses to fall back to manifest root token.
+    {
+        const auto fakeLocalAppData =
+            std::filesystem::temp_directory_path() /
+            ("castor_scoped_env_" + castor::protocol::generateCapabilityToken(6));
+        const auto manifestDir = fakeLocalAppData / "Castor";
+        std::error_code ec;
+        std::filesystem::create_directories(manifestDir, ec);
+        {
+            std::ofstream out(manifestDir / "runtime-scopedtest.json", std::ios::binary | std::ios::trunc);
+            out << R"({"pipe":"\\\\.\\pipe\\from-manifest","token":"secret-root-token"})";
+        }
+
+        auto saveEnv = [](const wchar_t *name) -> std::optional<std::wstring> {
+            const DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+            if (needed == 0) return std::nullopt;
+            std::wstring buf(needed, L'\0');
+            const DWORD written = GetEnvironmentVariableW(name, buf.data(), needed);
+            if (written == 0) return std::nullopt;
+            buf.resize(written);
+            return buf;
+        };
+        const auto prevLocalAppData = saveEnv(L"LOCALAPPDATA");
+        const auto prevPipe = saveEnv(L"CASTOR_IPC_PIPE");
+        const auto prevTok = saveEnv(L"CASTOR_IPC_TOKEN");
+        const auto prevScoped = saveEnv(L"CASTOR_ORCH_SCOPED");
+
+        SetEnvironmentVariableW(L"LOCALAPPDATA", fakeLocalAppData.wstring().c_str());
+        SetEnvironmentVariableW(L"CASTOR_IPC_PIPE", nullptr);
+        SetEnvironmentVariableW(L"CASTOR_IPC_TOKEN", nullptr);
+        SetEnvironmentVariableW(L"CASTOR_ORCH_SCOPED", L"1");
+
+        castor::ipc::PipeEndpointConfig scopedOverrides;
+        scopedOverrides.instance = "scopedtest";
+        const auto scopedResolved = castor::ipc::resolveEndpointConfig(scopedOverrides);
+
+        SetEnvironmentVariableW(L"LOCALAPPDATA", prevLocalAppData ? prevLocalAppData->c_str() : nullptr);
+        SetEnvironmentVariableW(L"CASTOR_IPC_PIPE", prevPipe ? prevPipe->c_str() : nullptr);
+        SetEnvironmentVariableW(L"CASTOR_IPC_TOKEN", prevTok ? prevTok->c_str() : nullptr);
+        SetEnvironmentVariableW(L"CASTOR_ORCH_SCOPED", prevScoped ? prevScoped->c_str() : nullptr);
+        std::filesystem::remove_all(fakeLocalAppData, ec);
+
+        ORCH_CHECK(scopedResolved.pipePath == R"(\\.\pipe\from-manifest)");
+        ORCH_CHECK(scopedResolved.token.empty());
+    }
     return 0;
 }
 

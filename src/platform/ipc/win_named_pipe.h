@@ -60,6 +60,8 @@ public:
     WinNamedPipeServer &operator=(const WinNamedPipeServer &) = delete;
 
     const std::string &endpoint() const noexcept override { return m_endpoint; }
+    // Acquires the per-user single-instance mutex and binds the first pipe handle synchronously.
+    bool start(std::string &errorOut);
     asio::awaitable<std::shared_ptr<IpcConnection>> accept(asio::error_code &ec) override;
     void close() override;
     bool isOpen() const noexcept override { return !m_closed.load(std::memory_order_acquire); }
@@ -68,6 +70,8 @@ public:
     static bool buildCurrentUserDaclSddl(std::wstring &outSddl, std::string &errorOut);
 
 private:
+    static bool buildCurrentUserSidString(std::wstring &outSid, std::string &errorOut);
+    std::wstring buildInstanceMutexName() const;
     HANDLE createPipeInstance(bool firstInstance, asio::error_code &ec) const;
 
     asio::io_context &m_io;
@@ -75,9 +79,12 @@ private:
     std::wstring m_endpointWide;
     std::uint32_t m_maxInstances = 64;
     std::atomic<bool> m_closed{false};
+    bool m_started = false;
     bool m_firstInstance = true;
 
+    HANDLE m_instanceMutex = nullptr;
     std::mutex m_pendingMutex;
+    HANDLE m_initialPipeHandle = INVALID_HANDLE_VALUE;
     HANDLE m_pendingHandle = INVALID_HANDLE_VALUE;
 };
 

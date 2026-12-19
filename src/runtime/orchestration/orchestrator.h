@@ -170,12 +170,16 @@ public:
                             bool wakeOnWaitingInput = true);
 
     // Non-blocking event-driven wait that invokes callback immediately on satisfaction or timeout.
-    // Returns false with an error result invoked synchronously if caller/task validation fails.
+    // Associating ownerTag != 0 allows cancelWaitsForOwner() to drop pending waits on disconnect.
     void waitAsync(std::string_view callerToken,
                    const std::vector<std::string> &taskIds,
                    std::uint32_t timeoutMs,
                    bool wakeOnWaitingInput,
-                   WaitCallback callback);
+                   WaitCallback callback,
+                   std::uint64_t ownerTag = 0);
+
+    // Removes pending asynchronous waits registered by ownerTag (for example, a disconnected client).
+    void cancelWaitsForOwner(std::uint64_t ownerTag);
 
     // Queries one task when taskId is non-empty, or all visible tasks when empty.
     StatusResult status(std::string_view callerToken, std::string_view taskId = {});
@@ -207,6 +211,7 @@ public:
 private:
     struct PendingWait {
         std::uint64_t id = 0;
+        std::uint64_t ownerTag = 0;
         std::vector<std::string> taskIds;
         bool wakeOnWaitingInput = true;
         bool hasDeadline = false;

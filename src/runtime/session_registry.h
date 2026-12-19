@@ -64,6 +64,7 @@ public:
     static constexpr std::size_t kDefaultMaxEventsPerSession = 2048;
     static constexpr std::size_t kDefaultTerminalCreditBytes = 256u * 1024u;
     static constexpr std::size_t kMaxTerminalPendingBytes = 2u * 1024u * 1024u;
+    static constexpr std::size_t kMaxPreSubBufferBytes = 256u * 1024u;
 
     explicit SessionRegistry(castor::core::RuntimeStore *store = nullptr,
                              castor::platform::OwnershipJournal *journal = nullptr,
@@ -146,19 +147,22 @@ private:
         TerminalOutputCallback callback;
         std::size_t creditBytes = kDefaultTerminalCreditBytes;
         std::vector<std::uint8_t> pendingBytes;
+        std::deque<std::vector<std::uint8_t>> deliveryQueue;
+        std::shared_ptr<std::mutex> deliveryMutex = std::make_shared<std::mutex>();
+        bool active = true;
     };
 
     struct SessionEntry {
         SessionRecord record;
         std::deque<SessionEvent> events;
-        std::unique_ptr<castor::platform::WinConPtyRaw> pty;
+        std::shared_ptr<castor::platform::WinConPtyRaw> pty;
     };
 
     static std::int64_t nowMs() noexcept;
     std::string generateSessionId(SessionKind kind);
     void persistSessionsLocked();
     void persistEventsLocked(const SessionEntry &entry);
-    void teardownPty(SessionEntry &entry, std::uint32_t &outPid);
+    void drainTerminalSink(std::uint32_t streamId, const std::shared_ptr<TerminalSink> &sink);
 
     castor::core::RuntimeStore *m_store = nullptr;
     castor::platform::OwnershipJournal *m_journal = nullptr;
@@ -169,6 +173,7 @@ private:
     std::map<std::uint32_t, std::string> m_streamToSession;
     std::map<std::uint64_t, std::shared_ptr<Subscription>> m_subscriptions;
     std::map<std::uint32_t, std::vector<std::shared_ptr<TerminalSink>>> m_terminalSinks;
+    std::map<std::uint32_t, std::deque<std::uint8_t>> m_preSubBuffers;
 
     std::uint64_t m_nextSessionNum = 1;
     std::uint32_t m_nextStreamId = 1;

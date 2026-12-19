@@ -100,7 +100,7 @@ std::string sanitizeInstance(std::string_view raw)
     return clean.empty() ? "default" : clean;
 }
 
-void readManifestIfPresent(PipeEndpointConfig &cfg)
+void readManifestIfPresent(PipeEndpointConfig &cfg, bool allowTokenFallback)
 {
 #ifdef _WIN32
     const std::string localAppData = getEnvUtf8(L"LOCALAPPDATA");
@@ -117,11 +117,12 @@ void readManifestIfPresent(PipeEndpointConfig &cfg)
     if (cfg.pipePath.empty() && parsed.contains("pipe") && parsed["pipe"].is_string()) {
         cfg.pipePath = parsed["pipe"].get<std::string>();
     }
-    if (cfg.token.empty() && parsed.contains("token") && parsed["token"].is_string()) {
+    if (allowTokenFallback && cfg.token.empty() && parsed.contains("token") && parsed["token"].is_string()) {
         cfg.token = parsed["token"].get<std::string>();
     }
 #else
     (void)cfg;
+    (void)allowTokenFallback;
 #endif
 }
 
@@ -143,8 +144,12 @@ bool idsMatch(const nlohmann::json &jsonId, std::uint64_t expectedId)
 void populateRpcError(RpcCallResult &out, const nlohmann::json &errObj)
 {
     out.ok = false;
-    if (errObj.contains("code") && errObj["code"].is_number_integer()) {
-        out.errorCode = errObj["code"].get<int>();
+    if (errObj.contains("code")) {
+        if (errObj["code"].is_number_integer()) {
+            out.errorCode = errObj["code"].get<int>();
+        } else if (errObj["code"].is_string()) {
+            out.errorCodeStr = errObj["code"].get<std::string>();
+        }
     }
     if (errObj.contains("message") && errObj["message"].is_string()) {
         out.errorMessage = errObj["message"].get<std::string>();
@@ -167,6 +172,7 @@ PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides)
     if (cfg.instance.empty()) {
         cfg.instance = "default";
     }
+    bool isScoped = false;
 #ifdef _WIN32
     if (cfg.instance == "default") {
         const std::string envInstance = getEnvUtf8(L"CASTOR_INSTANCE");
@@ -180,9 +186,11 @@ PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides)
     if (cfg.token.empty()) {
         cfg.token = getEnvUtf8(L"CASTOR_IPC_TOKEN");
     }
+    const std::string scopedEnv = getEnvUtf8(L"CASTOR_ORCH_SCOPED");
+    isScoped = (scopedEnv == "1" || scopedEnv == "true" || scopedEnv == "TRUE");
 #endif
-    if (cfg.pipePath.empty() || cfg.token.empty()) {
-        readManifestIfPresent(cfg);
+    if (cfg.pipePath.empty() || (!isScoped && cfg.token.empty())) {
+        readManifestIfPresent(cfg, !isScoped);
     }
     if (cfg.pipePath.empty()) {
         cfg.pipePath = castor::protocol::defaultLocalIpcEndpoint(cfg.instance);
