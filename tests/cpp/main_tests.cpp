@@ -65,7 +65,7 @@ int main()
     io.run();
     CASTOR_CHECK(coValue == 42);
 
-    // Verify libgit2 and tree-sitter C API linkage in zero-Qt castor_core.
+    // Verify libgit2 and tree-sitter C API linkage in castor_core.
     CASTOR_CHECK(git_libgit2_init() >= 1);
     CASTOR_CHECK(git_libgit2_shutdown() >= 0);
     TSParser *parser = ts_parser_new();

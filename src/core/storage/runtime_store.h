@@ -10,7 +10,7 @@
 
 namespace castor::core {
 
-// Zero-Qt JSON persistence layer for runtime projects, sessions, events, and manifests.
+// JSON persistence layer for runtime projects, sessions, events, and manifests.
 // All writes flow through AsyncFileWriter so disk fsync never stalls event loops.
 class RuntimeStore {
 public:

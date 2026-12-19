@@ -46,7 +46,7 @@ struct TextEdit {
 };
 
 /**
- * Zero-Qt incremental AST syntax highlighter powered by tree-sitter.
+ * Incremental AST syntax highlighter powered by tree-sitter.
  * Embeds built-in grammars for mainstream languages and supports loading
  * external tree_sitter_<lang>() grammar DLLs at runtime.
  */

@@ -13,7 +13,7 @@
 
 namespace castor::platform {
 
-// Zero-Qt Win32 ConPTY wrapper backed by WinJobObject process-tree ownership
+// Win32 ConPTY wrapper backed by WinJobObject process-tree ownership
 // and a lock-free SPSC byte ring buffer for headless terminal I/O.
 class WinConPtyRaw {
 public:

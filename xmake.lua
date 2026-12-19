@@ -150,7 +150,7 @@ target("castor_ts_grammars")
     end)
 target_end()
 
--- Zero-Qt pure C++20 core static library (compile-time enforced boundary).
+-- Core static library shared by runtime, CLI, tests, and desktop app.
 target("castor_core")
     set_kind("static")
     add_deps("castor_ts_grammars", {public = true})
@@ -186,7 +186,7 @@ target("castor_core")
     end
 target_end()
 
--- Zero-Qt pure C++20 headless runtime daemon (castor-runtime).
+-- Headless runtime daemon (castor-runtime).
 target("castor-runtime")
     set_kind("binary")
     add_deps("castor_core")
@@ -194,7 +194,7 @@ target("castor-runtime")
     add_files("src/runtime/main.cpp")
 target_end()
 
--- Zero-Qt thin native CLI client for orchestration and runtime control (castor-cli).
+-- Native CLI client for orchestration and runtime control (castor-cli).
 target("castor-cli")
     set_kind("binary")
     add_deps("castor_core")
@@ -202,7 +202,7 @@ target("castor-cli")
     add_files("src/cli/main.cpp")
 target_end()
 
--- Zero-Qt C++20 headless unit test binary.
+-- C++20 headless unit test binary.
 target("castor_tests")
     set_kind("binary")
     set_default(false)

@@ -37,7 +37,7 @@ struct RpcCallResult {
 // 4. Default user-scoped local pipe path fallback
 PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides = {});
 
-// Thin zero-Qt Windows Named Pipe client speaking Castor Protocol v2 binary framing.
+// Windows Named Pipe client speaking Castor Protocol v2 binary framing.
 class WinPipeClient {
 public:
     using EventPushCallback = std::function<void(const nlohmann::json &)>;

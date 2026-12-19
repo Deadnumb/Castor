@@ -15,7 +15,7 @@
 
 namespace castor::runtime {
 
-// Zero-Qt driver managing `codex app-server --disable daemon_auto_start` inside a
+// Runtime driver managing `codex app-server --disable daemon_auto_start` inside a
 // Win32 Job Object over newline-delimited stdio JSON-RPC pipes.
 class CodexRuntimeDriver {
 public:

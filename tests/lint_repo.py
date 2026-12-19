@@ -445,7 +445,7 @@ def check_no_qt_in_core(rel: str, text: str) -> list[str]:
         if m:
             violations.append(
                 f"{rel}:{idx} [no-qt-in-core] Qt header include matching '{m.group(0)}' is banned "
-                f"in zero-Qt core, platform, runtime, and CLI modules; use standard C++20 APIs."
+                f"in core, platform, runtime, and CLI modules; use standard C++20 APIs."
             )
     return violations
 

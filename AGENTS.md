@@ -7,7 +7,7 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | Rule | Enforcer |
 | :--- | :--- |
 | Build with `xmake` only (no `CMakeLists.txt`); LGPLv3 Qt 6 modules only | `xmake lint` (`[no-cmake]`, `[no-gpl-qt]`) |
-| No Qt headers in zero-Qt core, platform, runtime, or CLI modules | `xmake lint` (`[no-qt-in-core]`) |
+| No Qt headers in core, platform, runtime, or CLI modules | `xmake lint` (`[no-qt-in-core]`) |
 | Single Win32 UTF-8 conversion boundary (`src/platform/win_utf8.h`) | `xmake lint` (`[single-win-utf8]`) |
 | Entrypoints `src/*/main.cpp` stay <= 220 lines and use `CLI::App` (no `argv[i]` loops) | `xmake lint` (`[slim-entrypoint]`, `[no-handrolled-cli]`) |
 | Source and QML files stay <= 800 lines (capped ratchet for oversized files) | `xmake lint` (`[file-size-budget]`) |
