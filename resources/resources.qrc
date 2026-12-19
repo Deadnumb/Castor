@@ -23,6 +23,44 @@
         <file>icons/vendors/openai.svg</file>
         <file>icons/vendors/claude.svg</file>
         <file>icons/vendors/gemini.svg</file>
+        <file>icons/ui/arrowUp.svg</file>
+        <file>icons/ui/back.svg</file>
+        <file>icons/ui/box.svg</file>
+        <file>icons/ui/branch.svg</file>
+        <file>icons/ui/check.svg</file>
+        <file>icons/ui/chevronDown.svg</file>
+        <file>icons/ui/chevronRight.svg</file>
+        <file>icons/ui/close.svg</file>
+        <file>icons/ui/code.svg</file>
+        <file>icons/ui/copy.svg</file>
+        <file>icons/ui/cpu.svg</file>
+        <file>icons/ui/doc.svg</file>
+        <file>icons/ui/folderPlus.svg</file>
+        <file>icons/ui/globe.svg</file>
+        <file>icons/ui/layers.svg</file>
+        <file>icons/ui/loader.svg</file>
+        <file>icons/ui/maximize.svg</file>
+        <file>icons/ui/messageSquare.svg</file>
+        <file>icons/ui/minimize.svg</file>
+        <file>icons/ui/moon.svg</file>
+        <file>icons/ui/panelLeft.svg</file>
+        <file>icons/ui/panelLeftClose.svg</file>
+        <file>icons/ui/panelLeftOpen.svg</file>
+        <file>icons/ui/panelRight.svg</file>
+        <file>icons/ui/plus.svg</file>
+        <file>icons/ui/projects.svg</file>
+        <file>icons/ui/refresh.svg</file>
+        <file>icons/ui/restore.svg</file>
+        <file>icons/ui/search.svg</file>
+        <file>icons/ui/settings.svg</file>
+        <file>icons/ui/spark.svg</file>
+        <file>icons/ui/splitH.svg</file>
+        <file>icons/ui/splitV.svg</file>
+        <file>icons/ui/stop.svg</file>
+        <file>icons/ui/sun.svg</file>
+        <file>icons/ui/terminal.svg</file>
+        <file>icons/ui/tools.svg</file>
+        <file>icons/ui/zap.svg</file>
         <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
         <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>
     </qresource>
