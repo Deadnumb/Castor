@@ -3,6 +3,7 @@
 #include "platform/desktop/win_acrylic.h"
 #include "app/terminal/terminal_item.h"
 #include "app/terminal/terminal_profile.h"
+#include "app/viewer/code_document_model.h"
 #include "testing/debug_server.h"
 #include "testing/self_tests.h"
 #include "app/ui/icon_provider.h"
@@ -140,6 +141,7 @@ int main(int argc, char *argv[])
 
     // Register C++ QML types and construct the core desktop controllers.
     qmlRegisterType<TerminalItem>("Castor", 1, 0, "CastorTerminal");
+    qmlRegisterType<CodeDocumentModel>("Castor", 1, 0, "CodeDocumentModel");
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/Theme.qml")), "Castor", 1, 0, "Theme");
 
     WinAcrylicController acrylic;

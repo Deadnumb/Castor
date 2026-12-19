@@ -11,6 +11,7 @@
 #include <string>
 
 int runOrchestrationTests();
+int runViewerTreeSitterTests();
 
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
@@ -73,7 +74,8 @@ int main()
 
     CASTOR_CHECK(runRuntimeCoreTests() == 0);
     CASTOR_CHECK(runOrchestrationTests() == 0);
+    CASTOR_CHECK(runViewerTreeSitterTests() == 0);
 
-    std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter + runtime_core + orchestration)\n");
+    std::fprintf(stdout, "PASS castor_tests full suite (baseline + runtime_core + orchestration + viewer_treesitter)\n");
     return 0;
 }

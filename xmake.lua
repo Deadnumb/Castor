@@ -71,9 +71,40 @@ add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
 add_requires("castor_libgit2 1.9.1")
 
+-- Statically compiled built-in tree-sitter grammar parsers (pure C).
+target("castor_ts_grammars")
+    set_kind("static")
+    set_languages("c11")
+    add_cflags("/utf-8", "/W0", {tools = "cl"})
+    add_files(
+        "build/g/c_p.c",
+        "build/g/cpp_p.c", "build/g/cpp_s.c",
+        "build/g/py_p.c", "build/g/py_s.c",
+        "build/g/js_p.c", "build/g/js_s.c",
+        "build/g/ts_p.c", "build/g/ts_s.c",
+        "build/g/tsx_p.c", "build/g/tsx_s.c",
+        "build/g/rs_p.c", "build/g/rs_s.c",
+        "build/g/go_p.c",
+        "build/g/jsn_p.c",
+        "build/g/sh_p.c", "build/g/sh_s.c",
+        "build/g/yml_p.c", "build/g/yml_s.c",
+        "build/g/css_p.c", "build/g/css_s.c",
+        "build/g/tml_p.c", "build/g/tml_s.c",
+        {rootdir = "build/g"}
+    )
+    before_build(function (target)
+        import("lib.detect.find_tool")
+        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_grammars.py")
+        local py = find_tool("python") or find_tool("python3")
+        assert(py, "Python 3 not found on PATH; required to fetch tree-sitter grammars")
+        os.execv(py.program, {fetch_script})
+    end)
+target_end()
+
 -- Zero-Qt pure C++20 core static library (compile-time enforced boundary).
 target("castor_core")
     set_kind("static")
+    add_deps("castor_ts_grammars", {public = true})
     add_packages("castor_asio", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
@@ -84,6 +115,7 @@ target("castor_core")
         "src/core/storage/async_writer.cpp",
         "src/core/storage/runtime_store.cpp",
         "src/core/git/libgit2_service.cpp",
+        "src/core/text/treesitter_highlighter.cpp",
         "src/platform/ipc/win_named_pipe.cpp",
         "src/platform/ipc/win_pipe_client.cpp",
         "src/platform/process/win_job_object.cpp",
@@ -96,6 +128,8 @@ target("castor_core")
     )
 
     if is_plat("windows") then
+        add_files("src/platform/fs/win_mmap_file.cpp")
+        add_files("src/platform/fs/win_dir_watcher.cpp")
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
         add_syslinks("bcrypt", "ws2_32", "mswsock", "advapi32", "kernel32", {public = true})
     end
@@ -126,7 +160,8 @@ target("castor_tests")
     add_files(
         "tests/cpp/main_tests.cpp",
         "tests/cpp/test_runtime_core.cpp",
-        "tests/cpp/test_orchestration.cpp"
+        "tests/cpp/test_orchestration.cpp",
+        "tests/cpp/test_viewer_treesitter.cpp"
     )
 target_end()
 
@@ -211,7 +246,7 @@ target("castor")
     add_files("src/app/terminal/terminal_profile.h", "src/app/terminal/terminal_profile.cpp")
     add_files("src/app/terminal/terminal_sg_node.h", "src/app/terminal/terminal_sg_node.cpp")
     add_files("src/app/terminal/terminal_item.h", "src/app/terminal/terminal_item.cpp")
-    add_files("src/core/text/syntax_highlighter.h", "src/core/text/syntax_highlighter.cpp")
+    add_files("src/app/viewer/code_document_model.h", "src/app/viewer/code_document_model.cpp")
     add_files("src/core/text/markdown_helpers.h", "src/core/text/markdown_helpers.cpp")
     add_files("src/core/text/markdown_renderer.h", "src/core/text/markdown_renderer.cpp")
     add_files("src/core/git/git_client.h", "src/core/git/git_client.cpp")
