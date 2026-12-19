@@ -338,7 +338,6 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line)
             {QStringLiteral("privateBytesMb"), m_acrylic ? m_acrylic->privateBytesMb() : 0.0},
             {QStringLiteral("memoryText"), m_acrylic ? m_acrylic->memoryText() : QString()},
             {QStringLiteral("activeWorkspace"), m_agentBridge ? m_agentBridge->workspaceName() : QString()},
-            {QStringLiteral("activeDocTitle"), m_agentBridge ? m_agentBridge->activeDocTitle() : QString()},
             {QStringLiteral("streaming"), m_agentBridge ? m_agentBridge->streaming() : false},
             {QStringLiteral("messageCount"), m_agentBridge ? static_cast<int>(m_agentBridge->messages().size()) : 0},
             {QStringLiteral("lastMessageChars"), lastMsgChars},

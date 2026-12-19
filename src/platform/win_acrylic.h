@@ -16,7 +16,6 @@ class WinAcrylicController : public QObject, public QAbstractNativeEventFilter {
     Q_PROPERTY(QString memoryText READ memoryText NOTIFY memoryTextChanged)
     Q_PROPERTY(double privateWsMb READ privateWsMb NOTIFY memoryTextChanged)
     Q_PROPERTY(double privateBytesMb READ privateBytesMb NOTIFY memoryTextChanged)
-    Q_PROPERTY(int titleBarHeight READ titleBarHeight WRITE setTitleBarHeight NOTIFY titleBarHeightChanged)
 
 public:
     explicit WinAcrylicController(QObject *parent = nullptr);
@@ -33,14 +32,10 @@ public:
     double privateWsMb() const { return m_privateWsMb; }
     double privateBytesMb() const { return m_privateBytesMb; }
 
-    int titleBarHeight() const { return m_titleBarHeight; }
-    void setTitleBarHeight(int h);
-
     Q_INVOKABLE void minimizeWindow();
     Q_INVOKABLE void toggleMaximizeWindow();
     Q_INVOKABLE void closeWindow();
     Q_INVOKABLE void startSystemMove();
-    Q_INVOKABLE void setInteractiveDragRects(const QVariantList &rects);
     Q_INVOKABLE QString pickFolderDialog(const QString &initialDir = QString());
 
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -51,7 +46,6 @@ signals:
     void maximizedChanged();
     void windowActiveChanged();
     void memoryTextChanged();
-    void titleBarHeightChanged();
     void zoomRequested(int steps);
 
 private:
@@ -60,19 +54,16 @@ private:
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
-    bool isPointInInteractiveControl(int logicalX, int logicalY) const;
 
     QPointer<QQuickWindow> m_window;
     quintptr m_hwnd = 0;
     bool m_darkMode = false;
     bool m_maximized = false;
     bool m_windowActive = true;
-    int m_titleBarHeight = 46;
     QString m_memoryText = QStringLiteral("Castor --MB");
     double m_privateWsMb = 0.0;
     double m_privateBytesMb = 0.0;
     QTimer m_memTimer;
     QTimer m_zoomCoalesceTimer;
     int m_pendingZoomSteps = 0;
-    QList<QRectF> m_interactiveRects;
 };

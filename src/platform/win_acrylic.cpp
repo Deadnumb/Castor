@@ -191,13 +191,6 @@ void WinAcrylicController::setDarkMode(bool dark)
     emit darkModeChanged();
 }
 
-void WinAcrylicController::setTitleBarHeight(int h)
-{
-    if (m_titleBarHeight == h) return;
-    m_titleBarHeight = h;
-    emit titleBarHeightChanged();
-}
-
 void WinAcrylicController::minimizeWindow()
 {
 #ifdef Q_OS_WIN
@@ -235,19 +228,6 @@ void WinAcrylicController::startSystemMove()
 {
     if (m_window) {
         m_window->startSystemMove();
-    }
-}
-
-void WinAcrylicController::setInteractiveDragRects(const QVariantList &rects)
-{
-    m_interactiveRects.clear();
-    for (const QVariant &v : rects) {
-        const QVariantMap m = v.toMap();
-        m_interactiveRects.append(QRectF(
-            m.value(QStringLiteral("x")).toDouble(),
-            m.value(QStringLiteral("y")).toDouble(),
-            m.value(QStringLiteral("w")).toDouble(),
-            m.value(QStringLiteral("h")).toDouble()));
     }
 }
 
@@ -314,17 +294,6 @@ bool WinAcrylicController::eventFilter(QObject *watched, QEvent *event)
         }
     }
     return QObject::eventFilter(watched, event);
-}
-
-bool WinAcrylicController::isPointInInteractiveControl(int logicalX, int logicalY) const
-{
-    const QPointF pt(logicalX, logicalY);
-    for (const QRectF &r : m_interactiveRects) {
-        if (r.contains(pt)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 void WinAcrylicController::syncMaximizedState()

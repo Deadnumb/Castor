@@ -47,6 +47,7 @@ target("castor")
     add_files("src/agents/codex_driver.h", "src/agents/codex_driver.cpp")
     add_files("src/agents/agent_bridge.h", "src/agents/agent_bridge.cpp")
     add_files("src/testing/debug_server.h", "src/testing/debug_server.cpp")
+    add_files("src/testing/self_tests.h", "src/testing/self_tests.cpp")
     add_files("src/ui/icon_provider.h", "src/ui/icon_provider.cpp")
     add_files("resources/resources.qrc")
 

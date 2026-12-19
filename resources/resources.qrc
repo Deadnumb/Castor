@@ -9,7 +9,6 @@
         <file>qml/ui/CastorIconButton.qml</file>
         <file>qml/ui/CastorButton.qml</file>
         <file>qml/ui/CastorDivider.qml</file>
-        <file>qml/ui/CastorPaneHeader.qml</file>
         <file>qml/ui/CastorTreeRow.qml</file>
         <file>qml/ui/CastorWindowCaptions.qml</file>
         <file>qml/panels/Sidebar.qml</file>

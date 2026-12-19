@@ -35,6 +35,7 @@ public:
      * and opening or resuming @p resumeThreadId on demand. Passing an empty
      * @p resumeThreadId opens a fresh thread.
      */
+    bool ensureStarted(const QString &workingDir);
     void sendPrompt(const QString &workingDir, const QString &resumeThreadId, const QString &prompt);
 
     /**
@@ -56,12 +57,6 @@ public:
      */
     static bool resolveCodexInvocation(QString &outProgram, QStringList &outPrefixArgs);
 
-    /**
-     * Runs a synchronous `initialize` + `thread/start` probe for automated CLI
-     * health checks without consuming LLM tokens.
-     */
-    static int runHandshakeSelfTest(const QString &workingDir);
-
 signals:
     void traceUpdated(const QString &icon, const QString &text, const QString &elapsedMs);
     void threadOpened(const QString &threadId, const QString &modelName);
@@ -79,7 +74,6 @@ private slots:
 private:
     using ReplyHandler = std::function<void(const QJsonObject &result, const QJsonObject &error)>;
 
-    bool ensureStarted(const QString &workingDir);
     void sendInitialize();
     void openOrResumeThread(const QString &workDir, const QString &resumeThreadId);
     void dispatchPendingPrompt();

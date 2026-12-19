@@ -93,7 +93,6 @@ void AgentBridge::setDarkMode(bool dark)
     if (m_darkMode == dark) return;
     m_darkMode = dark;
     emit darkModeChanged();
-    emit docChanged();
 }
 
 bool AgentBridge::streaming() const { return m_runtime->streaming(); }

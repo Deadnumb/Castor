@@ -22,8 +22,6 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QString workspaceName READ workspaceName WRITE setWorkspaceName NOTIFY workspaceChanged)
     Q_PROPERTY(QString workspacePath READ workspacePath WRITE setWorkspacePath NOTIFY workspaceChanged)
     Q_PROPERTY(QString activeProjectId READ activeProjectId NOTIFY workspaceChanged)
-    Q_PROPERTY(QString activeDocTitle READ activeDocTitle NOTIFY docChanged)
-    Q_PROPERTY(QString activeDocHtml READ activeDocHtml NOTIFY docChanged)
     Q_PROPERTY(QString activeModel READ activeModel WRITE setActiveModel NOTIFY modelChanged)
     Q_PROPERTY(QString activeProvider READ activeProvider NOTIFY sessionChanged)
     Q_PROPERTY(QString activeSessionId READ activeSessionId NOTIFY sessionChanged)
@@ -51,8 +49,6 @@ public:
     void setWorkspacePath(const QString &path);
 
     QString activeProjectId() const;
-    QString activeDocTitle() const { return m_activeDocTitle; }
-    QString activeDocHtml() const { return m_activeDocHtml; }
 
     QString activeModel() const;
     void setActiveModel(const QString &model);
@@ -103,7 +99,6 @@ public:
 
 signals:
     void workspaceChanged();
-    void docChanged();
     void modelChanged();
     void sessionChanged();
     void projectsChanged();
@@ -118,8 +113,6 @@ private:
     std::unique_ptr<SessionStore> m_sessionStore;
     std::unique_ptr<AgentRuntime> m_runtime;
 
-    QString m_activeDocTitle;
-    QString m_activeDocHtml;
     QString m_lastStreamingSessionId;
     bool m_wasStreaming = false;
     bool m_darkMode = false;
