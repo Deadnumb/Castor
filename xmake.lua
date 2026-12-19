@@ -146,10 +146,13 @@ target("castor_core")
     )
 
     if is_plat("windows") then
+        add_files("src/platform/fs/win_atomic_file.cpp")
         add_files("src/platform/fs/win_mmap_file.cpp")
         add_files("src/platform/fs/win_dir_watcher.cpp")
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
         add_syslinks("bcrypt", "ws2_32", "mswsock", "advapi32", "kernel32", {public = true})
+    else
+        add_files("src/platform/fs/posix_atomic_file.cpp")
     end
 target_end()
 

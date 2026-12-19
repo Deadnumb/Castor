@@ -1,7 +1,8 @@
 #include "platform/process/win_job_object.h"
 
-#include "core/storage/async_writer.h"
 #include "core/storage/runtime_store.h"
+#include "platform/fs/atomic_file.h"
+#include "platform/win_utf8.h"
 
 #include <nlohmann/json.hpp>
 
@@ -15,26 +16,6 @@ namespace castor::platform {
 namespace {
 
 #ifdef _WIN32
-std::string formatOsError(DWORD code)
-{
-    char *buf = nullptr;
-    const DWORD len = FormatMessageA(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, code, 0, reinterpret_cast<LPSTR>(&buf), 0, nullptr);
-    std::string out = "Win32 error " + std::to_string(code);
-    if (len > 0 && buf) {
-        std::string msg(buf, len);
-        while (!msg.empty() && (msg.back() == '\r' || msg.back() == '\n' || msg.back() == ' ')) {
-            msg.pop_back();
-        }
-        if (!msg.empty()) {
-            out += ": " + msg;
-        }
-        LocalFree(buf);
-    }
-    return out;
-}
-
 std::uint64_t filetimeToU64(const FILETIME &ft) noexcept
 {
     return (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) |
@@ -76,7 +57,7 @@ bool WinJobObject::create(std::string &errorOut)
 
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (!job) {
-        errorOut = "CreateJobObjectW failed: " + formatOsError(GetLastError());
+        errorOut = "CreateJobObjectW failed: " + formatWin32Error(GetLastError());
         return false;
     }
 
@@ -85,7 +66,7 @@ bool WinJobObject::create(std::string &errorOut)
     if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info))) {
         const DWORD err = GetLastError();
         CloseHandle(job);
-        errorOut = "SetInformationJobObject failed: " + formatOsError(err);
+        errorOut = "SetInformationJobObject failed: " + formatWin32Error(err);
         return false;
     }
 
@@ -102,7 +83,7 @@ bool WinJobObject::assignProcessHandle(HANDLE hProcess, std::string &errorOut)
         }
     }
     if (!AssignProcessToJobObject(m_job, hProcess)) {
-        errorOut = "AssignProcessToJobObject failed: " + formatOsError(GetLastError());
+        errorOut = "AssignProcessToJobObject failed: " + formatWin32Error(GetLastError());
         return false;
     }
     return true;
@@ -144,7 +125,7 @@ bool WinJobObject::spawnProcess(std::wstring &commandLine,
         &si,
         &outPi);
     if (!created) {
-        errorOut = "CreateProcessW failed: " + formatOsError(GetLastError());
+        errorOut = "CreateProcessW failed: " + formatWin32Error(GetLastError());
         return false;
     }
 
@@ -154,7 +135,7 @@ bool WinJobObject::spawnProcess(std::wstring &commandLine,
         CloseHandle(outPi.hThread);
         CloseHandle(outPi.hProcess);
         outPi = {};
-        errorOut = "AssignProcessToJobObject failed: " + formatOsError(err);
+        errorOut = "AssignProcessToJobObject failed: " + formatWin32Error(err);
         return false;
     }
 
@@ -164,7 +145,7 @@ bool WinJobObject::spawnProcess(std::wstring &commandLine,
         CloseHandle(outPi.hThread);
         CloseHandle(outPi.hProcess);
         outPi = {};
-        errorOut = "ResumeThread failed: " + formatOsError(err);
+        errorOut = "ResumeThread failed: " + formatWin32Error(err);
         return false;
     }
 
@@ -256,11 +237,10 @@ bool OwnershipJournal::saveUnlocked(const std::vector<ProcessIdentity> &list) co
     }
     const std::string bytes = doc.dump(2);
     std::string err;
-    return castor::core::AsyncFileWriter::writeFileAtomic(
+    return castor::platform::writeFileAtomic(
         m_path,
-        reinterpret_cast<const std::uint8_t *>(bytes.data()),
-        bytes.size(),
-        0,
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(bytes.data()),
+                                      bytes.size()),
         err);
 }
 

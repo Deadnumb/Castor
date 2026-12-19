@@ -20,30 +20,10 @@ namespace {
 
 #ifdef _WIN32
 
+using castor::platform::formatWin32Error;
 using castor::platform::getEnvUtf8;
 using castor::platform::utf8ToWide;
 using castor::platform::wideToUtf8;
-
-std::string formatWinError(DWORD err)
-{
-    LPWSTR msgBuf = nullptr;
-    const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                        FORMAT_MESSAGE_IGNORE_INSERTS;
-    const DWORD len = FormatMessageW(
-        flags, nullptr, err, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPWSTR>(&msgBuf), 0, nullptr);
-    std::string out;
-    if (len > 0 && msgBuf) {
-        out = wideToUtf8(std::wstring_view(msgBuf, len));
-        LocalFree(msgBuf);
-        while (!out.empty() && (out.back() == '\r' || out.back() == '\n' || out.back() == ' ')) {
-            out.pop_back();
-        }
-    } else {
-        out = "Win32 error " + std::to_string(err);
-    }
-    return out;
-}
 
 DWORD remainingMillis(bool hasDeadline,
                       std::chrono::steady_clock::time_point deadline)
@@ -242,13 +222,13 @@ bool WinPipeClient::connect(std::string &errorOut)
         }
         const DWORD err = GetLastError();
         if (err != ERROR_PIPE_BUSY) {
-            errorOut = "Failed to connect to named pipe '" + m_config.pipePath + "': " + formatWinError(err);
+            errorOut = "Failed to connect to named pipe '" + m_config.pipePath + "': " + formatWin32Error(err);
             return false;
         }
         const DWORD waitMs = remainingMillis(hasDeadline, deadline);
         if (waitMs == 0 || !WaitNamedPipeW(widePipe.c_str(), waitMs)) {
             const DWORD waitErr = GetLastError();
-            errorOut = "Timed out waiting for named pipe '" + m_config.pipePath + "': " + formatWinError(waitErr);
+            errorOut = "Timed out waiting for named pipe '" + m_config.pipePath + "': " + formatWin32Error(waitErr);
             return false;
         }
     }
@@ -322,7 +302,7 @@ bool WinPipeClient::writeAll(const std::uint8_t *data,
         if (!ok) {
             const DWORD err = GetLastError();
             if (err != ERROR_IO_PENDING) {
-                errorOut = "Named pipe write failed: " + formatWinError(err);
+                errorOut = "Named pipe write failed: " + formatWin32Error(err);
                 return false;
             }
             const DWORD waitMs = remainingMillis(hasDeadline, deadline);
@@ -340,7 +320,7 @@ bool WinPipeClient::writeAll(const std::uint8_t *data,
                 return false;
             }
             if (!GetOverlappedResult(pipe, &ov, &written, FALSE)) {
-                errorOut = "Named pipe write failed: " + formatWinError(GetLastError());
+                errorOut = "Named pipe write failed: " + formatWin32Error(GetLastError());
                 return false;
             }
         }
@@ -388,7 +368,7 @@ bool WinPipeClient::readChunk(std::uint8_t *dst,
             return false;
         }
         if (err != ERROR_IO_PENDING) {
-            errorOut = "Named pipe read failed: " + formatWinError(err);
+            errorOut = "Named pipe read failed: " + formatWin32Error(err);
             return false;
         }
         const DWORD waitMs = timeoutMs == 0 ? INFINITE : static_cast<DWORD>(timeoutMs);
@@ -411,7 +391,7 @@ bool WinPipeClient::readChunk(std::uint8_t *dst,
             if (resErr == ERROR_BROKEN_PIPE || resErr == ERROR_PIPE_NOT_CONNECTED) {
                 errorOut = "Named pipe closed by server";
             } else {
-                errorOut = "Named pipe read failed: " + formatWinError(resErr);
+                errorOut = "Named pipe read failed: " + formatWin32Error(resErr);
             }
             return false;
         }

@@ -13,26 +13,6 @@ namespace castor::platform {
 
 namespace {
 
-std::string formatWin32Error(DWORD code)
-{
-    char *buf = nullptr;
-    const DWORD len = FormatMessageA(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, code, 0, reinterpret_cast<LPSTR>(&buf), 0, nullptr);
-    std::string out = "Win32 error " + std::to_string(code);
-    if (len > 0 && buf) {
-        std::string msg(buf, len);
-        while (!msg.empty() && (msg.back() == '\r' || msg.back() == '\n' || msg.back() == ' ')) {
-            msg.pop_back();
-        }
-        if (!msg.empty()) {
-            out += ": " + msg;
-        }
-        LocalFree(buf);
-    }
-    return out;
-}
-
 std::uint64_t fnv1a64Lower(std::wstring_view s) noexcept
 {
     std::uint64_t hash = 14695981039346656037ull;

@@ -1,4 +1,5 @@
 #include "platform/fs/win_dir_watcher.h"
+#include "platform/win_utf8.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -77,7 +78,7 @@ ChangeKind mapNotifyAction(DWORD action)
 
 std::string formatWin32Error(DWORD code, const char *op)
 {
-    return std::string(op) + " failed (err=" + std::to_string(code) + ")";
+    return std::string(op) + " failed: " + castor::platform::formatWin32Error(code);
 }
 #endif
 

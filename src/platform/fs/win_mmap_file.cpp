@@ -1,4 +1,5 @@
 #include "platform/fs/win_mmap_file.h"
+#include "platform/win_utf8.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,31 +27,7 @@ HANDLE toHandle(void *p) { return static_cast<HANDLE>(p); }
 
 std::string formatWin32Error(DWORD code, const char *op)
 {
-    char *msgBuf = nullptr;
-    const DWORD len = ::FormatMessageA(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr,
-        code,
-        MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPSTR>(&msgBuf),
-        0,
-        nullptr);
-    std::string result(op);
-    result += " failed (err=";
-    result += std::to_string(code);
-    result += ')';
-    if (len > 0 && msgBuf) {
-        std::string sysMsg(msgBuf, len);
-        while (!sysMsg.empty() && (sysMsg.back() == '\r' || sysMsg.back() == '\n' || sysMsg.back() == ' ')) {
-            sysMsg.pop_back();
-        }
-        if (!sysMsg.empty()) {
-            result += ": ";
-            result += sysMsg;
-        }
-        ::LocalFree(msgBuf);
-    }
-    return result;
+    return std::string(op) + " failed: " + castor::platform::formatWin32Error(code);
 }
 #endif
 

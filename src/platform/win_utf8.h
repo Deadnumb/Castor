@@ -83,6 +83,33 @@ inline std::string getEnvUtf8(const wchar_t *name)
     return wideToUtf8(buf);
 }
 
+inline std::string formatWin32Error(unsigned long code)
+{
+    LPWSTR msgBuf = nullptr;
+    const DWORD flags =
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
+    const DWORD len = ::FormatMessageW(
+        flags,
+        nullptr,
+        static_cast<DWORD>(code),
+        MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+        reinterpret_cast<LPWSTR>(&msgBuf),
+        0,
+        nullptr);
+    std::string out = "Win32 error " + std::to_string(code);
+    if (len > 0 && msgBuf) {
+        std::string msg = wideToUtf8(std::wstring_view(msgBuf, len));
+        ::LocalFree(msgBuf);
+        while (!msg.empty() && (msg.back() == '\r' || msg.back() == '\n' || msg.back() == ' ')) {
+            msg.pop_back();
+        }
+        if (!msg.empty()) {
+            out += ": " + msg;
+        }
+    }
+    return out;
+}
+
 #endif // _WIN32
 
 inline std::filesystem::path utf8ToPath(std::string_view utf8)

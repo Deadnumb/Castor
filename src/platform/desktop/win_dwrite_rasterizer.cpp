@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <dwrite.h>
 #include <dwrite_2.h>
+#include <wrl/client.h>
 
 #include <QChar>
 #include <QFont>
@@ -23,65 +24,9 @@
 #include <limits>
 #include <vector>
 
+using Microsoft::WRL::ComPtr;
+
 namespace {
-
-template <typename T>
-class ComPtr {
-public:
-    ComPtr() = default;
-    ~ComPtr() { reset(); }
-
-    ComPtr(const ComPtr &other) : m_ptr(other.m_ptr)
-    {
-        if (m_ptr) m_ptr->AddRef();
-    }
-
-    ComPtr(ComPtr &&other) noexcept : m_ptr(other.m_ptr)
-    {
-        other.m_ptr = nullptr;
-    }
-
-    ComPtr &operator=(const ComPtr &other)
-    {
-        if (this != &other) {
-            reset();
-            m_ptr = other.m_ptr;
-            if (m_ptr) m_ptr->AddRef();
-        }
-        return *this;
-    }
-
-    ComPtr &operator=(ComPtr &&other) noexcept
-    {
-        if (this != &other) {
-            reset();
-            m_ptr = other.m_ptr;
-            other.m_ptr = nullptr;
-        }
-        return *this;
-    }
-
-    void reset()
-    {
-        if (m_ptr) {
-            m_ptr->Release();
-            m_ptr = nullptr;
-        }
-    }
-
-    T **put()
-    {
-        reset();
-        return &m_ptr;
-    }
-
-    T *get() const noexcept { return m_ptr; }
-    T *operator->() const noexcept { return m_ptr; }
-    explicit operator bool() const noexcept { return m_ptr != nullptr; }
-
-private:
-    T *m_ptr = nullptr;
-};
 
 struct ClearTypeRunBitmap {
     RECT bounds{};
@@ -174,7 +119,7 @@ public:
                 measuringMode,
                 nullptr,
                 0,
-                colorEnumerator.put());
+                colorEnumerator.ReleaseAndGetAddressOf());
             if (SUCCEEDED(colorHr) && colorEnumerator) {
                 BOOL hasRun = FALSE;
                 while (SUCCEEDED(colorEnumerator->MoveNext(&hasRun)) && hasRun) {
@@ -252,7 +197,7 @@ public:
             DWRITE_MEASURING_MODE_NATURAL,
             originX,
             originY,
-            analysis.put());
+            analysis.ReleaseAndGetAddressOf());
         if (FAILED(hr) || !analysis) {
             return false;
         }
@@ -356,19 +301,20 @@ struct WinDWriteRasterizer::Impl {
 
     Impl()
     {
-        IUnknown *rawFactory = nullptr;
-        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &rawFactory)) || !rawFactory) {
+        ComPtr<IUnknown> rawFactory;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       rawFactory.GetAddressOf())) ||
+            !rawFactory) {
             return;
         }
-        *factory.put() = static_cast<IDWriteFactory *>(rawFactory);
-
-        IDWriteFactory2 *rawFactory2 = nullptr;
-        if (SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory2), reinterpret_cast<void **>(&rawFactory2))) && rawFactory2) {
-            *factory2.put() = rawFactory2;
+        if (FAILED(rawFactory.As(&factory)) || !factory) {
+            return;
         }
+        factory.As(&factory2);
 
         ComPtr<IDWriteRenderingParams> defaultParams;
-        if (SUCCEEDED(factory->CreateRenderingParams(defaultParams.put())) && defaultParams) {
+        if (SUCCEEDED(factory->CreateRenderingParams(defaultParams.GetAddressOf())) &&
+            defaultParams) {
             pixelGeometry = defaultParams->GetPixelGeometry();
         }
 
@@ -380,16 +326,17 @@ struct WinDWriteRasterizer::Impl {
         if (!factory || !factory2) return;
 
         ComPtr<IDWriteFontCollection> sysCollection;
-        if (FAILED(factory->GetSystemFontCollection(sysCollection.put())) || !sysCollection) {
+        if (FAILED(factory->GetSystemFontCollection(sysCollection.GetAddressOf())) ||
+            !sysCollection) {
             return;
         }
 
         ComPtr<IDWriteFontFallbackBuilder> builder;
-        if (FAILED(factory2->CreateFontFallbackBuilder(builder.put())) || !builder) {
+        if (FAILED(factory2->CreateFontFallbackBuilder(builder.GetAddressOf())) || !builder) {
             return;
         }
 
-        auto nerdFamilies = filterInstalledFamilies(sysCollection.get(), {
+        auto nerdFamilies = filterInstalledFamilies(sysCollection.Get(), {
             L"CaskaydiaCove NFM",
             L"CaskaydiaCove NF",
             L"Monaspace Xenon NF",
@@ -406,10 +353,10 @@ struct WinDWriteRasterizer::Impl {
             builder->AddMapping(
                 kPuaRanges, 2,
                 nerdFamilies.data(), static_cast<UINT32>(nerdFamilies.size()),
-                sysCollection.get());
+                sysCollection.Get());
         }
 
-        auto cjkFamilies = filterInstalledFamilies(sysCollection.get(), {
+        auto cjkFamilies = filterInstalledFamilies(sysCollection.Get(), {
             L"Microsoft YaHei UI",
             L"Microsoft YaHei",
             L"Sarasa Mono SC",
@@ -426,10 +373,10 @@ struct WinDWriteRasterizer::Impl {
             builder->AddMapping(
                 kCjkRanges, 5,
                 cjkFamilies.data(), static_cast<UINT32>(cjkFamilies.size()),
-                sysCollection.get());
+                sysCollection.Get());
         }
 
-        auto symbolFamilies = filterInstalledFamilies(sysCollection.get(), {
+        auto symbolFamilies = filterInstalledFamilies(sysCollection.Get(), {
             L"Segoe UI Symbol",
         });
         if (!symbolFamilies.empty()) {
@@ -439,15 +386,15 @@ struct WinDWriteRasterizer::Impl {
             builder->AddMapping(
                 kSymbolRanges, 1,
                 symbolFamilies.data(), static_cast<UINT32>(symbolFamilies.size()),
-                sysCollection.get());
+                sysCollection.Get());
         }
 
         ComPtr<IDWriteFontFallback> sysFallback;
-        if (SUCCEEDED(factory2->GetSystemFontFallback(sysFallback.put())) && sysFallback) {
-            builder->AddMappings(sysFallback.get());
+        if (SUCCEEDED(factory2->GetSystemFontFallback(sysFallback.GetAddressOf())) && sysFallback) {
+            builder->AddMappings(sysFallback.Get());
         }
 
-        builder->CreateFontFallback(fontFallback.put());
+        builder->CreateFontFallback(fontFallback.ReleaseAndGetAddressOf());
     }
 
     ComPtr<IDWriteTextFormat> createFormat(float emSizePx, bool bold, bool italic) const
@@ -469,7 +416,7 @@ struct WinDWriteRasterizer::Impl {
             DWRITE_FONT_STRETCH_NORMAL,
             emSizePx,
             L"en-US",
-            fmt.put());
+            fmt.GetAddressOf());
         if (FAILED(hr) || !fmt) {
             return {};
         }
@@ -477,11 +424,9 @@ struct WinDWriteRasterizer::Impl {
         fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
         if (fontFallback) {
-            IDWriteTextFormat1 *rawFmt1 = nullptr;
-            if (SUCCEEDED(fmt->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void **>(&rawFmt1))) && rawFmt1) {
-                ComPtr<IDWriteTextFormat1> fmt1;
-                *fmt1.put() = rawFmt1;
-                fmt1->SetFontFallback(fontFallback.get());
+            ComPtr<IDWriteTextFormat1> fmt1;
+            if (SUCCEEDED(fmt.As(&fmt1)) && fmt1) {
+                fmt1->SetFontFallback(fontFallback.Get());
             }
         }
         return fmt;
@@ -514,7 +459,7 @@ struct WinDWriteRasterizer::Impl {
             fmt,
             4096.0f,
             4096.0f,
-            layout.put());
+            layout.GetAddressOf());
         if (FAILED(hr) || !layout) {
             outNeedsFallback = true;
             return false;
@@ -537,7 +482,7 @@ struct WinDWriteRasterizer::Impl {
             }
         }
 
-        ClearTypeRunCollector collector(factory.get(), factory2.get(), baselineDeltaY);
+        ClearTypeRunCollector collector(factory.Get(), factory2.Get(), baselineDeltaY);
         if (FAILED(layout->Draw(nullptr, &collector, originX, 0.0f))) {
             outNeedsFallback = true;
             return false;
@@ -564,7 +509,7 @@ WinDWriteRasterizer::~WinDWriteRasterizer() = default;
 
 bool WinDWriteRasterizer::isValid() const noexcept
 {
-    return m_impl && static_cast<bool>(m_impl->factory);
+    return m_impl && m_impl->factory != nullptr;
 }
 
 void WinDWriteRasterizer::configure(const QString &family, int fontPx, int fontWeight,
@@ -609,7 +554,7 @@ GlyphRasterResult WinDWriteRasterizer::rasterize(const QString &text, char32_t p
     std::vector<ColorLayerBitmap> colorLayers;
     bool needsFallback = false;
 
-    if (!m_impl->collectRuns(m_impl->formats[styleIdx].get(), text, nerdPua, span, cellPhysW,
+    if (!m_impl->collectRuns(m_impl->formats[styleIdx].Get(), text, nerdPua, span, cellPhysW,
                              runs, colorLayers, needsFallback) ||
         needsFallback) {
         return m_impl->fallback.rasterize(text, primaryCp, bold, italic, span);
@@ -723,7 +668,7 @@ GlyphRasterResult WinDWriteRasterizer::rasterize(const QString &text, char32_t p
                     std::vector<ClearTypeRunBitmap> scaledRuns;
                     std::vector<ColorLayerBitmap> scaledColors;
                     bool scaledFallback = false;
-                    if (m_impl->collectRuns(scaledFmt.get(), text, true, span, cellPhysW,
+                    if (m_impl->collectRuns(scaledFmt.Get(), text, true, span, cellPhysW,
                                             scaledRuns, scaledColors, scaledFallback) &&
                         !scaledFallback && !scaledRuns.empty()) {
                         runs = std::move(scaledRuns);

@@ -1,109 +1,28 @@
 #include "app/viewer/code_document_model.h"
 
-#include <QCoreApplication>
+#include "platform/fs/atomic_file.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <limits>
 #include <string>
 #include <string_view>
-#include <thread>
-#include <vector>
 
 namespace {
 
 // Cap full-AST upfront parsing so multi-hundred-megabyte logs open instantaneously.
 constexpr std::uint64_t kMaxFullParseBytes = 8ull * 1024ull * 1024ull;
 constexpr int kHtmlCacheCapacity = 512;
-constexpr std::size_t kWriteBufferBytes = 64u * 1024u;
 
 QString normalizeComparablePath(const QString &path)
 {
     return QDir::cleanPath(QDir::fromNativeSeparators(QFileInfo(path).absoluteFilePath())).toLower();
 }
-
-#ifdef _WIN32
-QString formatWin32ErrorMessage(DWORD code, const char *op)
-{
-    char *msgBuf = nullptr;
-    const DWORD len = ::FormatMessageA(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr,
-        code,
-        MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPSTR>(&msgBuf),
-        0,
-        nullptr);
-    QString result = QString::fromLatin1(op) + QStringLiteral(" failed (err=%1)").arg(code);
-    if (len > 0 && msgBuf) {
-        QString sysMsg = QString::fromLocal8Bit(msgBuf, static_cast<int>(len)).trimmed();
-        if (!sysMsg.isEmpty()) {
-            result += QStringLiteral(": ") + sysMsg;
-        }
-        ::LocalFree(msgBuf);
-    }
-    return result;
-}
-
-class BufferedWinWriter {
-public:
-    explicit BufferedWinWriter(HANDLE handle)
-        : m_handle(handle)
-    {
-        m_buf.reserve(kWriteBufferBytes);
-    }
-
-    bool write(const char *data, std::size_t size, QString &errorOut)
-    {
-        std::size_t offset = 0;
-        while (offset < size) {
-            if (m_buf.size() == kWriteBufferBytes && !flush(errorOut)) {
-                return false;
-            }
-            const std::size_t space = kWriteBufferBytes - m_buf.size();
-            const std::size_t take = std::min(space, size - offset);
-            m_buf.insert(m_buf.end(), data + offset, data + offset + take);
-            offset += take;
-        }
-        return true;
-    }
-
-    bool flush(QString &errorOut)
-    {
-        std::size_t offset = 0;
-        while (offset < m_buf.size()) {
-            const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(m_buf.size() - offset, 1u << 24));
-            DWORD written = 0;
-            if (!::WriteFile(m_handle, m_buf.data() + offset, chunk, &written, nullptr) || written == 0) {
-                errorOut = formatWin32ErrorMessage(::GetLastError(), "WriteFile");
-                return false;
-            }
-            offset += written;
-        }
-        m_buf.clear();
-        return true;
-    }
-
-private:
-    HANDLE m_handle = INVALID_HANDLE_VALUE;
-    std::vector<char> m_buf;
-};
-#endif
 
 } // namespace
 
@@ -467,107 +386,52 @@ bool CodeDocumentModel::save(bool force)
     }
 
     const int total = m_cachedLineCount;
-    const QString tempPath =
-        targetPath + QStringLiteral(".castor.tmp.") + QString::number(QCoreApplication::applicationPid());
-
-#ifdef _WIN32
-    const std::wstring targetW = targetPath.toStdWString();
-    const std::wstring tempW = tempPath.toStdWString();
-
-    HANDLE hTemp = ::CreateFileW(
-        tempW.c_str(),
-        GENERIC_WRITE,
-        FILE_SHARE_READ,
-        nullptr,
-        CREATE_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
-    if (hTemp == INVALID_HANDLE_VALUE) {
-        setErrorMessage(formatWin32ErrorMessage(::GetLastError(), "CreateFileW"));
-        return false;
-    }
-
-    BufferedWinWriter writer(hTemp);
-    QString ioError;
-    bool writeOk = true;
-    const char *eol = m_usesCrLf ? "\r\n" : "\n";
-    const std::size_t eolLen = m_usesCrLf ? 2 : 1;
-
-    for (int i = 0; i < total; ++i) {
-        const QByteArray utf8 = rawLineText(i).toUtf8();
-        if (!utf8.isEmpty() && !writer.write(utf8.constData(), static_cast<std::size_t>(utf8.size()), ioError)) {
-            writeOk = false;
-            break;
-        }
-        if ((i + 1 < total || m_hasTrailingNewline) && !writer.write(eol, eolLen, ioError)) {
-            writeOk = false;
-            break;
-        }
-    }
-
-    if (writeOk && !writer.flush(ioError)) {
-        writeOk = false;
-    }
-    if (writeOk && !::FlushFileBuffers(hTemp)) {
-        ioError = formatWin32ErrorMessage(::GetLastError(), "FlushFileBuffers");
-        writeOk = false;
-    }
-    ::CloseHandle(hTemp);
-
-    if (!writeOk) {
-        ::DeleteFileW(tempW.c_str());
-        setErrorMessage(ioError);
-        return false;
-    }
-
-    // Files over 32 MiB hold a read mapping that must be released before ReplaceFileW on Windows.
+    const std::filesystem::path targetFsPath(targetPath.toStdWString());
     const bool hadPersistentMapping = m_mmap.hasActiveMapping();
-    if (hadPersistentMapping) {
-        m_mmap.releaseMapping();
-    }
+    bool releasedMapping = false;
+    std::string ioError;
 
-    m_ignoreNextReload = true;
-    bool replaced = false;
-    DWORD lastErr = 0;
-    for (int attempt = 0; attempt < 6; ++attempt) {
-        if (::ReplaceFileW(targetW.c_str(), tempW.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr)) {
-            replaced = true;
-            break;
-        }
-        lastErr = ::GetLastError();
-        if (lastErr == ERROR_FILE_NOT_FOUND) {
-            if (::MoveFileExW(tempW.c_str(), targetW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                replaced = true;
-                break;
+    const bool ok = castor::platform::writeFileAtomicStream(
+        targetFsPath,
+        [&](const castor::platform::AtomicWriteSink &writeChunk, std::string &err) -> bool {
+            const char *eol = m_usesCrLf ? "\r\n" : "\n";
+            const std::size_t eolLen = m_usesCrLf ? 2 : 1;
+            for (int i = 0; i < total; ++i) {
+                const QByteArray utf8 = rawLineText(i).toUtf8();
+                if (!utf8.isEmpty() &&
+                    !writeChunk(reinterpret_cast<const std::uint8_t *>(utf8.constData()),
+                                static_cast<std::size_t>(utf8.size()),
+                                err)) {
+                    return false;
+                }
+                if ((i + 1 < total || m_hasTrailingNewline) &&
+                    !writeChunk(reinterpret_cast<const std::uint8_t *>(eol), eolLen, err)) {
+                    return false;
+                }
             }
-            lastErr = ::GetLastError();
-        }
-        if (lastErr != ERROR_SHARING_VIOLATION &&
-            lastErr != ERROR_ACCESS_DENIED &&
-            lastErr != ERROR_UNABLE_TO_REMOVE_REPLACED) {
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2 + attempt * 2));
-    }
+            return true;
+        },
+        [&]() {
+            // Release persistent read mappings on large files right before atomic replacement.
+            if (hadPersistentMapping) {
+                m_mmap.releaseMapping();
+                releasedMapping = true;
+            }
+            m_ignoreNextReload = true;
+        },
+        ioError);
 
-    if (!replaced) {
-        ::DeleteFileW(tempW.c_str());
+    if (!ok) {
         m_ignoreNextReload = false;
-        if (hadPersistentMapping) {
+        if (releasedMapping) {
             std::string reopenErr;
-            m_mmap.open(std::filesystem::path(targetW), false, &reopenErr);
+            m_mmap.open(targetFsPath, false, &reopenErr);
         }
-        setErrorMessage(formatWin32ErrorMessage(lastErr, "ReplaceFileW"));
+        setErrorMessage(QString::fromStdString(ioError));
         return false;
     }
 
     return loadInternal(targetPath, false);
-#else
-    (void)total;
-    (void)tempPath;
-    setErrorMessage(QStringLiteral("Atomic save is only implemented on Windows"));
-    return false;
-#endif
 }
 
 void CodeDocumentModel::setPalette(const QVariantMap &colors)
