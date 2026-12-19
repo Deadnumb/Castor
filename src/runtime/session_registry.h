@@ -146,7 +146,7 @@ private:
         std::uint32_t streamId = 0;
         TerminalOutputCallback callback;
         std::size_t creditBytes = kDefaultTerminalCreditBytes;
-        std::vector<std::uint8_t> pendingBytes;
+        std::deque<std::uint8_t> pendingBytes;
         std::deque<std::vector<std::uint8_t>> deliveryQueue;
         std::shared_ptr<std::mutex> deliveryMutex = std::make_shared<std::mutex>();
         bool active = true;
@@ -162,6 +162,7 @@ private:
     std::string generateSessionId(SessionKind kind);
     void persistSessionsLocked();
     void persistEventsLocked(const SessionEntry &entry);
+    bool terminateSession(const std::string &sessionId, const char *finalStatus);
     void drainTerminalSink(std::uint32_t streamId, const std::shared_ptr<TerminalSink> &sink);
 
     castor::core::RuntimeStore *m_store = nullptr;

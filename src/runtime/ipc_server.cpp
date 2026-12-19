@@ -1,12 +1,14 @@
 #include "runtime/ipc_server.h"
-#include "platform/process/process_info.h"
 
+#include "platform/process/process_info.h"
+#include "runtime/builtin_rpc.h"
+
+#include <asio/experimental/channel.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -14,65 +16,11 @@ namespace castor::runtime {
 
 namespace {
 
-std::string jsonString(const nlohmann::json &obj, const char *key, const std::string &def = {})
-{
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_string()) return def;
-    return it->get<std::string>();
-}
-
-bool jsonBool(const nlohmann::json &obj, const char *key, bool def = false)
-{
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_boolean()) return def;
-    return it->get<bool>();
-}
-
-std::uint64_t jsonUInt64(const nlohmann::json &obj, const char *key, std::uint64_t def = 0)
-{
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end()) return def;
-    if (it->is_number_unsigned()) return it->get<std::uint64_t>();
-    if (it->is_number_integer()) {
-        const auto v = it->get<std::int64_t>();
-        return v >= 0 ? static_cast<std::uint64_t>(v) : def;
-    }
-    return def;
-}
-
-std::uint32_t jsonUInt32(const nlohmann::json &obj, const char *key, std::uint32_t def = 0)
-{
-    const std::uint64_t v = jsonUInt64(obj, key, static_cast<std::uint64_t>(def));
-    if (v > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
-        return def;
-    }
-    return static_cast<std::uint32_t>(v);
-}
-
-int jsonInt(const nlohmann::json &obj, const char *key, int def = 0)
-{
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end()) return def;
-    if (it->is_number_integer()) {
-        const auto v = it->get<std::int64_t>();
-        if (v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) {
-            return def;
-        }
-        return static_cast<int>(v);
-    }
-    if (it->is_number_unsigned()) {
-        const auto v = it->get<std::uint64_t>();
-        if (v > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-            return def;
-        }
-        return static_cast<int>(v);
-    }
-    return def;
-}
+using rpc_json::getBool;
+using rpc_json::getInt;
+using rpc_json::getString;
+using rpc_json::getUInt32;
+using rpc_json::getUInt64;
 
 std::string resolveCallerToken(const nlohmann::json &req,
                                const nlohmann::json &params,
@@ -82,11 +30,11 @@ std::string resolveCallerToken(const nlohmann::json &req,
     if (!isRootToken) {
         return defaultToken;
     }
-    const std::string overrideTok = jsonString(req, "token");
+    const std::string overrideTok = getString(req, "token");
     if (!overrideTok.empty()) {
         return overrideTok;
     }
-    const std::string paramTok = jsonString(params, "callerToken");
+    const std::string paramTok = getString(params, "callerToken");
     if (!paramTok.empty()) {
         return paramTok;
     }
@@ -116,6 +64,34 @@ nlohmann::json makeRpcErrorEnvelope(const nlohmann::json &id,
 
 } // namespace
 
+struct IpcServer::PendingWrite {
+    std::vector<std::uint8_t> bytes;
+    bool closeAfter = false;
+    bool stopServerAfter = false;
+};
+
+struct IpcServer::ConnectionState : public std::enable_shared_from_this<ConnectionState> {
+    using WriteChannel = asio::experimental::channel<void(asio::error_code, PendingWrite)>;
+
+    std::uint64_t id = 0;
+    std::shared_ptr<castor::platform::IpcConnection> conn;
+    WriteChannel writeChannel;
+    std::set<std::string> subscribedSessions;
+    bool authenticated = false;
+    bool isRootToken = false;
+    std::string authToken;
+    std::atomic<bool> closed{false};
+
+    ConnectionState(asio::io_context &io,
+                    std::uint64_t connId,
+                    std::shared_ptr<castor::platform::IpcConnection> c)
+        : id(connId)
+        , conn(std::move(c))
+        , writeChannel(io, kMaxPendingWriteFrames)
+    {
+    }
+};
+
 IpcServer::IpcServer(Scheduler &scheduler,
                      SessionRegistry &sessions,
                      castor::core::Libgit2Service &git,
@@ -126,11 +102,31 @@ IpcServer::IpcServer(Scheduler &scheduler,
     , m_config(std::move(config))
     , m_startTime(std::chrono::steady_clock::now())
 {
+    registerBuiltinRpc(
+        *this,
+        BuiltinRpcContext{
+            .scheduler = m_scheduler,
+            .sessions = m_sessions,
+            .git = m_git,
+            .instanceName = m_config.instanceName,
+            .endpoint = m_config.endpoint,
+            .uptimeMs = [this]() { return uptimeMs(); },
+            .connectionCount = [this]() { return connectionCount(); },
+        });
 }
 
 IpcServer::~IpcServer()
 {
     stop();
+}
+
+void IpcServer::registerBuiltinRpcHandler(std::string method,
+                                          BuiltinRpcHandler handler,
+                                          bool allowScoped)
+{
+    if (method.empty() || !handler) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_builtinHandlers[std::move(method)] = BuiltinMethodEntry{std::move(handler), allowScoped};
 }
 
 void IpcServer::registerRpcHandler(std::string method, RpcHandler handler)
@@ -248,7 +244,8 @@ asio::awaitable<void> IpcServer::acceptLoop()
                 if (m_stopping.load(std::memory_order_acquire) ||
                     ec == asio::error::operation_aborted ||
                     ec == asio::error::access_denied) {
-                    if (ec && ec != asio::error::operation_aborted && !m_stopping.load(std::memory_order_acquire)) {
+                    if (ec && ec != asio::error::operation_aborted &&
+                        !m_stopping.load(std::memory_order_acquire)) {
                         spdlog::error("castor-runtime acceptLoop exiting: {}", ec.message());
                     }
                     break;
@@ -266,7 +263,8 @@ asio::awaitable<void> IpcServer::acceptLoop()
             }
 
             const std::uint64_t connId = m_nextConnId.fetch_add(1, std::memory_order_relaxed);
-            auto state = std::make_shared<ConnectionState>(m_scheduler.ioContext(), connId, std::move(conn));
+            auto state = std::make_shared<ConnectionState>(
+                m_scheduler.ioContext(), connId, std::move(conn));
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 m_connections[connId] = state;
@@ -296,17 +294,21 @@ void IpcServer::enqueueFrame(const std::shared_ptr<ConnectionState> &state,
     if (!state || state->closed.load(std::memory_order_acquire)) {
         return;
     }
-    asio::post(m_scheduler.ioContext(), [this, state, wire = std::move(wire), closeAfter, stopServerAfter]() mutable {
-        if (state->closed.load(std::memory_order_acquire)) {
-            return;
-        }
-        if (!closeAfter && !stopServerAfter && state->writeQueue.size() >= kMaxPendingWriteFrames) {
-            closeConnection(state);
-            return;
-        }
-        state->writeQueue.push_back(PendingWrite{std::move(wire), closeAfter, stopServerAfter});
-        state->writeSignal.cancel();
-    });
+    asio::post(m_scheduler.ioContext(),
+               [this, state, wire = std::move(wire), closeAfter, stopServerAfter]() mutable {
+                   if (state->closed.load(std::memory_order_acquire)) {
+                       return;
+                   }
+                   const bool sent = state->writeChannel.try_send(
+                       asio::error_code{},
+                       PendingWrite{std::move(wire), closeAfter, stopServerAfter});
+                   if (!sent) {
+                       if (stopServerAfter) {
+                           triggerStopCallback();
+                       }
+                       closeConnection(state);
+                   }
+               });
 }
 
 void IpcServer::closeConnection(const std::shared_ptr<ConnectionState> &state)
@@ -316,7 +318,7 @@ void IpcServer::closeConnection(const std::shared_ptr<ConnectionState> &state)
     }
     m_sessions.unsubscribeAllForOwner(state->id);
     m_sessions.unregisterTerminalSinksForOwner(state->id);
-    state->writeSignal.cancel();
+    asio::post(m_scheduler.ioContext(), [state]() { state->writeChannel.close(); });
     if (state->conn) {
         state->conn->close();
     }
@@ -339,14 +341,11 @@ asio::awaitable<void> IpcServer::writerLoop(std::shared_ptr<ConnectionState> sta
 {
     try {
         while (!state->closed.load(std::memory_order_acquire)) {
-            if (state->writeQueue.empty()) {
-                asio::error_code timerEc;
-                co_await state->writeSignal.async_wait(asio::redirect_error(asio::use_awaitable, timerEc));
-                continue;
+            auto [recvEc, item] =
+                co_await state->writeChannel.async_receive(asio::as_tuple(asio::use_awaitable));
+            if (recvEc || state->closed.load(std::memory_order_acquire)) {
+                break;
             }
-
-            PendingWrite item = std::move(state->writeQueue.front());
-            state->writeQueue.pop_front();
 
             asio::error_code writeEc;
             co_await state->conn->asyncWriteAll(item.bytes.data(), item.bytes.size(), writeEc);
@@ -415,9 +414,11 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
         castor::protocol::FrameStreamDecoder decoder;
         std::array<std::uint8_t, 65536> readBuf{};
 
-        while (!state->closed.load(std::memory_order_acquire) && !m_stopping.load(std::memory_order_acquire)) {
+        while (!state->closed.load(std::memory_order_acquire) &&
+               !m_stopping.load(std::memory_order_acquire)) {
             asio::error_code readEc;
-            const std::size_t n = co_await state->conn->asyncReadSome(readBuf.data(), readBuf.size(), readEc);
+            const std::size_t n =
+                co_await state->conn->asyncReadSome(readBuf.data(), readBuf.size(), readEc);
             if (readEc || n == 0) {
                 break;
             }
@@ -428,7 +429,10 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     {"code", "ERR_BAD_FRAME"},
                     {"message", decoder.errorMessage()},
                 };
-                enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()), true);
+                enqueueFrame(
+                    state,
+                    castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()),
+                    true);
                 co_return;
             }
 
@@ -441,20 +445,27 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "First frame must be Hello"},
                         };
-                        enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()), true);
+                        enqueueFrame(state,
+                                     castor::protocol::encodeJsonFrame(
+                                         castor::protocol::FrameType::Error, err.dump()),
+                                     true);
                         co_return;
                     }
-                    const nlohmann::json hello = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                    const nlohmann::json hello =
+                        nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                     if (hello.is_discarded() || !hello.is_object()) {
                         const nlohmann::json err = {
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "Invalid Hello JSON payload"},
                         };
-                        enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()), true);
+                        enqueueFrame(state,
+                                     castor::protocol::encodeJsonFrame(
+                                         castor::protocol::FrameType::Error, err.dump()),
+                                     true);
                         co_return;
                     }
-                    const int version = jsonInt(hello, "version", 0);
-                    const std::string token = jsonString(hello, "token");
+                    const int version = getInt(hello, "version", 0);
+                    const std::string token = getString(hello, "token");
                     const bool isRoot = !token.empty() && !m_config.token.empty() &&
                                         castor::protocol::constantTimeEquals(token, m_config.token);
                     bool isExtraValid = false;
@@ -474,7 +485,10 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "Unsupported protocol version or invalid capability token"},
                         };
-                        enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()), true);
+                        enqueueFrame(state,
+                                     castor::protocol::encodeJsonFrame(
+                                         castor::protocol::FrameType::Error, err.dump()),
+                                     true);
                         co_return;
                     }
                     state->authenticated = true;
@@ -486,7 +500,8 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                         {"pid", castor::platform::currentPid()},
                         {"server", "castor-runtime"},
                     };
-                    enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::HelloAck, ack.dump()));
+                    enqueueFrame(state, castor::protocol::encodeJsonFrame(
+                                            castor::protocol::FrameType::HelloAck, ack.dump()));
                     continue;
                 }
 
@@ -501,14 +516,17 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     break;
 
                 case castor::protocol::FrameType::RpcRequest: {
-                    const nlohmann::json req = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                    const nlohmann::json req =
+                        nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                     if (req.is_discarded() || !req.is_object()) {
-                        const nlohmann::json resp = makeRpcErrorEnvelope(nullptr, "ERR_PARSE", "Invalid RPC JSON");
-                        enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::RpcResponse, resp.dump()));
+                        const nlohmann::json resp =
+                            makeRpcErrorEnvelope(nullptr, "ERR_PARSE", "Invalid RPC JSON");
+                        enqueueFrame(state, castor::protocol::encodeJsonFrame(
+                                                castor::protocol::FrameType::RpcResponse, resp.dump()));
                         break;
                     }
                     const nlohmann::json id = req.contains("id") ? req["id"] : nlohmann::json(nullptr);
-                    const std::string method = jsonString(req, "method");
+                    const std::string method = getString(req, "method");
                     const nlohmann::json params = req.contains("params") && req["params"].is_object()
                                                       ? req["params"]
                                                       : nlohmann::json::object();
@@ -526,14 +544,18 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                         dispatchAsyncRpc(state, id, params, callerToken, asyncHandler);
                         break;
                     }
-                    const RpcOutcome outcome = co_await dispatchRpc(req, state->authToken, state->isRootToken);
+                    const RpcOutcome outcome =
+                        co_await dispatchRpc(req, state->authToken, state->isRootToken);
                     try {
                         enqueueFrame(state,
-                                     castor::protocol::encodeJsonFrame(castor::protocol::FrameType::RpcResponse, outcome.envelope.dump()),
+                                     castor::protocol::encodeJsonFrame(
+                                         castor::protocol::FrameType::RpcResponse,
+                                         outcome.envelope.dump()),
                                      false,
                                      outcome.triggerStop);
                     } catch (const std::exception &ex) {
-                        const nlohmann::json err = makeRpcErrorEnvelope(id, "ERR_FRAME_TOO_LARGE", ex.what());
+                        const nlohmann::json err =
+                            makeRpcErrorEnvelope(id, "ERR_FRAME_TOO_LARGE", ex.what());
                         enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                                 castor::protocol::FrameType::RpcResponse, err.dump()));
                     }
@@ -556,27 +578,31 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     }
 
                     if (frame.type == castor::protocol::FrameType::Subscribe) {
-                        const nlohmann::json sub = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                        const nlohmann::json sub =
+                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                         if (sub.is_discarded() || !sub.is_object()) break;
-                        const std::string sessionId = jsonString(sub, "sessionId");
-                        const std::uint64_t afterSeq = jsonUInt64(sub, "afterSeq", 0);
-                        std::uint32_t streamId = jsonUInt32(sub, "streamId", frame.streamId);
-                        const bool wantTerminal = jsonBool(sub, "subscribeTerminal", streamId > 0);
+                        const std::string sessionId = getString(sub, "sessionId");
+                        const std::uint64_t afterSeq = getUInt64(sub, "afterSeq", 0);
+                        std::uint32_t streamId = getUInt32(sub, "streamId", frame.streamId);
+                        const bool wantTerminal = getBool(sub, "subscribeTerminal", streamId > 0);
                         std::weak_ptr<ConnectionState> weakState = state;
 
                         if (!sessionId.empty()) {
                             if (state->subscribedSessions.insert(sessionId).second) {
-                                m_sessions.subscribe(sessionId, afterSeq, state->id,
-                                                     [this, weakState](const SessionEvent &ev) {
-                                                         if (auto s = weakState.lock()) {
-                                                             try {
-                                                                 enqueueFrame(s, castor::protocol::encodeJsonFrame(
-                                                                                     castor::protocol::FrameType::EventPush,
-                                                                                     ev.toJson().dump()));
-                                                             } catch (const std::exception &) {
-                                                             }
-                                                         }
-                                                     });
+                                m_sessions.subscribe(
+                                    sessionId, afterSeq, state->id,
+                                    [this, weakState](const SessionEvent &ev) {
+                                        if (auto s = weakState.lock()) {
+                                            try {
+                                                enqueueFrame(
+                                                    s,
+                                                    castor::protocol::encodeJsonFrame(
+                                                        castor::protocol::FrameType::EventPush,
+                                                        ev.toJson().dump()));
+                                            } catch (const std::exception &) {
+                                            }
+                                        }
+                                    });
                             }
                             if (streamId == 0 && wantTerminal) {
                                 if (auto sid = m_sessions.streamIdForSession(sessionId)) {
@@ -588,25 +614,33 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                             m_sessions.registerTerminalSink(
                                 streamId,
                                 state->id,
-                                [this, weakState](std::uint32_t sid, const std::uint8_t *data, std::size_t len) {
+                                [this, weakState](std::uint32_t sid,
+                                                  const std::uint8_t *data,
+                                                  std::size_t len) {
                                     if (auto s = weakState.lock()) {
                                         try {
-                                            enqueueFrame(s, castor::protocol::encodeRawFrame(
-                                                                castor::protocol::FrameType::TerminalOutput,
-                                                                data, len, sid, castor::protocol::kFlagRawBinary));
+                                            enqueueFrame(
+                                                s,
+                                                castor::protocol::encodeRawFrame(
+                                                    castor::protocol::FrameType::TerminalOutput,
+                                                    data,
+                                                    len,
+                                                    sid,
+                                                    castor::protocol::kFlagRawBinary));
                                         } catch (const std::exception &) {
                                         }
                                     }
                                 });
                         }
                     } else if (frame.type == castor::protocol::FrameType::Unsubscribe) {
-                        const nlohmann::json unsub = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                        const nlohmann::json unsub =
+                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                         if (!unsub.is_discarded() && unsub.is_object()) {
-                            const std::uint32_t streamId = jsonUInt32(unsub, "streamId", frame.streamId);
+                            const std::uint32_t streamId = getUInt32(unsub, "streamId", frame.streamId);
                             if (streamId > 0) {
                                 m_sessions.unregisterTerminalSink(streamId, state->id);
                             }
-                            if (jsonBool(unsub, "all", false)) {
+                            if (getBool(unsub, "all", false)) {
                                 state->subscribedSessions.clear();
                                 m_sessions.unsubscribeAllForOwner(state->id);
                                 m_sessions.unregisterTerminalSinksForOwner(state->id);
@@ -614,22 +648,29 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                         }
                     } else if (frame.type == castor::protocol::FrameType::TerminalInput) {
                         if (frame.streamId > 0 && !frame.payload.empty()) {
-                            m_sessions.writeTerminalInput(frame.streamId, frame.payload.data(), frame.payload.size());
+                            m_sessions.writeTerminalInput(
+                                frame.streamId, frame.payload.data(), frame.payload.size());
                         }
                     } else if (frame.type == castor::protocol::FrameType::TerminalResize) {
-                        const nlohmann::json sz = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                        const nlohmann::json sz =
+                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                         if (!sz.is_discarded() && sz.is_object() && frame.streamId > 0) {
-                            m_sessions.resizeTerminal(frame.streamId, jsonInt(sz, "cols", 120), jsonInt(sz, "rows", 30));
+                            m_sessions.resizeTerminal(
+                                frame.streamId, getInt(sz, "cols", 120), getInt(sz, "rows", 30));
                         }
                     } else if (frame.type == castor::protocol::FrameType::FlowCredit) {
-                        const nlohmann::json fc = nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
+                        const nlohmann::json fc =
+                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
                         if (!fc.is_discarded() && fc.is_object()) {
-                            const std::uint32_t streamId = jsonUInt32(fc, "streamId", frame.streamId);
+                            const std::uint32_t streamId = getUInt32(fc, "streamId", frame.streamId);
                             const std::uint64_t rawBytes =
-                                jsonUInt64(fc, "bytes", jsonUInt64(fc, "credits", 0));
+                                getUInt64(fc, "bytes", getUInt64(fc, "credits", 0));
                             if (streamId > 0 && rawBytes > 0) {
                                 m_sessions.grantFlowCredit(
-                                    streamId, state->id, static_cast<std::size_t>(std::min<std::uint64_t>(rawBytes, 16u * 1024u * 1024u)));
+                                    streamId,
+                                    state->id,
+                                    static_cast<std::size_t>(
+                                        std::min<std::uint64_t>(rawBytes, 16u * 1024u * 1024u)));
                             }
                         }
                     }
@@ -658,7 +699,7 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
 {
     RpcOutcome outcome;
     const nlohmann::json id = req.contains("id") ? req["id"] : nlohmann::json(nullptr);
-    const std::string method = jsonString(req, "method");
+    const std::string method = getString(req, "method");
     const nlohmann::json params = req.contains("params") && req["params"].is_object()
                                       ? req["params"]
                                       : nlohmann::json::object();
@@ -670,11 +711,13 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
     const std::string callerToken = resolveCallerToken(req, params, defaultToken, isRootToken);
 
     RpcHandler custom;
+    BuiltinMethodEntry builtin;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_customHandlers.find(method);
-        if (it != m_customHandlers.end()) {
+        if (auto it = m_customHandlers.find(method); it != m_customHandlers.end()) {
             custom = it->second;
+        } else if (auto bit = m_builtinHandlers.find(method); bit != m_builtinHandlers.end()) {
+            builtin = bit->second;
         }
     }
 
@@ -690,285 +733,30 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
         co_return outcome;
     }
 
-    // Default-deny built-in RPCs for non-root scoped child tokens.
-    if (!isRootToken && method != "runtime.ping") {
+    // Default-deny built-in RPCs for non-root scoped child tokens unless explicitly allowed.
+    if (!isRootToken && !builtin.allowScoped) {
         outcome.envelope = makeRpcErrorEnvelope(
             id, "ERR_UNAUTHORIZED", "Scoped child tokens are only permitted to call runtime.ping");
         co_return outcome;
     }
 
+    if (!builtin.handler) {
+        outcome.envelope = makeRpcErrorEnvelope(id, "ERR_METHOD_NOT_FOUND", "Unknown RPC method: " + method);
+        co_return outcome;
+    }
+
     try {
-        nlohmann::json res = co_await dispatchBuiltinRpc(method, params, outcome.triggerStop);
-        if (res.is_object() && res.contains("__castorError")) {
-            const auto &errObj = res["__castorError"];
-            outcome.envelope = makeRpcErrorEnvelope(
-                id,
-                jsonString(errObj, "code", "ERR_RPC"),
-                jsonString(errObj, "message", "RPC failed"));
+        BuiltinRpcResult res = co_await builtin.handler(params);
+        if (!res.ok()) {
+            outcome.envelope = makeRpcErrorEnvelope(id, res.errorCode, res.errorMessage);
         } else {
-            outcome.envelope = {{"id", id}, {"result", std::move(res)}};
+            outcome.envelope = {{"id", id}, {"result", std::move(res.result)}};
+            outcome.triggerStop = res.triggerStop;
         }
     } catch (const std::exception &ex) {
         outcome.envelope = makeRpcErrorEnvelope(id, "ERR_INTERNAL", ex.what());
     }
     co_return outcome;
-}
-
-asio::awaitable<nlohmann::json> IpcServer::dispatchBuiltinRpc(const std::string &method,
-                                                              const nlohmann::json &params,
-                                                              bool &outTriggerStop)
-{
-    auto rpcErr = [](std::string code, std::string msg) -> nlohmann::json {
-        return {{"__castorError", {{"code", std::move(code)}, {"message", std::move(msg)}}}};
-    };
-
-    if (method == "runtime.ping") {
-        co_return nlohmann::json{
-            {"ok", true},
-            {"pong", true},
-            {"uptimeMs", uptimeMs()},
-            {"pid", castor::platform::currentPid()},
-            {"instance", m_config.instanceName},
-        };
-    }
-
-    if (method == "runtime.status") {
-        co_return nlohmann::json{
-            {"ok", true},
-            {"version", castor::protocol::kProtocolVersion},
-            {"instance", m_config.instanceName},
-            {"pid", castor::platform::currentPid()},
-            {"endpoint", m_config.endpoint},
-            {"uptimeMs", uptimeMs()},
-            {"sessionCount", m_sessions.sessionCount()},
-            {"connectionCount", connectionCount()},
-        };
-    }
-
-    if (method == "runtime.stop") {
-        outTriggerStop = true;
-        co_return nlohmann::json{
-            {"ok", true},
-            {"stopping", true},
-        };
-    }
-
-    if (method == "session.create") {
-        const std::string title = jsonString(params, "title", "Chat");
-        const std::string projectPath = jsonString(params, "projectPath");
-        const std::string cwd = jsonString(params, "cwd");
-        const std::string vendor = jsonString(params, "vendor", "openai");
-        const std::string customId = jsonString(params, "id");
-        co_return co_await m_scheduler.runBlocking(
-            [this, title, projectPath, cwd, vendor, customId]() -> nlohmann::json {
-                const SessionRecord rec =
-                    m_sessions.createChatSession(title, projectPath, cwd, vendor, customId);
-                return rec.toJson();
-            });
-    }
-
-    if (method == "session.list") {
-        nlohmann::json list = nlohmann::json::array();
-        for (const auto &s : m_sessions.listSessions()) {
-            list.push_back(s.toJson());
-        }
-        co_return nlohmann::json{{"sessions", std::move(list)}};
-    }
-
-    if (method == "session.get") {
-        const std::string sessionId = jsonString(params, "sessionId");
-        const auto rec = m_sessions.getSession(sessionId);
-        if (!rec.has_value()) {
-            co_return rpcErr("ERR_NOT_FOUND", "Session not found");
-        }
-        co_return rec->toJson();
-    }
-
-    if (method == "session.send") {
-        const std::string sessionId = jsonString(params, "sessionId");
-        const std::string eventType = jsonString(params, "type", "user.message");
-        nlohmann::json payload =
-            (params.contains("payload") && params["payload"].is_object())
-                ? params["payload"]
-                : nlohmann::json::object();
-        if (params.contains("text") && !payload.contains("text")) {
-            payload["text"] = params["text"];
-        }
-        const std::uint64_t seq = m_sessions.appendEvent(sessionId, eventType, std::move(payload));
-        if (seq == 0) {
-            co_return rpcErr("ERR_NOT_FOUND", "Session not found");
-        }
-        co_return nlohmann::json{{"ok", true}, {"sessionId", sessionId}, {"seq", seq}};
-    }
-
-    if (method == "session.stop") {
-        const std::string sessionId = jsonString(params, "sessionId");
-        co_return co_await m_scheduler.runBlocking([this, sessionId, rpcErr]() -> nlohmann::json {
-            if (!m_sessions.stopSession(sessionId)) {
-                return rpcErr("ERR_NOT_FOUND", "Session not found");
-            }
-            return nlohmann::json{{"ok", true}, {"sessionId", sessionId}};
-        });
-    }
-
-    if (method == "session.kill") {
-        const std::string sessionId = jsonString(params, "sessionId");
-        co_return co_await m_scheduler.runBlocking([this, sessionId, rpcErr]() -> nlohmann::json {
-            if (!m_sessions.killSession(sessionId)) {
-                return rpcErr("ERR_NOT_FOUND", "Session not found");
-            }
-            return nlohmann::json{{"ok", true}, {"sessionId", sessionId}};
-        });
-    }
-
-    if (method == "terminal.create") {
-        const std::string title = jsonString(params, "title", "Terminal");
-        const std::string cwd = jsonString(params, "cwd");
-        const int cols = jsonInt(params, "cols", 120);
-        const int rows = jsonInt(params, "rows", 30);
-        const std::string cmd = jsonString(params, "command");
-        const bool spawnPty = jsonBool(params, "spawnPty", true);
-        const std::string customId = jsonString(params, "id");
-        co_return co_await m_scheduler.runBlocking(
-            [this, title, cwd, cols, rows, cmd, spawnPty, customId, rpcErr]() -> nlohmann::json {
-                std::string err;
-                const SessionRecord rec = m_sessions.createTerminalSession(
-                    title, cwd, cols, rows, cmd, spawnPty, err, customId);
-                if (!err.empty() || rec.id.empty()) {
-                    return rpcErr("ERR_TERMINAL_SPAWN", err.empty() ? "Failed to start terminal" : err);
-                }
-                return rec.toJson();
-            });
-    }
-
-    if (method == "terminal.resize") {
-        std::uint32_t streamId = jsonUInt32(params, "streamId", 0u);
-        if (streamId == 0) {
-            const std::string sessionId = jsonString(params, "sessionId");
-            if (auto sid = m_sessions.streamIdForSession(sessionId)) {
-                streamId = *sid;
-            }
-        }
-        const int cols = jsonInt(params, "cols", 120);
-        const int rows = jsonInt(params, "rows", 30);
-        if (streamId == 0 || !m_sessions.resizeTerminal(streamId, cols, rows)) {
-            co_return rpcErr("ERR_NOT_FOUND", "Terminal stream not found");
-        }
-        co_return nlohmann::json{{"ok", true}, {"streamId", streamId}, {"cols", cols}, {"rows", rows}};
-    }
-
-    if (method == "git.status") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        co_return co_await m_scheduler.runBlocking([this, repoPath, rpcErr]() -> nlohmann::json {
-            const auto st = m_git.status(repoPath);
-            if (!st.ok) return rpcErr("ERR_GIT", st.error);
-            const auto br = m_git.currentBranch(repoPath);
-            nlohmann::json entries = nlohmann::json::array();
-            for (const auto &e : st.value) entries.push_back(e.toJson());
-            return {
-                {"branch", br.ok ? br.value : std::string()},
-                {"entries", std::move(entries)},
-            };
-        });
-    }
-
-    if (method == "git.diff") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const bool staged = jsonBool(params, "staged", false);
-        const std::string filter = jsonString(params, "path");
-        co_return co_await m_scheduler.runBlocking([this, repoPath, staged, filter, rpcErr]() -> nlohmann::json {
-            const auto d = m_git.diff(repoPath, staged, filter);
-            if (!d.ok) return rpcErr("ERR_GIT", d.error);
-            return {{"patch", d.value}, {"staged", staged}};
-        });
-    }
-
-    if (method == "git.log") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const std::size_t maxCount = static_cast<std::size_t>(
-            std::min<std::uint64_t>(jsonUInt64(params, "maxCount", 30), 1000));
-        co_return co_await m_scheduler.runBlocking([this, repoPath, maxCount, rpcErr]() -> nlohmann::json {
-            const auto l = m_git.log(repoPath, maxCount);
-            if (!l.ok) return rpcErr("ERR_GIT", l.error);
-            nlohmann::json commits = nlohmann::json::array();
-            for (const auto &c : l.value) commits.push_back(c.toJson());
-            return {{"commits", std::move(commits)}};
-        });
-    }
-
-    if (method == "git.branches") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const bool includeRemote = jsonBool(params, "includeRemote", true);
-        co_return co_await m_scheduler.runBlocking([this, repoPath, includeRemote, rpcErr]() -> nlohmann::json {
-            const auto b = m_git.branches(repoPath, includeRemote);
-            if (!b.ok) return rpcErr("ERR_GIT", b.error);
-            nlohmann::json list = nlohmann::json::array();
-            for (const auto &item : b.value) list.push_back(item.toJson());
-            return {{"branches", std::move(list)}};
-        });
-    }
-
-    if (method == "git.worktrees") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const std::string action = jsonString(params, "action", "list");
-        const std::string name = jsonString(params, "name");
-        const std::string wtPath = jsonString(params, "path");
-        const std::string branch = jsonString(params, "branch");
-        const bool force = jsonBool(params, "force", false);
-        co_return co_await m_scheduler.runBlocking(
-            [this, repoPath, action, name, wtPath, branch, force, rpcErr]() -> nlohmann::json {
-                if (action == "add") {
-                    const auto res = m_git.addWorktree(repoPath, name, wtPath, branch);
-                    if (!res.ok) return rpcErr("ERR_GIT", res.error);
-                    return {{"ok", true}, {"path", res.value}};
-                }
-                if (action == "remove") {
-                    const auto res = m_git.removeWorktree(repoPath, name, force);
-                    if (!res.ok) return rpcErr("ERR_GIT", res.error);
-                    return {{"ok", true}};
-                }
-                const auto res = m_git.worktrees(repoPath);
-                if (!res.ok) return rpcErr("ERR_GIT", res.error);
-                nlohmann::json list = nlohmann::json::array();
-                for (const auto &wt : res.value) list.push_back(wt.toJson());
-                return {{"worktrees", std::move(list)}};
-            });
-    }
-
-    if (method == "git.stage") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const std::string path = jsonString(params, "path");
-        co_return co_await m_scheduler.runBlocking([this, repoPath, path, rpcErr]() -> nlohmann::json {
-            const auto res = m_git.stageFile(repoPath, path);
-            if (!res.ok) return rpcErr("ERR_GIT", res.error);
-            return {{"ok", true}, {"path", path}};
-        });
-    }
-
-    if (method == "git.unstage") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const std::string path = jsonString(params, "path");
-        co_return co_await m_scheduler.runBlocking([this, repoPath, path, rpcErr]() -> nlohmann::json {
-            const auto res = m_git.unstageFile(repoPath, path);
-            if (!res.ok) return rpcErr("ERR_GIT", res.error);
-            return {{"ok", true}, {"path", path}};
-        });
-    }
-
-    if (method == "git.commit") {
-        const std::string repoPath = jsonString(params, "repoPath");
-        const std::string msg = jsonString(params, "message");
-        const std::string authorName = jsonString(params, "authorName");
-        const std::string authorEmail = jsonString(params, "authorEmail");
-        co_return co_await m_scheduler.runBlocking(
-            [this, repoPath, msg, authorName, authorEmail, rpcErr]() -> nlohmann::json {
-                const auto res = m_git.commit(repoPath, msg, authorName, authorEmail);
-                if (!res.ok) return rpcErr("ERR_GIT", res.error);
-                return {{"ok", true}, {"oid", res.value}};
-            });
-    }
-
-    co_return rpcErr("ERR_METHOD_NOT_FOUND", "Unknown RPC method: " + method);
 }
 
 } // namespace castor::runtime

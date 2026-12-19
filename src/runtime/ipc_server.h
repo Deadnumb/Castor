@@ -11,7 +11,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -30,6 +29,20 @@ struct IpcServerConfig {
     std::uint32_t maxConnections = 64;
 };
 
+struct BuiltinRpcResult {
+    nlohmann::json result = nlohmann::json::object();
+    std::string errorCode;
+    std::string errorMessage;
+    bool triggerStop = false;
+
+    bool ok() const noexcept { return errorCode.empty(); }
+
+    static BuiltinRpcResult error(std::string code, std::string message)
+    {
+        return BuiltinRpcResult{{}, std::move(code), std::move(message), false};
+    }
+};
+
 // Asio co_await Protocol v2 binary IPC server supporting capability-token auth,
 // JSON-RPC dispatch, monotonic session event replay/push, and multiplexed terminal I/O.
 class IpcServer {
@@ -40,6 +53,7 @@ public:
                                                const std::string &callerToken,
                                                std::uint64_t connectionId,
                                                AsyncRpcCallback done)>;
+    using BuiltinRpcHandler = std::function<asio::awaitable<BuiltinRpcResult>(const nlohmann::json &params)>;
     using ConnectionClosedHook = std::function<void(std::uint64_t connectionId)>;
     using StopHandler = std::function<void()>;
     using TokenValidator = std::function<bool(std::string_view token)>;
@@ -54,6 +68,11 @@ public:
 
     IpcServer(const IpcServer &) = delete;
     IpcServer &operator=(const IpcServer &) = delete;
+
+    // Registers a built-in coroutine JSON-RPC handler (subject to root-only RBAC unless allowScoped).
+    void registerBuiltinRpcHandler(std::string method,
+                                   BuiltinRpcHandler handler,
+                                   bool allowScoped = false);
 
     // Registers a custom JSON-RPC method handler (for example, orchestration orch.* endpoints).
     void registerRpcHandler(std::string method, RpcHandler handler);
@@ -78,30 +97,12 @@ public:
     std::size_t connectionCount() const noexcept { return m_connectionCount.load(std::memory_order_acquire); }
 
 private:
-    struct PendingWrite {
-        std::vector<std::uint8_t> bytes;
-        bool closeAfter = false;
-        bool stopServerAfter = false;
-    };
+    struct PendingWrite;
+    struct ConnectionState;
 
-    struct ConnectionState : public std::enable_shared_from_this<ConnectionState> {
-        std::uint64_t id = 0;
-        std::shared_ptr<castor::platform::IpcConnection> conn;
-        asio::steady_timer writeSignal;
-        std::deque<PendingWrite> writeQueue;
-        std::set<std::string> subscribedSessions;
-        bool authenticated = false;
-        bool isRootToken = false;
-        std::string authToken;
-        std::atomic<bool> closed{false};
-
-        ConnectionState(asio::io_context &io, std::uint64_t connId, std::shared_ptr<castor::platform::IpcConnection> c)
-            : id(connId)
-            , conn(std::move(c))
-            , writeSignal(io)
-        {
-            writeSignal.expires_at(asio::steady_timer::time_point::max());
-        }
+    struct BuiltinMethodEntry {
+        BuiltinRpcHandler handler;
+        bool allowScoped = false;
     };
 
     struct RpcOutcome {
@@ -126,9 +127,6 @@ private:
     asio::awaitable<RpcOutcome> dispatchRpc(const nlohmann::json &req,
                                             const std::string &defaultToken,
                                             bool isRootToken);
-    asio::awaitable<nlohmann::json> dispatchBuiltinRpc(const std::string &method,
-                                                       const nlohmann::json &params,
-                                                       bool &outTriggerStop);
 
     std::int64_t uptimeMs() const noexcept;
     void triggerStopCallback();
@@ -146,6 +144,7 @@ private:
     std::atomic<std::size_t> m_connectionCount{0};
 
     mutable std::mutex m_mutex;
+    std::map<std::string, BuiltinMethodEntry> m_builtinHandlers;
     std::map<std::string, RpcHandler> m_customHandlers;
     std::map<std::string, AsyncRpcHandler> m_asyncHandlers;
     std::map<std::uint64_t, std::shared_ptr<ConnectionState>> m_connections;

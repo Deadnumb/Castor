@@ -138,6 +138,7 @@ target("castor_core")
         "src/platform/pty/win_conpty_raw.cpp",
         "src/runtime/scheduler.cpp",
         "src/runtime/session_registry.cpp",
+        "src/runtime/builtin_rpc.cpp",
         "src/runtime/ipc_server.cpp",
         "src/runtime/orchestration/child_worker_registry.cpp",
         "src/runtime/orchestration/orchestrator.cpp",

@@ -18,6 +18,46 @@ SessionKind stringToKind(const std::string &s)
     return (s == "terminal") ? SessionKind::Terminal : SessionKind::Chat;
 }
 
+void appendBoundedBytes(std::deque<std::uint8_t> &buf,
+                        const std::uint8_t *data,
+                        std::size_t len,
+                        std::size_t maxBytes)
+{
+    if (len >= maxBytes) {
+        buf.clear();
+        const std::size_t start = len - maxBytes;
+        buf.insert(buf.end(), data + start, data + len);
+        return;
+    }
+    buf.insert(buf.end(), data, data + len);
+    if (buf.size() > maxBytes) {
+        const std::size_t drop = buf.size() - maxBytes;
+        buf.erase(buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(drop));
+    }
+}
+
+std::vector<std::uint8_t> takeFrontBytes(std::deque<std::uint8_t> &buf, std::size_t count)
+{
+    const std::size_t take = std::min(buf.size(), count);
+    std::vector<std::uint8_t> out(buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(take));
+    buf.erase(buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(take));
+    return out;
+}
+
+template <typename SinkPtr>
+void deactivateOwnerSinks(std::vector<SinkPtr> &vec, std::uint64_t ownerTag)
+{
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [ownerTag](const SinkPtr &s) {
+                                 if (s->ownerTag == ownerTag) {
+                                     s->active = false;
+                                     return true;
+                                 }
+                                 return false;
+                             }),
+              vec.end());
+}
+
 } // namespace
 
 nlohmann::json SessionRecord::toJson() const
@@ -366,7 +406,7 @@ bool SessionRegistry::updateStatus(const std::string &sessionId, const std::stri
     return true;
 }
 
-bool SessionRegistry::stopSession(const std::string &sessionId)
+bool SessionRegistry::terminateSession(const std::string &sessionId, const char *finalStatus)
 {
     std::shared_ptr<castor::platform::WinConPtyRaw> ptyToStop;
     std::uint32_t pid = 0;
@@ -374,7 +414,7 @@ bool SessionRegistry::stopSession(const std::string &sessionId)
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_sessions.find(sessionId);
         if (it == m_sessions.end()) return false;
-        it->second->record.status = "stopped";
+        it->second->record.status = finalStatus;
         it->second->record.updatedAtMs = nowMs();
         if (it->second->pty) {
             pid = it->second->pty->processId();
@@ -386,32 +426,18 @@ bool SessionRegistry::stopSession(const std::string &sessionId)
         ptyToStop->stop();
         if (m_journal && pid != 0) m_journal->remove(pid);
     }
-    appendEvent(sessionId, "session.status", {{"status", "stopped"}});
+    appendEvent(sessionId, "session.status", {{"status", finalStatus}});
     return true;
+}
+
+bool SessionRegistry::stopSession(const std::string &sessionId)
+{
+    return terminateSession(sessionId, "stopped");
 }
 
 bool SessionRegistry::killSession(const std::string &sessionId)
 {
-    std::shared_ptr<castor::platform::WinConPtyRaw> ptyToStop;
-    std::uint32_t pid = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_sessions.find(sessionId);
-        if (it == m_sessions.end()) return false;
-        it->second->record.status = "killed";
-        it->second->record.updatedAtMs = nowMs();
-        if (it->second->pty) {
-            pid = it->second->pty->processId();
-            ptyToStop = std::move(it->second->pty);
-        }
-        persistSessionsLocked();
-    }
-    if (ptyToStop) {
-        ptyToStop->stop();
-        if (m_journal && pid != 0) m_journal->remove(pid);
-    }
-    appendEvent(sessionId, "session.status", {{"status", "killed"}});
-    return true;
+    return terminateSession(sessionId, "killed");
 }
 
 std::uint64_t SessionRegistry::appendEvent(const std::string &sessionId,
@@ -618,15 +644,9 @@ void SessionRegistry::registerTerminalSink(std::uint32_t streamId,
         auto bufIt = m_preSubBuffers.find(streamId);
         if (bufIt != m_preSubBuffers.end() && !bufIt->second.empty()) {
             auto &pre = bufIt->second;
-            const std::size_t sendLen = std::min(pre.size(), sink->creditBytes);
-            if (sendLen > 0) {
-                std::vector<std::uint8_t> chunk;
-                chunk.reserve(sendLen);
-                for (std::size_t i = 0; i < sendLen; ++i) {
-                    chunk.push_back(pre.front());
-                    pre.pop_front();
-                }
-                sink->creditBytes -= sendLen;
+            if (sink->creditBytes > 0) {
+                std::vector<std::uint8_t> chunk = takeFrontBytes(pre, sink->creditBytes);
+                sink->creditBytes -= chunk.size();
                 sink->deliveryQueue.push_back(std::move(chunk));
                 sinkToDrain = sink;
             }
@@ -634,8 +654,9 @@ void SessionRegistry::registerTerminalSink(std::uint32_t streamId,
                 sink->pendingBytes.insert(sink->pendingBytes.end(), pre.begin(), pre.end());
                 if (sink->pendingBytes.size() > kMaxTerminalPendingBytes) {
                     const std::size_t drop = sink->pendingBytes.size() - kMaxTerminalPendingBytes;
-                    sink->pendingBytes.erase(sink->pendingBytes.begin(),
-                                             sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(drop));
+                    sink->pendingBytes.erase(
+                        sink->pendingBytes.begin(),
+                        sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(drop));
                 }
             }
             m_preSubBuffers.erase(bufIt);
@@ -652,15 +673,8 @@ void SessionRegistry::unregisterTerminalSink(std::uint32_t streamId, std::uint64
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_terminalSinks.find(streamId);
     if (it == m_terminalSinks.end()) return;
-    auto &vec = it->second;
-    vec.erase(std::remove_if(vec.begin(), vec.end(), [ownerTag](const std::shared_ptr<TerminalSink> &s) {
-        if (s->ownerTag == ownerTag) {
-            s->active = false;
-            return true;
-        }
-        return false;
-    }), vec.end());
-    if (vec.empty()) {
+    deactivateOwnerSinks(it->second, ownerTag);
+    if (it->second.empty()) {
         m_terminalSinks.erase(it);
     }
 }
@@ -669,19 +683,8 @@ void SessionRegistry::unregisterTerminalSinksForOwner(std::uint64_t ownerTag)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto it = m_terminalSinks.begin(); it != m_terminalSinks.end();) {
-        auto &vec = it->second;
-        vec.erase(std::remove_if(vec.begin(), vec.end(), [ownerTag](const std::shared_ptr<TerminalSink> &s) {
-            if (s->ownerTag == ownerTag) {
-                s->active = false;
-                return true;
-            }
-            return false;
-        }), vec.end());
-        if (vec.empty()) {
-            it = m_terminalSinks.erase(it);
-        } else {
-            ++it;
-        }
+        deactivateOwnerSinks(it->second, ownerTag);
+        it = it->second.empty() ? m_terminalSinks.erase(it) : std::next(it);
     }
 }
 
@@ -698,13 +701,9 @@ void SessionRegistry::grantFlowCredit(std::uint32_t streamId, std::uint64_t owne
             const std::size_t maxCredit = 16u * 1024u * 1024u;
             sink->creditBytes = std::min(maxCredit, sink->creditBytes + bytes);
             if (!sink->pendingBytes.empty() && sink->creditBytes > 0) {
-                const std::size_t take = std::min(sink->pendingBytes.size(), sink->creditBytes);
-                std::vector<std::uint8_t> flushBuf(
-                    sink->pendingBytes.begin(),
-                    sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(take));
-                sink->pendingBytes.erase(sink->pendingBytes.begin(),
-                                         sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(take));
-                sink->creditBytes -= take;
+                std::vector<std::uint8_t> flushBuf =
+                    takeFrontBytes(sink->pendingBytes, sink->creditBytes);
+                sink->creditBytes -= flushBuf.size();
                 sink->deliveryQueue.push_back(std::move(flushBuf));
                 sinkToDrain = sink;
             }
@@ -724,18 +723,7 @@ void SessionRegistry::pushTerminalOutput(std::uint32_t streamId, const std::uint
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_terminalSinks.find(streamId);
         if (it == m_terminalSinks.end() || it->second.empty()) {
-            auto &pre = m_preSubBuffers[streamId];
-            if (len >= kMaxPreSubBufferBytes) {
-                pre.clear();
-                const std::size_t start = len - kMaxPreSubBufferBytes;
-                pre.insert(pre.end(), data + start, data + len);
-            } else {
-                pre.insert(pre.end(), data, data + len);
-                if (pre.size() > kMaxPreSubBufferBytes) {
-                    const std::size_t drop = pre.size() - kMaxPreSubBufferBytes;
-                    pre.erase(pre.begin(), pre.begin() + static_cast<std::ptrdiff_t>(drop));
-                }
-            }
+            appendBoundedBytes(m_preSubBuffers[streamId], data, len, kMaxPreSubBufferBytes);
             return;
         }
         for (auto &sink : it->second) {
@@ -747,12 +735,8 @@ void SessionRegistry::pushTerminalOutput(std::uint32_t streamId, const std::uint
                 sinksToDrain.push_back(sink);
             }
             if (sendLen < len) {
-                sink->pendingBytes.insert(sink->pendingBytes.end(), data + sendLen, data + len);
-                if (sink->pendingBytes.size() > kMaxTerminalPendingBytes) {
-                    const std::size_t drop = sink->pendingBytes.size() - kMaxTerminalPendingBytes;
-                    sink->pendingBytes.erase(sink->pendingBytes.begin(),
-                                             sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(drop));
-                }
+                appendBoundedBytes(
+                    sink->pendingBytes, data + sendLen, len - sendLen, kMaxTerminalPendingBytes);
             }
         }
     }

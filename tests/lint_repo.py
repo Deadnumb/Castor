@@ -161,6 +161,7 @@ ZERO_QT_FILE_STEMS = {
     "src/platform/win_utf8",
     "src/runtime/scheduler",
     "src/runtime/session_registry",
+    "src/runtime/builtin_rpc",
     "src/runtime/ipc_server",
     "src/runtime/main",
 }
