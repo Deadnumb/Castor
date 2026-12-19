@@ -1,6 +1,6 @@
 #include "markdown_renderer.h"
 #include "markdown_helpers.h"
-#include "syntax_highlighter.h"
+#include "treesitter_highlighter.h"
 
 #include <md4c.h>
 
@@ -11,6 +11,175 @@
 #include <QtGlobal>
 
 namespace {
+
+struct HtmlPalette {
+    QString base;
+    QString keyword;
+    QString typeName;
+    QString stringLit;
+    QString numberLit;
+    QString comment;
+    QString funcName;
+    QString opColor;
+    QString propertyName;
+    QString constant;
+    QString diffAddBg;
+    QString diffAddFg;
+    QString diffDelBg;
+    QString diffDelFg;
+    QString diffHunkFg;
+};
+
+HtmlPalette syntaxPaletteFor(bool dark)
+{
+    if (dark) {
+        return HtmlPalette{
+            QStringLiteral("#E2E8F0"),
+            QStringLiteral("#C792EA"),
+            QStringLiteral("#7DD3FC"),
+            QStringLiteral("#A5E075"),
+            QStringLiteral("#F78C6C"),
+            QStringLiteral("#6B7A90"),
+            QStringLiteral("#82AAFF"),
+            QStringLiteral("#89DDFF"),
+            QStringLiteral("#93C5FD"),
+            QStringLiteral("#FBBF24"),
+            QStringLiteral("#12291D"),
+            QStringLiteral("#4ADE80"),
+            QStringLiteral("#2E151A"),
+            QStringLiteral("#FB7185"),
+            QStringLiteral("#93C5FD"),
+        };
+    }
+    return HtmlPalette{
+        QStringLiteral("#1F2328"),
+        QStringLiteral("#CF222E"),
+        QStringLiteral("#0550AE"),
+        QStringLiteral("#0A3069"),
+        QStringLiteral("#0550AE"),
+        QStringLiteral("#6E7781"),
+        QStringLiteral("#8250DF"),
+        QStringLiteral("#1F2328"),
+        QStringLiteral("#0550AE"),
+        QStringLiteral("#953800"),
+        QStringLiteral("#ECFDF3"),
+        QStringLiteral("#166534"),
+        QStringLiteral("#FEF2F2"),
+        QStringLiteral("#991B1B"),
+        QStringLiteral("#1D4ED8"),
+    };
+}
+
+QString colorForToken(castor::text::TokenKind kind, const HtmlPalette &pal, bool &italic)
+{
+    italic = false;
+    switch (kind) {
+    case castor::text::TokenKind::Keyword: return pal.keyword;
+    case castor::text::TokenKind::Type: return pal.typeName;
+    case castor::text::TokenKind::String: return pal.stringLit;
+    case castor::text::TokenKind::Number: return pal.numberLit;
+    case castor::text::TokenKind::Comment: italic = true; return pal.comment;
+    case castor::text::TokenKind::Function: return pal.funcName;
+    case castor::text::TokenKind::Operator: return pal.opColor;
+    case castor::text::TokenKind::Property: return pal.propertyName;
+    case castor::text::TokenKind::Constant: return pal.constant;
+    case castor::text::TokenKind::Punctuation:
+    case castor::text::TokenKind::Plain:
+    default: return QString();
+    }
+}
+
+QString escapeUtf8Slice(std::string_view slice)
+{
+    if (slice.empty()) return QString();
+    return QString::fromUtf8(slice.data(), static_cast<int>(slice.size())).toHtmlEscaped();
+}
+
+QString highlightDiffHtml(const QString &code, const HtmlPalette &pal)
+{
+    const QStringList lines = code.split(QLatin1Char('\n'));
+    QString out;
+    out.reserve(code.size() * 2);
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString &line = lines[i];
+        if (line.startsWith(QStringLiteral("@@"))) {
+            out += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(pal.diffHunkFg, line.toHtmlEscaped());
+        } else if (line.startsWith(QLatin1Char('+')) && !line.startsWith(QStringLiteral("+++"))) {
+            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
+                       .arg(pal.diffAddBg, pal.diffAddFg, line.toHtmlEscaped());
+        } else if (line.startsWith(QLatin1Char('-')) && !line.startsWith(QStringLiteral("---"))) {
+            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
+                       .arg(pal.diffDelBg, pal.diffDelFg, line.toHtmlEscaped());
+        } else {
+            out += line.toHtmlEscaped();
+        }
+        if (i + 1 < lines.size()) out += QLatin1Char('\n');
+    }
+    return out;
+}
+
+QString highlightWithTreeSitter(const QString &code, const QString &language, bool dark)
+{
+    const HtmlPalette pal = syntaxPaletteFor(dark);
+    const std::string normLang = castor::text::TreeSitterHighlighter::normalizeLanguage(language.toStdString());
+    if (normLang == "diff") {
+        return highlightDiffHtml(code, pal);
+    }
+
+    QString normalized = code;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    const QByteArray utf8 = normalized.toUtf8();
+    const std::string_view src(utf8.constData(), static_cast<std::size_t>(utf8.size()));
+
+    castor::text::TreeSitterHighlighter highlighter;
+    if (!highlighter.parse(normLang, src)) {
+        return normalized.toHtmlEscaped();
+    }
+
+    QString out;
+    out.reserve(normalized.size() * 2);
+
+    std::size_t lineStart = 0;
+    std::size_t lineIndex = 0;
+    while (lineStart <= src.size()) {
+        const std::size_t nlPos = src.find('\n', lineStart);
+        const bool hasNewline = (nlPos != std::string_view::npos);
+        const std::size_t lineEnd = hasNewline ? nlPos : src.size();
+        const std::string_view line = src.substr(lineStart, lineEnd - lineStart);
+
+        const auto spans = highlighter.highlightLine(lineIndex, line.size());
+        std::size_t cursor = 0;
+        for (const auto &span : spans) {
+            if (span.startCol > line.size()) break;
+            const std::size_t s = span.startCol;
+            const std::size_t e = (span.endCol <= line.size()) ? span.endCol : line.size();
+            if (e <= s) continue;
+            if (s > cursor) {
+                out += escapeUtf8Slice(line.substr(cursor, s - cursor));
+            }
+            bool italic = false;
+            const QString color = colorForToken(span.kind, pal, italic);
+            const QString escaped = escapeUtf8Slice(line.substr(s, e - s));
+            if (color.isEmpty()) {
+                out += escaped;
+            } else if (italic) {
+                out += QStringLiteral("<span style=\"color:%1;font-style:italic;\">%2</span>").arg(color, escaped);
+            } else {
+                out += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(color, escaped);
+            }
+            cursor = e;
+        }
+        if (cursor < line.size()) {
+            out += escapeUtf8Slice(line.substr(cursor));
+        }
+        if (!hasNewline) break;
+        out += QLatin1Char('\n');
+        lineStart = nlPos + 1;
+        ++lineIndex;
+    }
+
+    return out;
+}
 
 QString decodeBasicEntity(const QString &entity)
 {
@@ -477,7 +646,8 @@ struct Md4cCollector {
             } else if (topKind == QLatin1String("code")) {
                 rawCode.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
                 if (rawCode.endsWith(QLatin1Char('\n'))) rawCode.chop(1);
-                const QString normLang = SyntaxHighlighter::normalizeLanguage(codeLang);
+                const QString normLang = QString::fromStdString(
+                    castor::text::TreeSitterHighlighter::normalizeLanguage(codeLang.toStdString()));
                 if (normLang == QLatin1String("diff")) {
                     blocks.append(MarkdownHelpers::buildDiffBlock(rawCode, codeLang));
                 } else {
@@ -485,7 +655,7 @@ struct Md4cCollector {
                         {QStringLiteral("kind"), QStringLiteral("code")},
                         {QStringLiteral("language"), codeLang.isEmpty() ? QStringLiteral("text") : codeLang},
                         {QStringLiteral("rawCode"), rawCode},
-                        {QStringLiteral("html"), SyntaxHighlighter::highlightToHtml(rawCode, codeLang, dark)},
+                        {QStringLiteral("html"), highlightWithTreeSitter(rawCode, codeLang, dark)},
                     });
                 }
                 inCodeBlock = false;
@@ -755,12 +925,14 @@ struct Md4cCollector {
 
 QString MarkdownRenderer::detectLanguageFromPath(const QString &filePath)
 {
-    return SyntaxHighlighter::detectLanguageFromPath(filePath);
+    return QString::fromStdString(
+        castor::text::TreeSitterHighlighter::detectLanguageFromPath(
+            std::filesystem::path(filePath.toStdWString())));
 }
 
 QString MarkdownRenderer::highlightCodeToHtml(const QString &code, const QString &language, bool dark)
 {
-    return SyntaxHighlighter::highlightToHtml(code, language, dark);
+    return highlightWithTreeSitter(code, language, dark);
 }
 
 QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool dark, const QString &baseDir)
@@ -795,7 +967,7 @@ QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool
 
 QVariantList MarkdownRenderer::renderSourceCodeBlocks(const QString &filePath, const QString &content, bool dark)
 {
-    const QString lang = SyntaxHighlighter::detectLanguageFromPath(filePath);
+    const QString lang = detectLanguageFromPath(filePath);
     const QString clean = QString(content).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     if (lang == QLatin1String("diff")) {
         return QVariantList{MarkdownHelpers::buildDiffBlock(clean, lang, true)};
@@ -805,7 +977,7 @@ QVariantList MarkdownRenderer::renderSourceCodeBlocks(const QString &filePath, c
             {QStringLiteral("kind"), QStringLiteral("code")},
             {QStringLiteral("language"), lang.isEmpty() ? QStringLiteral("text") : lang},
             {QStringLiteral("rawCode"), clean},
-            {QStringLiteral("html"), SyntaxHighlighter::highlightToHtml(clean, lang, dark)},
+            {QStringLiteral("html"), highlightWithTreeSitter(clean, lang, dark)},
             {QStringLiteral("fullFile"), true},
         },
     };

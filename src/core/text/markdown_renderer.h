@@ -9,10 +9,10 @@
  */
 class MarkdownRenderer {
 public:
-    /** Forwards to SyntaxHighlighter::detectLanguageFromPath for API compatibility. */
+    /** Detects a canonical language ID from a file path via TreeSitterHighlighter. */
     static QString detectLanguageFromPath(const QString &filePath);
 
-    /** Forwards to SyntaxHighlighter::highlightToHtml for API compatibility. */
+    /** Highlights source code or unified diffs into inline HTML via TreeSitterHighlighter. */
     static QString highlightCodeToHtml(const QString &code, const QString &language, bool dark);
 
     /**

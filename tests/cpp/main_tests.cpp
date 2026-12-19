@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <string>
 
+int runViewerTreeSitterTests();
+
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
         if (!(cond)) {                                                         \
@@ -68,5 +70,8 @@ int main()
     ts_parser_delete(parser);
 
     std::fprintf(stdout, "PASS castor_tests baseline (ringbuf + proto_v2 + asio co_await + libgit2 + tree-sitter)\n");
+    if (const int rc = runViewerTreeSitterTests(); rc != 0) {
+        return rc;
+    }
     return 0;
 }
