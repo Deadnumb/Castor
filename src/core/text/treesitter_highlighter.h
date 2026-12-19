@@ -9,6 +9,7 @@
 #include <vector>
 
 struct TSParser;
+struct TSQueryCursor;
 struct TSTree;
 
 namespace castor::text {
@@ -50,7 +51,7 @@ struct TextEdit {
  * with statically linked grammars for built-in languages.
  */
 class TreeSitterHighlighter {
-public:
+  public:
     static constexpr std::size_t kLineEnd = std::numeric_limits<std::size_t>::max();
 
     TreeSitterHighlighter();
@@ -73,6 +74,9 @@ public:
     /** Returns true if a built-in grammar is registered for language. */
     static bool hasLanguage(std::string_view language);
 
+    /** Returns true if language has a compiled native TSQuery with zero syntax errors. */
+    static bool hasCompiledQuery(std::string_view language);
+
     /** Parses a full UTF-8 source buffer using the requested language grammar. */
     bool parse(std::string_view langId, std::string_view utf8Source);
 
@@ -92,10 +96,12 @@ public:
     std::vector<HighlightSpan> highlightLine(std::size_t lineIndex,
                                              std::size_t lineByteLength = kLineEnd) const;
 
-private:
+  private:
     TSParser *m_parser = nullptr;
     TSTree *m_tree = nullptr;
+    mutable TSQueryCursor *m_queryCursor = nullptr;
     std::string m_languageId;
+    std::string m_source;
 };
 
 } // namespace castor::text

@@ -89,6 +89,8 @@ rule_end()
 target("castor_ts_grammars")
     set_kind("static")
     set_languages("c11")
+    set_policy("build.fence", true)
+    add_includedirs("build/g", {public = true})
     add_cflags("/utf-8", "/W0", {tools = "cl"})
     add_files(
         "build/g/c_p.c",

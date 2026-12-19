@@ -1,12 +1,20 @@
 #include "core/text/treesitter_highlighter.h"
 
+#include "ts_highlight_queries.h"
+
 #include <tree_sitter/api.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <regex>
 #include <string>
-#include <unordered_set>
 #include <utility>
+#include <vector>
 
 extern "C" {
 const TSLanguage *tree_sitter_c(void);
@@ -28,673 +36,449 @@ namespace castor::text {
 
 namespace {
 
-std::string toLowerAscii(std::string_view input)
-{
-    std::string out;
-    out.reserve(input.size());
-    for (unsigned char ch : input) {
-        out.push_back(static_cast<char>(std::tolower(ch)));
+using QueryPtr = std::unique_ptr<TSQuery, decltype(&ts_query_delete)>;
+
+struct BuiltinSpec {
+    std::string_view id;
+    const TSLanguage *(*factory)();
+    std::string_view aliases;
+};
+
+constexpr BuiltinSpec kBuiltins[] = {{"c", tree_sitter_c, " h "},
+                                     {"cpp", tree_sitter_cpp, " c++ cxx cc hpp hh hxx "},
+                                     {"python", tree_sitter_python, " py pyw "},
+                                     {"javascript", tree_sitter_javascript, " js mjs cjs jsx "},
+                                     {"typescript", tree_sitter_typescript, " ts mts cts "},
+                                     {"tsx", tree_sitter_tsx, ""},
+                                     {"rust", tree_sitter_rust, " rs "},
+                                     {"go", tree_sitter_go, " golang "},
+                                     {"json", tree_sitter_json, " jsonc "},
+                                     {"bash", tree_sitter_bash, " sh zsh shell "},
+                                     {"yaml", tree_sitter_yaml, " yml "},
+                                     {"css", tree_sitter_css, " scss less "},
+                                     {"toml", tree_sitter_toml, ""}};
+
+struct CaptureRule {
+    std::string_view prefix;
+    TokenKind kind;
+};
+
+constexpr CaptureRule kCaptureMap[] = {
+    {"comment", TokenKind::Comment},         {"string.special.key", TokenKind::Property},
+    {"string.escape", TokenKind::Constant},  {"escape", TokenKind::Constant},
+    {"string", TokenKind::String},           {"keyword", TokenKind::Keyword},
+    {"function", TokenKind::Function},       {"type", TokenKind::Type},
+    {"constructor", TokenKind::Type},        {"tag", TokenKind::Type},
+    {"number", TokenKind::Number},           {"constant", TokenKind::Constant},
+    {"boolean", TokenKind::Constant},        {"variable.builtin", TokenKind::Constant},
+    {"property", TokenKind::Property},       {"attribute", TokenKind::Property},
+    {"label", TokenKind::Property},          {"operator", TokenKind::Operator},
+    {"punctuation", TokenKind::Punctuation}, {"delimiter", TokenKind::Punctuation}};
+
+constexpr std::size_t kBuiltinCount = std::size(kBuiltins);
+
+std::string toLowerTrimmedAscii(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+        s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+        s.remove_suffix(1);
+    std::string out(s.size(), '\0');
+    std::transform(s.begin(), s.end(), out.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return out;
+}
+
+int findBuiltinIndex(std::string_view id) {
+    for (std::size_t i = 0; i < kBuiltinCount; ++i) {
+        if (kBuiltins[i].id == id)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+TokenKind mapCaptureName(std::string_view name) {
+    for (const auto &r : kCaptureMap) {
+        if (name == r.prefix || (name.size() > r.prefix.size() && name.starts_with(r.prefix) &&
+                                 name[r.prefix.size()] == '.')) {
+            return r.kind;
+        }
+    }
+    return TokenKind::Plain;
+}
+
+struct Predicate {
+    uint32_t captureId = 0;
+    bool negate = false;
+    std::vector<std::string> values;
+    std::optional<std::regex> regex;
+};
+
+struct PatternMeta {
+    uint16_t specificity = 1;
+    std::vector<Predicate> predicates;
+};
+
+struct CompiledQuery {
+    QueryPtr query{nullptr, &ts_query_delete};
+    std::vector<TokenKind> captureKinds;
+    std::vector<PatternMeta> patterns;
+};
+
+uint16_t maxParenDepth(std::string_view src) {
+    uint16_t depth = 0, best = 1;
+    bool inStr = false, esc = false, inComment = false;
+    for (char ch : src) {
+        if (inComment)
+            inComment = (ch != '\n');
+        else if (inStr) {
+            esc = (!esc && ch == '\\');
+            if (!esc && ch == '"')
+                inStr = false;
+        } else if (ch == ';')
+            inComment = true;
+        else if (ch == '"')
+            inStr = true;
+        else if (ch == '(')
+            best = std::max(best, ++depth);
+        else if (ch == ')' && depth > 0)
+            --depth;
+    }
+    return best;
+}
+
+std::string_view queryString(const TSQuery *query, uint32_t id) {
+    uint32_t len = 0;
+    const char *p = ts_query_string_value_for_id(query, id, &len);
+    return p ? std::string_view(p, len) : std::string_view{};
+}
+
+std::vector<Predicate> parsePredicates(const TSQuery *query, uint32_t patternIdx) {
+    std::vector<Predicate> out;
+    uint32_t n = 0;
+    const TSQueryPredicateStep *steps = ts_query_predicates_for_pattern(query, patternIdx, &n);
+    for (uint32_t i = 0; steps && i < n;) {
+        const uint32_t beg = i;
+        while (i < n && steps[i].type != TSQueryPredicateStepTypeDone)
+            ++i;
+        const uint32_t end = i;
+        if (i < n)
+            ++i;
+        if (end - beg < 3 || steps[beg].type != TSQueryPredicateStepTypeString)
+            continue;
+
+        const std::string_view op = queryString(query, steps[beg].value_id);
+        const auto &a0 = steps[beg + 1];
+        const auto &a1 = steps[beg + 2];
+        const bool twoArgs = (end - beg == 3);
+        const bool isEq = (op == "eq?" || op == "not-eq?");
+
+        if ((isEq && twoArgs && a0.type != a1.type) ||
+            (op == "any-of?" && a0.type == TSQueryPredicateStepTypeCapture)) {
+            const auto &cap = (isEq && a0.type != TSQueryPredicateStepTypeCapture) ? a1 : a0;
+            Predicate p{cap.value_id, op == "not-eq?"};
+            for (uint32_t k = beg + 1; k < end; ++k) {
+                if (steps[k].type == TSQueryPredicateStepTypeString)
+                    p.values.emplace_back(queryString(query, steps[k].value_id));
+            }
+            if (!p.values.empty())
+                out.push_back(std::move(p));
+        } else if ((op == "match?" || op == "not-match?") && twoArgs &&
+                   a0.type == TSQueryPredicateStepTypeCapture &&
+                   a1.type == TSQueryPredicateStepTypeString) {
+            const std::string_view pat = queryString(query, a1.value_id);
+            try {
+                Predicate p{a0.value_id, op == "not-match?"};
+                p.regex.emplace(pat.data(), pat.size(), std::regex::ECMAScript);
+                out.push_back(std::move(p));
+            } catch (const std::regex_error &) {
+            }
+        }
     }
     return out;
 }
 
-std::string trimAscii(std::string_view input)
-{
-    std::size_t start = 0;
-    while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start]))) {
-        ++start;
-    }
-    std::size_t end = input.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(input[end - 1]))) {
-        --end;
-    }
-    return std::string(input.substr(start, end - start));
-}
-
-const TSLanguage *lookupBuiltinLanguage(std::string_view id)
-{
-    if (id == "c") return tree_sitter_c();
-    if (id == "cpp") return tree_sitter_cpp();
-    if (id == "python") return tree_sitter_python();
-    if (id == "javascript") return tree_sitter_javascript();
-    if (id == "typescript") return tree_sitter_typescript();
-    if (id == "tsx") return tree_sitter_tsx();
-    if (id == "rust") return tree_sitter_rust();
-    if (id == "go") return tree_sitter_go();
-    if (id == "json") return tree_sitter_json();
-    if (id == "bash") return tree_sitter_bash();
-    if (id == "yaml") return tree_sitter_yaml();
-    if (id == "css") return tree_sitter_css();
-    if (id == "toml") return tree_sitter_toml();
-    return nullptr;
-}
-
-const TSLanguage *resolveLanguage(std::string_view rawId)
-{
-    const std::string id = TreeSitterHighlighter::normalizeLanguage(rawId);
-    if (id.empty()) {
+std::unique_ptr<CompiledQuery> compileLanguageQuery(std::size_t idx) {
+    const auto &spec = kBuiltins[idx];
+    const std::string_view src = queries::highlightQueryFor(spec.id);
+    if (src.empty())
         return nullptr;
-    }
-    return lookupBuiltinLanguage(id);
-}
 
-bool isAtomicStringNode(std::string_view type)
-{
-    return type == "string_literal" ||
-           type == "raw_string_literal" ||
-           type == "system_lib_string" ||
-           type == "char_literal" ||
-           type == "character_literal" ||
-           type == "interpreted_string_literal" ||
-           type == "rune_literal" ||
-           type == "string_content" ||
-           type == "string_fragment" ||
-           type == "escape_sequence" ||
-           type == "single_quote_scalar" ||
-           type == "double_quote_scalar" ||
-           type == "block_scalar" ||
-           type == "quoted_scalar" ||
-           type == "raw_string" ||
-           type == "regex" ||
-           type == "regex_pattern" ||
-           type == "string_value";
-}
+    uint32_t errOffset = 0;
+    TSQueryError errType = TSQueryErrorNone;
+    QueryPtr raw(ts_query_new(spec.factory(), src.data(), static_cast<uint32_t>(src.size()),
+                              &errOffset, &errType),
+                 &ts_query_delete);
+    if (!raw || errType != TSQueryErrorNone)
+        return nullptr;
 
-bool isCommentNode(std::string_view type)
-{
-    return type == "comment" ||
-           type == "line_comment" ||
-           type == "block_comment";
-}
-
-bool isNumberNode(std::string_view type)
-{
-    return type == "number_literal" ||
-           type == "number" ||
-           type == "integer" ||
-           type == "integer_literal" ||
-           type == "int_literal" ||
-           type == "float" ||
-           type == "float_literal" ||
-           type == "imaginary_literal" ||
-           type == "decimal_integer_literal" ||
-           type == "hex_integer_literal" ||
-           type == "binary_integer_literal" ||
-           type == "octal_integer_literal" ||
-           type == "integer_value" ||
-           type == "float_value" ||
-           type == "integer_scalar" ||
-           type == "float_scalar" ||
-           type == "color_value";
-}
-
-bool isConstantNode(std::string_view type)
-{
-    return type == "true" ||
-           type == "false" ||
-           type == "null" ||
-           type == "nullptr" ||
-           type == "none" ||
-           type == "nil" ||
-           type == "undefined" ||
-           type == "boolean" ||
-           type == "boolean_scalar" ||
-           type == "null_scalar" ||
-           type == "self" ||
-           type == "super" ||
-           type == "this";
-}
-
-bool isTypeNode(std::string_view type)
-{
-    return type == "type_identifier" ||
-           type == "primitive_type" ||
-           type == "sized_type_specifier" ||
-           type == "builtin_type" ||
-           type == "predefined_type" ||
-           type == "type_name" ||
-           type == "namespace_identifier" ||
-           type == "class_name" ||
-           type == "tag_name";
-}
-
-bool isPropertyNode(std::string_view type)
-{
-    return type == "field_identifier" ||
-           type == "property_identifier" ||
-           type == "property_name" ||
-           type == "shorthand_property_identifier" ||
-           type == "shorthand_property_identifier_pattern" ||
-           type == "bare_key" ||
-           type == "quoted_key" ||
-           type == "attribute_name";
-}
-
-bool isKeywordToken(std::string_view tok)
-{
-    static const std::unordered_set<std::string_view> kKeywords = {
-        "alignas", "alignof", "and", "as", "assert", "async", "auto", "await",
-        "bool", "break", "case", "catch", "chan", "char", "class", "const",
-        "constexpr", "consteval", "constinit", "continue", "crate", "def",
-        "default", "defer", "del", "delete", "do", "double", "dyn", "elif",
-        "else", "enum", "explicit", "export", "extern", "fallthrough", "finally",
-        "float", "fn", "for", "friend", "from", "func", "global", "go", "goto",
-        "if", "impl", "import", "in", "inline", "int", "interface", "is",
-        "lambda", "let", "long", "loop", "map", "match", "mod", "move", "mut",
-        "namespace", "new", "noexcept", "nonlocal", "not", "operator", "or",
-        "override", "package", "pass", "private", "protected", "pub", "public",
-        "raise", "range", "ref", "register", "return", "select", "short",
-        "signed", "sizeof", "static", "static_assert", "static_cast",
-        "dynamic_cast", "reinterpret_cast", "const_cast", "struct", "switch",
-        "template", "then", "fi", "done", "esac", "function", "local", "throw",
-        "trait", "try", "type", "typedef", "typename", "typeof", "union",
-        "unsafe", "unsigned", "until", "use", "using", "var", "virtual", "void",
-        "volatile", "where", "while", "with", "yield", "readonly", "declare",
-        "implements", "extends", "abstract", "satisfies", "keyof", "infer",
-        "concept", "requires", "co_await", "co_return", "co_yield",
-        "#include", "#define", "#if", "#ifdef", "#ifndef", "#elif", "#else",
-        "#endif", "#pragma", "#undef",
-    };
-    return kKeywords.contains(tok);
-}
-
-bool isOperatorToken(std::string_view tok)
-{
-    static const std::unordered_set<std::string_view> kOps = {
-        "=", "==", "===", "!=", "!==", "<", "<=", ">", ">=",
-        "+", "-", "*", "/", "%", "**", "++", "--",
-        "&&", "||", "!", "&", "|", "^", "~", "<<", ">>", ">>>",
-        "->", "=>", "::", ":=", "+=", "-=", "*=", "/=", "%=",
-        "&=", "|=", "^=", "<<=", ">>=", "??", "?.", "?", ":",
-        "..", "..=", "<-", "!", "!!",
-    };
-    return kOps.contains(tok);
-}
-
-bool isPunctuationToken(std::string_view tok)
-{
-    static const std::unordered_set<std::string_view> kPunct = {
-        "(", ")", "[", "]", "{", "}", ",", ";", ".", "...",
-    };
-    return kPunct.contains(tok);
-}
-
-bool nodeHasFieldChild(TSNode parent, TSNode target, const char *expectedField)
-{
-    if (ts_node_is_null(parent)) {
-        return false;
-    }
-    const uint32_t count = ts_node_child_count(parent);
-    for (uint32_t i = 0; i < count; ++i) {
-        TSNode child = ts_node_child(parent, i);
-        if (ts_node_eq(child, target)) {
-            const char *field = ts_node_field_name_for_child(parent, i);
-            return field && std::strcmp(field, expectedField) == 0;
+    auto compiled = std::make_unique<CompiledQuery>();
+    const uint32_t capCount = ts_query_capture_count(raw.get());
+    compiled->captureKinds.resize(capCount, TokenKind::Plain);
+    for (uint32_t c = 0; c < capCount; ++c) {
+        uint32_t len = 0;
+        if (const char *name = ts_query_capture_name_for_id(raw.get(), c, &len)) {
+            compiled->captureKinds[c] = mapCaptureName(std::string_view(name, len));
         }
     }
-    return false;
+
+    const uint32_t patCount = ts_query_pattern_count(raw.get());
+    compiled->patterns.resize(patCount);
+    for (uint32_t p = 0; p < patCount; ++p) {
+        const uint32_t sb = ts_query_start_byte_for_pattern(raw.get(), p);
+        const uint32_t eb = ts_query_end_byte_for_pattern(raw.get(), p);
+        const std::string_view slice =
+            (sb <= eb && eb <= src.size()) ? src.substr(sb, eb - sb) : std::string_view{};
+        compiled->patterns[p].predicates = parsePredicates(raw.get(), p);
+        compiled->patterns[p].specificity =
+            static_cast<uint16_t>(maxParenDepth(slice) + compiled->patterns[p].predicates.size());
+    }
+    compiled->query = std::move(raw);
+    return compiled;
 }
 
-bool isKeyStringNode(TSNode node)
-{
-    TSNode parent = ts_node_parent(node);
-    if (ts_node_is_null(parent)) {
-        return false;
-    }
-    const std::string_view pType = ts_node_type(parent);
-    if (pType == "pair" || pType == "block_mapping_pair" || pType == "flow_pair") {
-        return nodeHasFieldChild(parent, node, "key");
-    }
-    if (pType == "property_name") {
-        return true;
-    }
-    return false;
+const CompiledQuery *cachedQueryFor(std::string_view canonicalId) {
+    const int idx = findBuiltinIndex(canonicalId);
+    if (idx < 0)
+        return nullptr;
+    static std::array<std::once_flag, kBuiltinCount> s_once;
+    static std::array<std::unique_ptr<CompiledQuery>, kBuiltinCount> s_cache;
+    const auto uIdx = static_cast<std::size_t>(idx);
+    std::call_once(s_once[uIdx], [uIdx]() { s_cache[uIdx] = compileLanguageQuery(uIdx); });
+    return s_cache[uIdx].get();
 }
 
-bool isFunctionIdentifier(TSNode node)
-{
-    TSNode parent = ts_node_parent(node);
-    if (ts_node_is_null(parent)) {
-        return false;
-    }
-    const std::string_view pType = ts_node_type(parent);
-    if (pType == "function_definition" ||
-        pType == "function_declaration" ||
-        pType == "method_declaration" ||
-        pType == "method_definition" ||
-        pType == "function_item" ||
-        pType == "function_signature_item") {
-        return nodeHasFieldChild(parent, node, "name");
-    }
-    if (pType == "function_declarator") {
-        return nodeHasFieldChild(parent, node, "declarator");
-    }
-    if (pType == "call_expression" || pType == "call") {
-        return nodeHasFieldChild(parent, node, "function");
-    }
-    if (pType == "macro_invocation") {
-        return nodeHasFieldChild(parent, node, "macro");
-    }
-    if (pType == "attribute" || pType == "field_expression" || pType == "member_expression" || pType == "selector_expression") {
-        TSNode grand = ts_node_parent(parent);
-        if (!ts_node_is_null(grand)) {
-            const std::string_view gType = ts_node_type(grand);
-            if ((gType == "call_expression" || gType == "call") &&
-                nodeHasFieldChild(grand, parent, "function")) {
-                if (nodeHasFieldChild(parent, node, "attribute") ||
-                    nodeHasFieldChild(parent, node, "field") ||
-                    nodeHasFieldChild(parent, node, "property")) {
-                    return true;
-                }
-            }
-        }
-    }
-    if (pType == "qualified_identifier") {
-        TSNode grand = ts_node_parent(parent);
-        if (!ts_node_is_null(grand)) {
-            const std::string_view gType = ts_node_type(grand);
-            if (gType == "function_declarator" && nodeHasFieldChild(parent, node, "name")) {
-                return true;
-            }
-            if (gType == "call_expression" && nodeHasFieldChild(parent, node, "name")) {
-                return true;
-            }
-        }
-    }
-    if (pType == "decorator" || pType == "preproc_call_directive") {
-        return true;
-    }
-    if (pType == "command_name" || pType == "word") {
-        if (pType == "command_name") {
-            return true;
-        }
-        TSNode grand = ts_node_parent(parent);
-        if (!ts_node_is_null(grand) && std::string_view(ts_node_type(grand)) == "command_name") {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool isTypeContextIdentifier(TSNode node)
-{
-    TSNode parent = ts_node_parent(node);
-    if (ts_node_is_null(parent)) {
-        return false;
-    }
-    const std::string_view pType = ts_node_type(parent);
-    if (pType == "class_definition" ||
-        pType == "class_declaration" ||
-        pType == "struct_specifier" ||
-        pType == "struct_item" ||
-        pType == "enum_specifier" ||
-        pType == "enum_item" ||
-        pType == "trait_item" ||
-        pType == "interface_declaration" ||
-        pType == "type_alias_declaration" ||
-        pType == "type_spec" ||
-        pType == "type_item") {
-        return nodeHasFieldChild(parent, node, "name");
-    }
-    if (pType == "type_annotation" || pType == "type_identifier") {
-        return true;
-    }
-    return false;
-}
-
-bool nodeHasInterpolationChild(TSNode node)
-{
-    const uint32_t count = ts_node_child_count(node);
-    for (uint32_t i = 0; i < count; ++i) {
-        const std::string_view cType = ts_node_type(ts_node_child(node, i));
-        if (cType == "interpolation" ||
-            cType == "template_substitution" ||
-            cType == "simple_expansion" ||
-            cType == "expansion" ||
-            cType == "command_substitution") {
-            return true;
-        }
-    }
-    return false;
-}
-
-TokenKind classifyLeaf(TSNode node, bool isNamed)
-{
-    const std::string_view type = ts_node_type(node);
-    if (type.empty()) {
-        return TokenKind::Plain;
-    }
-
-    if (isCommentNode(type)) {
-        return TokenKind::Comment;
-    }
-    if (isAtomicStringNode(type) || type == "string" || type == "template_string") {
-        return isKeyStringNode(node) ? TokenKind::Property : TokenKind::String;
-    }
-    if (isNumberNode(type)) {
-        return TokenKind::Number;
-    }
-    if (isConstantNode(type)) {
-        return TokenKind::Constant;
-    }
-
-    if (!isNamed) {
-        if (type == "\"" || type == "'" || type == "`" || type == "\"\"\"" || type == "'''") {
-            TSNode parent = ts_node_parent(node);
-            if (!ts_node_is_null(parent) && isKeyStringNode(parent)) {
-                return TokenKind::Property;
-            }
-            return TokenKind::String;
-        }
-        if (isKeywordToken(type)) {
-            return TokenKind::Keyword;
-        }
-        if (isOperatorToken(type)) {
-            return TokenKind::Operator;
-        }
-        if (isPunctuationToken(type)) {
-            return TokenKind::Punctuation;
-        }
-        return TokenKind::Plain;
-    }
-
-    if (isTypeNode(type)) {
-        return TokenKind::Type;
-    }
-    if (type == "preproc_directive") {
-        return TokenKind::Keyword;
-    }
-    if (type == "variable_name" || type == "special_variable_name") {
-        return TokenKind::Property;
-    }
-    if (isFunctionIdentifier(node)) {
-        return TokenKind::Function;
-    }
-    if (isPropertyNode(type)) {
-        return TokenKind::Property;
-    }
-    if (type == "identifier" || type == "type_identifier") {
-        if (isTypeContextIdentifier(node)) {
-            return TokenKind::Type;
-        }
-        TSNode parent = ts_node_parent(node);
-        if (!ts_node_is_null(parent) && std::string_view(ts_node_type(parent)) == "pair" &&
-            nodeHasFieldChild(parent, node, "key")) {
-            return TokenKind::Property;
-        }
-    }
-    if (type == "at_keyword" || type == "important") {
-        return TokenKind::Keyword;
-    }
-    if (type == "plain_scalar" || type == "string_scalar") {
-        TSNode parent = ts_node_parent(node);
-        if (!ts_node_is_null(parent) && isKeyStringNode(parent)) {
-            return TokenKind::Property;
-        }
-        return TokenKind::String;
-    }
-    if (type == "class_name" || type == "id_name") {
-        return TokenKind::Type;
-    }
-
-    return TokenKind::Plain;
-}
-
-bool shouldStopDescending(TSNode node, TokenKind &atomicKind)
-{
-    const std::string_view type = ts_node_type(node);
-    if (isCommentNode(type)) {
-        atomicKind = TokenKind::Comment;
-        return true;
-    }
-    if (isNumberNode(type)) {
-        atomicKind = TokenKind::Number;
-        return true;
-    }
-    if (type == "predefined_type" || type == "primitive_type") {
-        atomicKind = TokenKind::Type;
-        return true;
-    }
-    if (isAtomicStringNode(type)) {
-        atomicKind = isKeyStringNode(node) ? TokenKind::Property : TokenKind::String;
-        return true;
-    }
-    if ((type == "string" || type == "template_string") && !nodeHasInterpolationChild(node)) {
-        atomicKind = isKeyStringNode(node) ? TokenKind::Property : TokenKind::String;
-        return true;
-    }
-    return false;
-}
-
-void collectLineSpans(TSTreeCursor *cursor,
-                      std::size_t lineIndex,
-                      std::size_t lineByteLength,
-                      std::vector<HighlightSpan> &out)
-{
-    while (true) {
-        const TSNode node = ts_tree_cursor_current_node(cursor);
-        const TSPoint start = ts_node_start_point(node);
-        if (start.row > lineIndex) {
-            return;
-        }
-        const TSPoint end = ts_node_end_point(node);
-
-        if (end.row >= lineIndex) {
-            TokenKind atomicKind = TokenKind::Plain;
-            const bool stopHere = shouldStopDescending(node, atomicKind);
-            if (stopHere || ts_node_child_count(node) == 0) {
-                const TokenKind kind = stopHere ? atomicKind : classifyLeaf(node, ts_node_is_named(node));
-                if (kind != TokenKind::Plain) {
-                    const std::size_t startCol = (start.row == lineIndex) ? start.column : 0;
-                    const std::size_t endCol = (end.row == lineIndex) ? end.column : lineByteLength;
-                    if (endCol > startCol) {
-                        out.push_back(HighlightSpan{startCol, endCol, kind});
-                    }
-                }
-            } else if (ts_tree_cursor_goto_first_child_for_point(
-                           cursor, TSPoint{static_cast<uint32_t>(lineIndex), 0}) >= 0) {
-                collectLineSpans(cursor, lineIndex, lineByteLength, out);
-                ts_tree_cursor_goto_parent(cursor);
-            }
-        }
-
-        if (!ts_tree_cursor_goto_next_sibling(cursor)) {
+bool evaluatePredicates(const TSQueryMatch &match, const std::vector<Predicate> &predicates,
+                        std::string_view source) {
+    for (const Predicate &p : predicates) {
+        std::optional<std::string_view> lhs;
+        for (uint16_t i = 0; i < match.capture_count; ++i) {
+            if (match.captures[i].index != p.captureId)
+                continue;
+            const uint32_t sb = ts_node_start_byte(match.captures[i].node);
+            const uint32_t eb = ts_node_end_byte(match.captures[i].node);
+            if (sb <= eb && eb <= source.size())
+                lhs = source.substr(sb, eb - sb);
             break;
         }
+        if (!lhs)
+            return false;
+        const bool matched =
+            p.regex ? std::regex_search(lhs->data(), lhs->data() + lhs->size(), *p.regex)
+                    : (std::find(p.values.begin(), p.values.end(), *lhs) != p.values.end());
+        if (matched == p.negate)
+            return false;
     }
+    return true;
 }
+
+struct RawCapture {
+    std::size_t startCol = 0;
+    std::size_t endCol = 0;
+    TokenKind kind = TokenKind::Plain;
+    uint16_t specificity = 1;
+    uint32_t patternIndex = 0;
+};
 
 } // namespace
 
 TreeSitterHighlighter::TreeSitterHighlighter()
-    : m_parser(ts_parser_new())
-{
-}
+    : m_parser(ts_parser_new()), m_queryCursor(ts_query_cursor_new()) {}
 
-TreeSitterHighlighter::~TreeSitterHighlighter()
-{
-    if (m_tree) {
+TreeSitterHighlighter::~TreeSitterHighlighter() {
+    if (m_queryCursor)
+        ts_query_cursor_delete(m_queryCursor);
+    if (m_tree)
         ts_tree_delete(m_tree);
-        m_tree = nullptr;
-    }
-    if (m_parser) {
+    if (m_parser)
         ts_parser_delete(m_parser);
-        m_parser = nullptr;
-    }
 }
 
 TreeSitterHighlighter::TreeSitterHighlighter(TreeSitterHighlighter &&other) noexcept
-    : m_parser(std::exchange(other.m_parser, nullptr))
-    , m_tree(std::exchange(other.m_tree, nullptr))
-    , m_languageId(std::move(other.m_languageId))
-{
-}
+    : m_parser(std::exchange(other.m_parser, nullptr)),
+      m_tree(std::exchange(other.m_tree, nullptr)),
+      m_queryCursor(std::exchange(other.m_queryCursor, nullptr)),
+      m_languageId(std::move(other.m_languageId)), m_source(std::move(other.m_source)) {}
 
-TreeSitterHighlighter &TreeSitterHighlighter::operator=(TreeSitterHighlighter &&other) noexcept
-{
+TreeSitterHighlighter &TreeSitterHighlighter::operator=(TreeSitterHighlighter &&other) noexcept {
     if (this != &other) {
-        if (m_tree) ts_tree_delete(m_tree);
-        if (m_parser) ts_parser_delete(m_parser);
-        m_parser = std::exchange(other.m_parser, nullptr);
-        m_tree = std::exchange(other.m_tree, nullptr);
-        m_languageId = std::move(other.m_languageId);
+        TreeSitterHighlighter moved(std::move(other));
+        std::swap(m_parser, moved.m_parser);
+        std::swap(m_tree, moved.m_tree);
+        std::swap(m_queryCursor, moved.m_queryCursor);
+        std::swap(m_languageId, moved.m_languageId);
+        std::swap(m_source, moved.m_source);
     }
     return *this;
 }
 
-std::string TreeSitterHighlighter::normalizeLanguage(std::string_view language)
-{
-    const std::string l = toLowerAscii(trimAscii(language));
-    if (l.empty()) return {};
-
-    if (l == "c") return "c";
-    if (l == "c++" || l == "cpp" || l == "cxx" || l == "cc" || l == "hpp" || l == "hh" || l == "hxx") {
-        return "cpp";
+std::string TreeSitterHighlighter::normalizeLanguage(std::string_view language) {
+    const std::string l = toLowerTrimmedAscii(language);
+    if (l.empty() || l == "patch")
+        return l.empty() ? l : "diff";
+    const std::string padded = " " + l + " ";
+    for (const auto &spec : kBuiltins) {
+        if (l == spec.id || spec.aliases.find(padded) != std::string_view::npos)
+            return std::string(spec.id);
     }
-    if (l == "h") return "c";
-    if (l == "py" || l == "python" || l == "pyw") return "python";
-    if (l == "js" || l == "mjs" || l == "cjs" || l == "jsx" || l == "javascript") return "javascript";
-    if (l == "ts" || l == "mts" || l == "cts" || l == "typescript") return "typescript";
-    if (l == "tsx") return "tsx";
-    if (l == "rs" || l == "rust") return "rust";
-    if (l == "go" || l == "golang") return "go";
-    if (l == "json" || l == "jsonc") return "json";
-    if (l == "sh" || l == "bash" || l == "zsh" || l == "shell") return "bash";
-    if (l == "yml" || l == "yaml") return "yaml";
-    if (l == "css" || l == "scss" || l == "less") return "css";
-    if (l == "toml") return "toml";
-    if (l == "diff" || l == "patch") return "diff";
     return l;
 }
 
-std::string TreeSitterHighlighter::detectLanguageFromPath(const std::filesystem::path &filePath)
-{
-    const std::string filename = toLowerAscii(filePath.filename().string());
-    if (filename == "cmakelists.txt") return "text";
-    if (filename == ".bashrc" || filename == ".zshrc" || filename == "dockerfile") return "bash";
-
+std::string TreeSitterHighlighter::detectLanguageFromPath(const std::filesystem::path &filePath) {
+    const std::string filename = toLowerTrimmedAscii(filePath.filename().string());
+    if (filename == "cmakelists.txt")
+        return "text";
+    if (filename == ".bashrc" || filename == ".zshrc" || filename == "dockerfile")
+        return "bash";
     std::string ext = filePath.extension().string();
-    if (!ext.empty() && ext.front() == '.') {
+    if (!ext.empty() && ext.front() == '.')
         ext.erase(ext.begin());
-    }
     return normalizeLanguage(ext);
 }
 
-std::vector<std::string> TreeSitterHighlighter::builtinLanguages()
-{
-    return {
-        "c", "cpp", "python", "javascript", "typescript", "tsx",
-        "rust", "go", "json", "bash", "yaml", "css", "toml",
-    };
+std::vector<std::string> TreeSitterHighlighter::builtinLanguages() {
+    std::vector<std::string> out;
+    out.reserve(kBuiltinCount);
+    for (const auto &spec : kBuiltins)
+        out.emplace_back(spec.id);
+    return out;
 }
 
-bool TreeSitterHighlighter::hasLanguage(std::string_view language)
-{
-    return resolveLanguage(language) != nullptr;
+bool TreeSitterHighlighter::hasLanguage(std::string_view language) {
+    return findBuiltinIndex(normalizeLanguage(language)) >= 0;
 }
 
-bool TreeSitterHighlighter::parse(std::string_view langId, std::string_view utf8Source)
-{
+bool TreeSitterHighlighter::hasCompiledQuery(std::string_view language) {
+    return cachedQueryFor(normalizeLanguage(language)) != nullptr;
+}
+
+bool TreeSitterHighlighter::parse(std::string_view langId, std::string_view utf8Source) {
     clear();
-    if (!m_parser) {
-        return false;
-    }
     const std::string norm = normalizeLanguage(langId);
-    const TSLanguage *tsLang = resolveLanguage(norm);
-    if (!tsLang) {
+    const int idx = findBuiltinIndex(norm);
+    if (!m_parser || idx < 0 ||
+        !ts_parser_set_language(m_parser, kBuiltins[static_cast<std::size_t>(idx)].factory())) {
         return false;
     }
-    if (!ts_parser_set_language(m_parser, tsLang)) {
+    m_tree = ts_parser_parse_string(m_parser, nullptr, utf8Source.data(),
+                                    static_cast<uint32_t>(utf8Source.size()));
+    if (!m_tree)
         return false;
-    }
-    m_tree = ts_parser_parse_string(
-        m_parser,
-        nullptr,
-        utf8Source.data(),
-        static_cast<uint32_t>(utf8Source.size()));
-    if (!m_tree) {
-        return false;
-    }
     m_languageId = norm;
+    m_source.assign(utf8Source.data(), utf8Source.size());
     return true;
 }
 
-bool TreeSitterHighlighter::applyEdit(const TextEdit &edit, std::string_view updatedUtf8Source)
-{
-    if (!m_parser || !m_tree) {
+bool TreeSitterHighlighter::applyEdit(const TextEdit &edit, std::string_view updatedUtf8Source) {
+    if (!m_parser || !m_tree)
         return false;
-    }
-    TSInputEdit tsEdit{};
-    tsEdit.start_byte = edit.startByte;
-    tsEdit.old_end_byte = edit.oldEndByte;
-    tsEdit.new_end_byte = edit.newEndByte;
-    tsEdit.start_point = TSPoint{edit.startRow, edit.startCol};
-    tsEdit.old_end_point = TSPoint{edit.oldEndRow, edit.oldEndCol};
-    tsEdit.new_end_point = TSPoint{edit.newEndRow, edit.newEndCol};
+    TSInputEdit tsEdit{edit.startByte,
+                       edit.oldEndByte,
+                       edit.newEndByte,
+                       TSPoint{edit.startRow, edit.startCol},
+                       TSPoint{edit.oldEndRow, edit.oldEndCol},
+                       TSPoint{edit.newEndRow, edit.newEndCol}};
     ts_tree_edit(m_tree, &tsEdit);
-
-    TSTree *newTree = ts_parser_parse_string(
-        m_parser,
-        m_tree,
-        updatedUtf8Source.data(),
-        static_cast<uint32_t>(updatedUtf8Source.size()));
-    if (!newTree) {
+    TSTree *newTree = ts_parser_parse_string(m_parser, m_tree, updatedUtf8Source.data(),
+                                             static_cast<uint32_t>(updatedUtf8Source.size()));
+    if (!newTree)
         return false;
-    }
     ts_tree_delete(m_tree);
     m_tree = newTree;
+    m_source.assign(updatedUtf8Source.data(), updatedUtf8Source.size());
     return true;
 }
 
-void TreeSitterHighlighter::clear()
-{
+void TreeSitterHighlighter::clear() {
     if (m_tree) {
         ts_tree_delete(m_tree);
         m_tree = nullptr;
     }
     m_languageId.clear();
+    m_source.clear();
 }
 
 std::vector<HighlightSpan> TreeSitterHighlighter::highlightLine(std::size_t lineIndex,
-                                                                std::size_t lineByteLength) const
-{
-    std::vector<HighlightSpan> spans;
-    if (!m_tree) {
-        return spans;
-    }
-    TSTreeCursor cursor = ts_tree_cursor_new(ts_tree_root_node(m_tree));
-    collectLineSpans(&cursor, lineIndex, lineByteLength, spans);
-    ts_tree_cursor_delete(&cursor);
+                                                                std::size_t lineByteLength) const {
+    std::vector<HighlightSpan> result;
+    const CompiledQuery *compiled =
+        (m_tree && m_queryCursor && lineByteLength > 0) ? cachedQueryFor(m_languageId) : nullptr;
+    if (!compiled || !compiled->query)
+        return result;
 
-    if (spans.size() <= 1) {
-        return spans;
-    }
+    const auto row = static_cast<uint32_t>(lineIndex);
+    ts_query_cursor_set_point_range(m_queryCursor, TSPoint{row, 0},
+                                    TSPoint{row, std::numeric_limits<uint32_t>::max()});
+    ts_query_cursor_exec(m_queryCursor, compiled->query.get(), ts_tree_root_node(m_tree));
 
-    std::sort(spans.begin(), spans.end(), [](const HighlightSpan &a, const HighlightSpan &b) {
-        if (a.startCol != b.startCol) return a.startCol < b.startCol;
-        return a.endCol < b.endCol;
-    });
-
-    // Drop duplicate or fully overlapped spans while keeping the earliest token.
-    std::vector<HighlightSpan> merged;
-    merged.reserve(spans.size());
-    for (const HighlightSpan &span : spans) {
-        if (span.endCol <= span.startCol) {
+    std::vector<RawCapture> captures;
+    TSQueryMatch match{};
+    uint32_t capIdx = 0;
+    while (ts_query_cursor_next_capture(m_queryCursor, &match, &capIdx)) {
+        const TSQueryCapture &cap = match.captures[capIdx];
+        const TokenKind kind = compiled->captureKinds[cap.index];
+        const PatternMeta &meta = compiled->patterns[match.pattern_index];
+        if (kind == TokenKind::Plain ||
+            (!meta.predicates.empty() && !evaluatePredicates(match, meta.predicates, m_source))) {
             continue;
         }
-        if (merged.empty()) {
-            merged.push_back(span);
-        } else if (span.startCol >= merged.back().endCol) {
-            if (span.startCol == merged.back().endCol && span.kind == merged.back().kind) {
-                merged.back().endCol = span.endCol;
-            } else {
-                merged.push_back(span);
-            }
-        } else if (span.endCol > merged.back().endCol) {
-            merged.push_back(HighlightSpan{merged.back().endCol, span.endCol, span.kind});
+        const TSPoint start = ts_node_start_point(cap.node);
+        const TSPoint end = ts_node_end_point(cap.node);
+        if (end.row < row || start.row > row)
+            continue;
+
+        const std::size_t startCol = (start.row == row) ? start.column : 0;
+        const std::size_t endCol =
+            std::min((end.row == row) ? std::size_t(end.column) : lineByteLength, lineByteLength);
+        if (endCol > startCol) {
+            captures.push_back(
+                RawCapture{startCol, endCol, kind, meta.specificity, match.pattern_index});
         }
     }
-    return merged;
+    if (captures.empty())
+        return result;
+
+    std::vector<std::size_t> coords;
+    coords.reserve(captures.size() * 2);
+    for (const RawCapture &c : captures) {
+        coords.push_back(c.startCol);
+        coords.push_back(c.endCol);
+    }
+    std::sort(coords.begin(), coords.end());
+    coords.erase(std::unique(coords.begin(), coords.end()), coords.end());
+
+    // Paint enclosing/less-specific captures first so inner and specific captures win; comments
+    // last.
+    std::sort(captures.begin(), captures.end(), [](const RawCapture &a, const RawCapture &b) {
+        if ((a.kind == TokenKind::Comment) != (b.kind == TokenKind::Comment)) {
+            return a.kind != TokenKind::Comment;
+        }
+        const std::size_t lenA = a.endCol - a.startCol, lenB = b.endCol - b.startCol;
+        if (lenA != lenB)
+            return lenA > lenB;
+        if (a.specificity != b.specificity)
+            return a.specificity < b.specificity;
+        return a.patternIndex < b.patternIndex;
+    });
+
+    std::vector<TokenKind> segKind(coords.size() - 1, TokenKind::Plain);
+    for (const RawCapture &c : captures) {
+        const auto lo = std::lower_bound(coords.begin(), coords.end(), c.startCol) - coords.begin();
+        const auto hi = std::lower_bound(coords.begin(), coords.end(), c.endCol) - coords.begin();
+        std::fill(segKind.begin() + lo, segKind.begin() + hi, c.kind);
+    }
+
+    result.reserve(segKind.size());
+    for (std::size_t s = 0; s < segKind.size(); ++s) {
+        if (segKind[s] == TokenKind::Plain)
+            continue;
+        if (!result.empty() && result.back().kind == segKind[s] &&
+            result.back().endCol == coords[s]) {
+            result.back().endCol = coords[s + 1];
+        } else {
+            result.push_back(HighlightSpan{coords[s], coords[s + 1], segKind[s]});
+        }
+    }
+    return result;
 }
 
 } // namespace castor::text

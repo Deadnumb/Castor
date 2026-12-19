@@ -128,6 +128,14 @@ bool testTreeSitterHighlighter()
     TEST_CHECK(castor::text::TreeSitterHighlighter::hasLanguage("css"));
     TEST_CHECK(castor::text::TreeSitterHighlighter::hasLanguage("toml"));
 
+    // Every built-in grammar must compile its native TSQuery with zero errors.
+    for (const auto &lang : langs) {
+        if (!castor::text::TreeSitterHighlighter::hasCompiledQuery(lang)) {
+            std::fprintf(stderr, "FAIL: TSQuery failed to compile for builtin language '%s'\n", lang.c_str());
+            return false;
+        }
+    }
+
     // C++
     {
         const std::string_view code =
@@ -224,6 +232,44 @@ bool testTreeSitterHighlighter()
         TEST_CHECK(hasKind(l1, castor::text::TokenKind::Property));
         TEST_CHECK(hasKind(l1, castor::text::TokenKind::String));
         TEST_CHECK(hasKind(hl.highlightLine(2), castor::text::TokenKind::Number));
+    }
+
+    // Predicates (#match?, #eq?), TSX tags, YAML/CSS/TOML/Bash, and multiline block comment clamping.
+    {
+        const std::string_view code = "/* line 0\n   middle line\n   end */\nconst int MAX_9 = 9;\n";
+        TEST_CHECK(hl.parse("c", code));
+        const auto mid = hl.highlightLine(1, 14);
+        TEST_CHECK(mid.size() == 1 && mid[0].kind == castor::text::TokenKind::Comment &&
+                   mid[0].startCol == 0 && mid[0].endCol == 14);
+        TEST_CHECK(hasKind(hl.highlightLine(3), castor::text::TokenKind::Constant));
+    }
+    {
+        const std::string_view code = "const m = require('fs');\nconst el = <div id=\"x\" />;\n";
+        TEST_CHECK(hl.parse("tsx", code));
+        TEST_CHECK(hasKind(hl.highlightLine(0), castor::text::TokenKind::Function));
+        const auto l1 = hl.highlightLine(1);
+        TEST_CHECK(hasKind(l1, castor::text::TokenKind::Type));
+        TEST_CHECK(hasKind(l1, castor::text::TokenKind::Property));
+    }
+    {
+        TEST_CHECK(hl.parse("bash", "echo -n \"ok\"\n"));
+        const auto l0 = hl.highlightLine(0);
+        TEST_CHECK(hasKind(l0, castor::text::TokenKind::Function));
+        TEST_CHECK(hasKind(l0, castor::text::TokenKind::Constant));
+        TEST_CHECK(hasKind(l0, castor::text::TokenKind::String));
+
+        TEST_CHECK(hl.parse("yaml", "name: castor\nport: 8080\n"));
+        TEST_CHECK(hasKind(hl.highlightLine(0), castor::text::TokenKind::Property));
+        TEST_CHECK(hasKind(hl.highlightLine(1), castor::text::TokenKind::Number));
+
+        TEST_CHECK(hl.parse("css", ".btn { color: #fff; padding: 8px; }\n"));
+        const auto c0 = hl.highlightLine(0);
+        TEST_CHECK(hasKind(c0, castor::text::TokenKind::Property));
+        TEST_CHECK(hasKind(c0, castor::text::TokenKind::Number));
+
+        TEST_CHECK(hl.parse("toml", "enabled = true\nretries = 3\n"));
+        TEST_CHECK(hasKind(hl.highlightLine(0), castor::text::TokenKind::Constant));
+        TEST_CHECK(hasKind(hl.highlightLine(1), castor::text::TokenKind::Number));
     }
 
     // Verify incremental edit updates token positions.
