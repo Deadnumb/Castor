@@ -2,6 +2,7 @@
 #include "core/protocol/protocol_v2.h"
 #include "core/storage/async_writer.h"
 #include "core/storage/runtime_store.h"
+#include "platform/process/process_info.h"
 #include "platform/process/win_job_object.h"
 #include "platform/win_utf8.h"
 #include "runtime/ipc_server.h"
@@ -17,23 +18,10 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
-#include <csignal>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <utility>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -58,37 +46,6 @@ void requestGracefulStop()
     if (g_orchestrator) g_orchestrator->shutdown();
     if (g_server) g_server->stop();
 }
-
-void handlePosixSignal(int /*sig*/)
-{
-    requestGracefulStop();
-}
-
-#ifdef _WIN32
-BOOL WINAPI handleConsoleCtrl(DWORD ctrlType)
-{
-    switch (ctrlType) {
-    case CTRL_C_EVENT:
-    case CTRL_BREAK_EVENT:
-    case CTRL_CLOSE_EVENT:
-    case CTRL_SHUTDOWN_EVENT:
-        requestGracefulStop();
-        return TRUE;
-    default:
-        return FALSE;
-    }
-}
-
-std::uint32_t currentPid() noexcept
-{
-    return static_cast<std::uint32_t>(::GetCurrentProcessId());
-}
-#else
-std::uint32_t currentPid() noexcept
-{
-    return static_cast<std::uint32_t>(getpid());
-}
-#endif
 
 void initLogger()
 {
@@ -149,7 +106,9 @@ int main(int argc, char *argv[])
 
     castor::orchestration::ChildWorkerRegistry childWorkers(journal);
     castor::orchestration::Orchestrator orchestrator(
-        castor::orchestration::makeRuntimeTaskBackend(sessions, childWorkers, pipeEndpoint), token);
+        castor::orchestration::makeRuntimeTaskBackend(sessions, childWorkers, pipeEndpoint),
+        token,
+        scheduler.ioContext().get_executor());
     childWorkers.setOrchestrator(&orchestrator);
     castor::orchestration::registerOrchestratorRpc(server, orchestrator, token);
 
@@ -170,22 +129,19 @@ int main(int argc, char *argv[])
 
     journal.cleanupStaleProcesses();
     sessions.loadFromStore();
+    const std::uint32_t pid = castor::platform::currentPid();
     store.saveManifest(instance, {
         {"version", castor::protocol::kProtocolVersion},
         {"instance", instance},
-        {"pid", currentPid()},
+        {"pid", pid},
         {"pipe", pipeEndpoint},
         {"token", token},
     });
     store.flush();
 
-    std::signal(SIGINT, handlePosixSignal);
-    std::signal(SIGTERM, handlePosixSignal);
-#ifdef _WIN32
-    ::SetConsoleCtrlHandler(handleConsoleCtrl, TRUE);
-#endif
+    castor::platform::installTerminationHandler(requestGracefulStop);
 
-    spdlog::info("castor-runtime ready instance={} pid={} pipe={}", instance, currentPid(), pipeEndpoint);
+    spdlog::info("castor-runtime ready instance={} pid={} pipe={}", instance, pid, pipeEndpoint);
     scheduler.run();
 
     orchestrator.shutdown();

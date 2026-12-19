@@ -90,10 +90,13 @@ private:
     std::string m_errorMsg;
 };
 
+// Constant-time string comparison over std::max(a.size(), b.size()) bytes without early exit.
+bool constantTimeEquals(std::string_view a, std::string_view b) noexcept;
+
 // Generates a cryptographically random hex capability token for authenticated IPC sessions.
 std::string generateCapabilityToken(std::size_t numBytes = 24);
 
-// Default local Windows Named Pipe path scoped to the current user or custom instance name.
+// Default local IPC endpoint path scoped to the current user or custom instance name.
 std::string defaultLocalIpcEndpoint(std::string_view instanceName = "default");
 
 } // namespace castor::protocol

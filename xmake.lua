@@ -139,7 +139,6 @@ target("castor_core")
         "src/runtime/scheduler.cpp",
         "src/runtime/session_registry.cpp",
         "src/runtime/ipc_server.cpp",
-        "src/runtime/drivers/codex_runtime_driver.cpp",
         "src/runtime/orchestration/child_worker_registry.cpp",
         "src/runtime/orchestration/orchestrator.cpp",
         "src/runtime/orchestration/orchestrator_rpc.cpp"
@@ -149,10 +148,12 @@ target("castor_core")
         add_files("src/platform/fs/win_atomic_file.cpp")
         add_files("src/platform/fs/win_mmap_file.cpp")
         add_files("src/platform/fs/win_dir_watcher.cpp")
+        add_files("src/platform/process/win_process_info.cpp")
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
         add_syslinks("bcrypt", "ws2_32", "mswsock", "advapi32", "kernel32", {public = true})
     else
         add_files("src/platform/fs/posix_atomic_file.cpp")
+        add_files("src/platform/process/posix_process_info.cpp")
     end
 target_end()
 

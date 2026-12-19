@@ -54,6 +54,14 @@ std::wstring sanitizeMutexSegment(std::wstring_view raw)
     return out.empty() ? L"default" : out;
 }
 
+asio::error_code mapWin32PipeError(DWORD err) noexcept
+{
+    if (err == ERROR_ACCESS_DENIED) {
+        return asio::error::access_denied;
+    }
+    return asio::error_code(static_cast<int>(err), asio::error::get_system_category());
+}
+
 } // namespace
 
 WinNamedPipeConnection::WinNamedPipeConnection(asio::io_context &io, HANDLE handle)
@@ -282,7 +290,8 @@ bool WinNamedPipeServer::start(std::string &errorOut)
     if (firstPipe == INVALID_HANDLE_VALUE || pipeEc) {
         CloseHandle(hMutex);
         const int code = pipeEc.value();
-        if (code == ERROR_ACCESS_DENIED || code == ERROR_PIPE_BUSY || code == ERROR_ALREADY_EXISTS) {
+        if (pipeEc == asio::error::access_denied || code == ERROR_ACCESS_DENIED ||
+            code == ERROR_PIPE_BUSY || code == ERROR_ALREADY_EXISTS) {
             errorOut = "Another castor-runtime instance is already running";
         } else {
             errorOut = "CreateNamedPipeW failed: " + formatWin32Error(static_cast<DWORD>(code));
@@ -314,7 +323,7 @@ HANDLE WinNamedPipeServer::createPipeInstance(bool firstInstance, asio::error_co
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.c_str(), SDDL_REVISION_1, &sd, nullptr) || !sd) {
-        ec = asio::error_code(static_cast<int>(GetLastError()), asio::error::get_system_category());
+        ec = mapWin32PipeError(GetLastError());
         return INVALID_HANDLE_VALUE;
     }
 
@@ -346,7 +355,7 @@ HANDLE WinNamedPipeServer::createPipeInstance(bool firstInstance, asio::error_co
     LocalFree(sd);
 
     if (hPipe == INVALID_HANDLE_VALUE) {
-        ec = asio::error_code(static_cast<int>(createErr), asio::error::get_system_category());
+        ec = mapWin32PipeError(createErr);
     }
     return hPipe;
 }
@@ -408,8 +417,7 @@ asio::awaitable<std::shared_ptr<IpcConnection>> WinNamedPipeServer::accept(asio:
             } else if (err == ERROR_PIPE_CONNECTED) {
                 overlapped.complete(asio::error_code{}, 0);
             } else {
-                overlapped.complete(
-                    asio::error_code(static_cast<int>(err), asio::error::get_system_category()), 0);
+                overlapped.complete(mapWin32PipeError(err), 0);
             }
         },
         token);
@@ -424,7 +432,11 @@ asio::awaitable<std::shared_ptr<IpcConnection>> WinNamedPipeServer::accept(asio:
 
     if (connectEc || m_closed.load(std::memory_order_acquire)) {
         conn->close();
-        ec = connectEc ? connectEc : asio::error::operation_aborted;
+        if (connectEc && connectEc.value() == ERROR_ACCESS_DENIED) {
+            ec = asio::error::access_denied;
+        } else {
+            ec = connectEc ? connectEc : asio::error::operation_aborted;
+        }
         co_return nullptr;
     }
 

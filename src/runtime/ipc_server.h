@@ -77,8 +77,6 @@ public:
     const std::string &endpoint() const noexcept { return m_config.endpoint; }
     std::size_t connectionCount() const noexcept { return m_connectionCount.load(std::memory_order_acquire); }
 
-    static bool constantTimeEquals(std::string_view a, std::string_view b) noexcept;
-
 private:
     struct PendingWrite {
         std::vector<std::uint8_t> bytes;

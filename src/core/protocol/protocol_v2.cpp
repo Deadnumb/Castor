@@ -1,16 +1,14 @@
 #include "core/protocol/protocol_v2.h"
+#include "core/storage/runtime_store.h"
+#include "platform/process/process_info.h"
 
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <random>
 #include <stdexcept>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <bcrypt.h>
-#endif
 
 namespace castor::protocol {
 
@@ -162,53 +160,39 @@ void FrameStreamDecoder::reset()
     m_errorMsg.clear();
 }
 
+bool constantTimeEquals(std::string_view a, std::string_view b) noexcept
+{
+    const std::size_t maxLen = std::max(a.size(), b.size());
+    volatile unsigned char diff = (a.size() != b.size()) ? 1u : 0u;
+    for (std::size_t i = 0; i < maxLen; ++i) {
+        const unsigned char ca = (i < a.size()) ? static_cast<unsigned char>(a[i]) : 0u;
+        const unsigned char cb = (i < b.size()) ? static_cast<unsigned char>(b[i]) : 0u;
+        diff = static_cast<unsigned char>(diff | static_cast<unsigned char>(ca ^ cb));
+    }
+    return diff == 0;
+}
+
 std::string generateCapabilityToken(std::size_t numBytes)
 {
     std::vector<std::uint8_t> raw(numBytes, 0);
-    bool filled = false;
-#ifdef _WIN32
-    if (BCryptGenRandom(nullptr, raw.data(), static_cast<ULONG>(raw.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0) {
-        filled = true;
-    }
-#endif
-    if (!filled) {
+    if (!castor::platform::fillSecureRandom(raw.data(), raw.size())) {
         std::random_device rd;
         for (auto &b : raw) {
             b = static_cast<std::uint8_t>(rd() & 0xFFu);
         }
     }
-    static constexpr char kHex[] = "0123456789abcdef";
     std::string hex;
     hex.reserve(numBytes * 2);
     for (std::uint8_t b : raw) {
-        hex.push_back(kHex[(b >> 4) & 0xFu]);
-        hex.push_back(kHex[b & 0xFu]);
+        fmt::format_to(std::back_inserter(hex), "{:02x}", b);
     }
     return hex;
 }
 
 std::string defaultLocalIpcEndpoint(std::string_view instanceName)
 {
-    std::string clean;
-    clean.reserve(instanceName.size());
-    for (char ch : instanceName) {
-        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
-            clean.push_back(ch);
-        }
-    }
-    if (clean.empty()) clean = "default";
-#ifdef _WIN32
-    char userBuf[128] = {};
-    DWORD userLen = static_cast<DWORD>(sizeof(userBuf));
-    std::string user = "user";
-    if (GetUserNameA(userBuf, &userLen) && userLen > 1) {
-        user.assign(userBuf, userLen - 1);
-    }
-    return std::string(R"(\\.\pipe\castor-runtime-)") + user + "-" + clean;
-#else
-    return "/tmp/castor-runtime-" + clean + ".sock";
-#endif
+    const std::string clean = castor::core::RuntimeStore::sanitizeKey(instanceName, "default");
+    return castor::platform::localIpcEndpointPath(clean);
 }
 
 } // namespace castor::protocol

@@ -162,7 +162,6 @@ ZERO_QT_FILE_STEMS = {
     "src/runtime/scheduler",
     "src/runtime/session_registry",
     "src/runtime/ipc_server",
-    "src/runtime/drivers/codex_runtime_driver",
     "src/runtime/main",
 }
 
@@ -225,7 +224,6 @@ PLATFORM_IMPL_IMPORT_RATCHET: dict[str, int] = {
     "src/app/bridge/agent_bridge.cpp": 1,
     "src/app/viewer/code_document_model.h": 2,
     "src/cli/main.cpp": 1,
-    "src/runtime/drivers/codex_runtime_driver.h": 1,
     "src/runtime/main.cpp": 1,
     "src/runtime/orchestration/child_worker_registry.h": 1,
     "src/runtime/session_registry.h": 2,
@@ -234,7 +232,6 @@ PLATFORM_IMPL_IMPORT_RATCHET: dict[str, int] = {
 OS_HEADER_RATCHET: dict[str, int] = {
     "src/cli/cli_output.h": 2,
     "src/core/protocol/protocol_v2.cpp": 2,
-    "src/runtime/drivers/codex_runtime_driver.cpp": 1,
     "src/runtime/ipc_server.cpp": 2,
     "src/runtime/main.cpp": 2,
     "src/runtime/orchestration/child_worker_registry.h": 1,
@@ -250,8 +247,6 @@ OS_IFDEF_RATCHET: dict[str, int] = {
     "src/core/storage/workspace_layout.cpp": 1,
     "src/core/text/markdown_helpers.cpp": 1,
     "src/runtime/drivers/codex_driver.cpp": 1,
-    "src/runtime/drivers/codex_runtime_driver.cpp": 7,
-    "src/runtime/drivers/codex_runtime_driver.h": 1,
     "src/runtime/ipc_server.cpp": 3,
     "src/runtime/main.cpp": 3,
     "src/runtime/orchestration/child_worker_registry.cpp": 5,

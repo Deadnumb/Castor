@@ -1,5 +1,7 @@
 #pragma once
 
+#include "platform/process/process_info.h"
+
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/fmt/bundled/color.h>
@@ -8,22 +10,7 @@
 #include <string>
 #include <string_view>
 
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace castor::cli {
-
-inline bool isTty(FILE *stream) noexcept
-{
-#ifdef _WIN32
-    return _isatty(_fileno(stream)) != 0;
-#else
-    return isatty(fileno(stream)) != 0;
-#endif
-}
 
 inline void printError(bool jsonOutput,
                        std::string_view errorCode,
@@ -41,7 +28,7 @@ inline void printError(bool jsonOutput,
         return;
     }
     const std::string tag = errorCode.empty() ? "error" : fmt::format("error [{}]", errorCode);
-    if (isTty(stderr)) {
+    if (castor::platform::isStreamTty(true)) {
         fmt::print(stderr, "{}: {}\n", fmt::styled(tag, fmt::fg(fmt::color::indian_red)), message);
     } else {
         fmt::print(stderr, "{}: {}\n", tag, message);
@@ -59,7 +46,7 @@ inline void printTaskSummary(const nlohmann::json &task)
     const std::string err = task.value("errorMessage", "");
 
     std::string stateText = state;
-    if (isTty(stdout)) {
+    if (castor::platform::isStreamTty(false)) {
         fmt::color c = fmt::color::silver;
         if (state == "completed") c = fmt::color::medium_sea_green;
         else if (state == "failed") c = fmt::color::indian_red;

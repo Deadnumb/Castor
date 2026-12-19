@@ -4,8 +4,6 @@
 
 #include <atomic>
 #include <cstddef>
-#include <exception>
-#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -37,58 +35,26 @@ public:
     auto runBlocking(Fn &&fn) -> asio::awaitable<std::invoke_result_t<std::decay_t<Fn>>>
     {
         using Result = std::invoke_result_t<std::decay_t<Fn>>;
-        auto callerExec = co_await asio::this_coro::executor;
-        auto work = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
-        auto exPtr = std::make_shared<std::exception_ptr>();
-
-        auto token = asio::use_awaitable;
+        auto coro = invokeOnPool<Fn>(std::forward<Fn>(fn));
         if constexpr (std::is_void_v<Result>) {
-            co_await asio::async_initiate<decltype(token), void()>(
-                [this, callerExec, work, exPtr](auto handler) mutable {
-                    auto guard = asio::make_work_guard(callerExec);
-                    auto sharedHandler = std::make_shared<std::decay_t<decltype(handler)>>(std::move(handler));
-                    asio::post(m_pool, [callerExec, guard = std::move(guard), work, exPtr, sharedHandler]() mutable {
-                        try {
-                            (*work)();
-                        } catch (...) {
-                            *exPtr = std::current_exception();
-                        }
-                        asio::post(callerExec, [sharedHandler]() mutable {
-                            (*sharedHandler)();
-                        });
-                    });
-                },
-                token);
-            if (*exPtr) {
-                std::rethrow_exception(*exPtr);
-            }
-            co_return;
+            co_await asio::co_spawn(m_pool, std::move(coro), asio::use_awaitable);
         } else {
-            auto result = std::make_shared<std::optional<Result>>();
-            co_await asio::async_initiate<decltype(token), void()>(
-                [this, callerExec, work, result, exPtr](auto handler) mutable {
-                    auto guard = asio::make_work_guard(callerExec);
-                    auto sharedHandler = std::make_shared<std::decay_t<decltype(handler)>>(std::move(handler));
-                    asio::post(m_pool, [callerExec, guard = std::move(guard), work, result, exPtr, sharedHandler]() mutable {
-                        try {
-                            *result = (*work)();
-                        } catch (...) {
-                            *exPtr = std::current_exception();
-                        }
-                        asio::post(callerExec, [sharedHandler]() mutable {
-                            (*sharedHandler)();
-                        });
-                    });
-                },
-                token);
-            if (*exPtr) {
-                std::rethrow_exception(*exPtr);
-            }
-            co_return std::move(**result);
+            co_return co_await asio::co_spawn(m_pool, std::move(coro), asio::use_awaitable);
         }
     }
 
 private:
+    template <typename Fn>
+    static auto invokeOnPool(std::decay_t<Fn> work)
+        -> asio::awaitable<std::invoke_result_t<std::decay_t<Fn>>>
+    {
+        if constexpr (std::is_void_v<std::invoke_result_t<std::decay_t<Fn>>>) {
+            work();
+            co_return;
+        } else {
+            co_return work();
+        }
+    }
     asio::io_context m_io;
     std::optional<asio::executor_work_guard<asio::io_context::executor_type>> m_workGuard;
     asio::thread_pool m_pool;

@@ -1,4 +1,5 @@
 #include "runtime/ipc_server.h"
+#include "platform/process/process_info.h"
 
 #include <spdlog/spdlog.h>
 
@@ -9,27 +10,9 @@
 #include <stdexcept>
 #include <utility>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace castor::runtime {
 
 namespace {
-
-std::uint32_t currentPid() noexcept
-{
-#ifdef _WIN32
-    return static_cast<std::uint32_t>(GetCurrentProcessId());
-#else
-    return static_cast<std::uint32_t>(getpid());
-#endif
-}
 
 std::string jsonString(const nlohmann::json &obj, const char *key, const std::string &def = {})
 {
@@ -182,19 +165,6 @@ void IpcServer::setExtraTokenValidator(TokenValidator validator)
     m_extraTokenValidator = std::move(validator);
 }
 
-bool IpcServer::constantTimeEquals(std::string_view a, std::string_view b) noexcept
-{
-    if (a.empty() || b.empty()) return false;
-    const std::size_t maxLen = std::max(a.size(), b.size());
-    unsigned char diff = static_cast<unsigned char>(a.size() ^ b.size());
-    for (std::size_t i = 0; i < maxLen; ++i) {
-        const unsigned char ca = (i < a.size()) ? static_cast<unsigned char>(a[i]) : 0u;
-        const unsigned char cb = (i < b.size()) ? static_cast<unsigned char>(b[i]) : 0u;
-        diff |= static_cast<unsigned char>(ca ^ cb);
-    }
-    return diff == 0;
-}
-
 std::int64_t IpcServer::uptimeMs() const noexcept
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -277,11 +247,7 @@ asio::awaitable<void> IpcServer::acceptLoop()
             if (ec || !conn) {
                 if (m_stopping.load(std::memory_order_acquire) ||
                     ec == asio::error::operation_aborted ||
-                    ec == asio::error::access_denied
-#ifdef _WIN32
-                    || ec.value() == ERROR_ACCESS_DENIED
-#endif
-                ) {
+                    ec == asio::error::access_denied) {
                     if (ec && ec != asio::error::operation_aborted && !m_stopping.load(std::memory_order_acquire)) {
                         spdlog::error("castor-runtime acceptLoop exiting: {}", ec.message());
                     }
@@ -489,7 +455,8 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     }
                     const int version = jsonInt(hello, "version", 0);
                     const std::string token = jsonString(hello, "token");
-                    const bool isRoot = constantTimeEquals(token, m_config.token);
+                    const bool isRoot = !token.empty() && !m_config.token.empty() &&
+                                        castor::protocol::constantTimeEquals(token, m_config.token);
                     bool isExtraValid = false;
                     if (!isRoot && !token.empty()) {
                         TokenValidator validator;
@@ -516,7 +483,7 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     const nlohmann::json ack = {
                         {"version", castor::protocol::kProtocolVersion},
                         {"instance", m_config.instanceName},
-                        {"pid", currentPid()},
+                        {"pid", castor::platform::currentPid()},
                         {"server", "castor-runtime"},
                     };
                     enqueueFrame(state, castor::protocol::encodeJsonFrame(castor::protocol::FrameType::HelloAck, ack.dump()));
@@ -760,7 +727,7 @@ asio::awaitable<nlohmann::json> IpcServer::dispatchBuiltinRpc(const std::string 
             {"ok", true},
             {"pong", true},
             {"uptimeMs", uptimeMs()},
-            {"pid", currentPid()},
+            {"pid", castor::platform::currentPid()},
             {"instance", m_config.instanceName},
         };
     }
@@ -770,7 +737,7 @@ asio::awaitable<nlohmann::json> IpcServer::dispatchBuiltinRpc(const std::string 
             {"ok", true},
             {"version", castor::protocol::kProtocolVersion},
             {"instance", m_config.instanceName},
-            {"pid", currentPid()},
+            {"pid", castor::platform::currentPid()},
             {"endpoint", m_config.endpoint},
             {"uptimeMs", uptimeMs()},
             {"sessionCount", m_sessions.sessionCount()},

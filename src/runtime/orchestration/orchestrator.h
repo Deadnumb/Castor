@@ -1,17 +1,17 @@
 #pragma once
 
+#include <asio.hpp>
 #include <nlohmann/json.hpp>
 
-#include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace castor::orchestration {
@@ -139,7 +139,9 @@ struct TaskBackend {
 // Thread-safe event-driven multi-agent orchestrator enforcing a 1-level parent-child tree.
 class Orchestrator {
 public:
-    explicit Orchestrator(TaskBackend backend = {}, std::string rootToken = {});
+    explicit Orchestrator(TaskBackend backend = {},
+                          std::string rootToken = {},
+                          std::optional<asio::any_io_executor> executor = std::nullopt);
     ~Orchestrator();
 
     Orchestrator(const Orchestrator &) = delete;
@@ -161,15 +163,15 @@ public:
     // Delivers a follow-up message to an active task.
     OpResult send(std::string_view callerToken, std::string_view taskId, std::string_view message);
 
-    // Blocks on a condition variable until all requested tasks reach a terminal state
-    // (or WaitingInput when wakeOnWaitingInput is true), timeoutMs elapses, or shutdown().
+    // Blocks until all requested tasks reach a terminal state (or WaitingInput when
+    // wakeOnWaitingInput is true), timeoutMs elapses, or shutdown() runs.
     // Passing timeoutMs == 0 waits without a deadline.
     WaitResult waitForTasks(std::string_view callerToken,
                             const std::vector<std::string> &taskIds,
                             std::uint32_t timeoutMs,
                             bool wakeOnWaitingInput = true);
 
-    // Non-blocking event-driven wait that invokes callback immediately on satisfaction or timeout.
+    // Non-blocking event-driven wait that invokes callback on satisfaction, timeout, or shutdown.
     // Associating ownerTag != 0 allows cancelWaitsForOwner() to drop pending waits on disconnect.
     void waitAsync(std::string_view callerToken,
                    const std::vector<std::string> &taskIds,
@@ -199,7 +201,7 @@ public:
     // Standalone children remain unaffected.
     std::vector<TaskRecord> onParentTerminated(std::string_view parentTaskId);
 
-    // Wakes all blocked synchronous and asynchronous waiters for clean runtime teardown.
+    // Wakes all pending synchronous and asynchronous waiters for clean runtime teardown.
     void shutdown();
 
     // JSON-RPC dispatcher for orch.spawn, orch.send, orch.wait, orch.status, orch.stop, orch.kill.
@@ -209,14 +211,21 @@ public:
                              std::string_view callerToken);
 
 private:
+    struct FallbackIo;
+
     struct PendingWait {
         std::uint64_t id = 0;
         std::uint64_t ownerTag = 0;
         std::vector<std::string> taskIds;
         bool wakeOnWaitingInput = true;
-        bool hasDeadline = false;
-        std::chrono::steady_clock::time_point deadline{};
+        std::shared_ptr<asio::steady_timer> timer;
         WaitCallback callback;
+    };
+
+    struct AuthError {
+        int rpcCode = 0;
+        const char *errorCode = "";
+        std::string message;
     };
 
     std::optional<OrchestrationToken> authenticateLocked(std::string_view callerToken) const;
@@ -231,22 +240,24 @@ private:
     void collectSatisfiedWaitsLocked(std::vector<std::pair<WaitCallback, WaitResult>> &ready);
     void notifyWaitersAndCallbacks(std::vector<TaskRecord> &&changedEvents,
                                    std::vector<std::pair<WaitCallback, WaitResult>> &&ready);
-    void ensureTimerThreadLocked();
-    void wakeTimerThread();
-    void timerThreadLoop();
-    void stopTimerThread();
+    asio::any_io_executor ensureExecutorLocked();
+    void onWaitTimeout(std::uint64_t waitId);
+    void stopCascadedChildren(const std::vector<TaskRecord> &children) const;
+    TaskRecord *findAuthorizedTaskLocked(std::string_view callerToken,
+                                         std::string_view taskId,
+                                         AuthError &errOut);
+    OpResult finishTask(std::string_view taskId,
+                        TaskState targetState,
+                        std::string detail,
+                        bool allowRootCascade);
     OpResult terminateTask(std::string_view callerToken,
                            std::string_view taskId,
                            TaskState targetState,
                            std::string_view reason);
-    void dispatchStateEvents(const std::vector<TaskRecord> &events) const;
     static std::int64_t nowEpochMs();
-    static bool constantTimeEquals(std::string_view a, std::string_view b) noexcept;
-    static nlohmann::json makeRpcError(int rpcCode, std::string_view errorCode, std::string_view message);
 
     TaskBackend m_backend;
     mutable std::mutex m_mutex;
-    std::condition_variable m_cv;
     bool m_shuttingDown = false;
     std::string m_primaryRootToken;
     std::unordered_map<std::string, OrchestrationToken> m_tokens;
@@ -254,14 +265,9 @@ private:
     std::vector<std::string> m_taskOrder;
     std::uint64_t m_nextWaitId = 1;
     std::vector<PendingWait> m_pendingWaits;
-
-    // Dedicated timer thread started lazily only when an async wait specifies a finite deadline.
-    std::mutex m_timerMutex;
-    std::condition_variable m_timerCv;
-    std::uint64_t m_timerEpoch = 0;
-    bool m_timerStop = false;
-    std::thread m_timerThread;
-    bool m_timerRunning = false;
+    std::optional<asio::any_io_executor> m_executor;
+    std::unique_ptr<FallbackIo> m_fallbackIo;
+    std::shared_ptr<bool> m_alive;
 };
 
 } // namespace castor::orchestration
