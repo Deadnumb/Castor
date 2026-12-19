@@ -7,6 +7,11 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | Rule | Enforcer |
 | :--- | :--- |
 | Build with `xmake` only (no `CMakeLists.txt`); LGPLv3 Qt 6 modules only | `xmake lint` (`[no-cmake]`, `[no-gpl-qt]`) |
+| No Qt headers in zero-Qt core, platform, runtime, or CLI modules | `xmake lint` (`[no-qt-in-core]`) |
+| Single Win32 UTF-8 conversion boundary (`src/platform/win_utf8.h`) | `xmake lint` (`[single-win-utf8]`) |
+| Entrypoints `src/*/main.cpp` stay <= 220 lines and use `CLI::App` (no `argv[i]` loops) | `xmake lint` (`[slim-entrypoint]`, `[no-handrolled-cli]`) |
+| Source and QML files stay <= 800 lines (capped ratchet for oversized files) | `xmake lint` (`[file-size-budget]`) |
+| Runtime modules under `src/runtime/` log via `spdlog` (no raw `printf`/`fprintf`/`puts`) | `xmake lint` (`[no-raw-fprintf-in-runtime]`) |
 | No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths | `xmake lint` (`[banned-api]`) |
 | No `QtQuick.Shapes`, no Emoji UI icons | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`) |
 | All QML colors defined in `resources/qml/Theme.qml` (pure numeric tokens) | `xmake lint` (`[theme-tokens-only]`) |
@@ -16,6 +21,22 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | No hand-maintained directory trees in docs | `xmake lint` (`[no-dir-tree]`) |
 | Canonical short domain terms only (`schema/glossary.json`, no ambiguous aliases) | `xmake lint` (`[canonical-terms]`) |
 | Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json` | `python -m unittest discover -s tests -p "test_schemas.py"` |
+
+## Approved Libraries (Reuse First)
+
+Check this table and `xmake.lua` before writing >80 lines of non-domain infrastructure.
+
+| Concern | Approved Library |
+| :--- | :--- |
+| CLI parsing | `CLI11` (`<CLI/CLI.hpp>`) |
+| Logging & formatting | `spdlog` / `fmt` (`<spdlog/spdlog.h>`, `<spdlog/fmt/fmt.h>`) |
+| Async & coroutines | `Asio` (standalone, `<asio.hpp>`) |
+| JSON | `nlohmann_json` (`<nlohmann/json.hpp>`) |
+| Git operations | `libgit2` (`<git2.h>`) |
+| Syntax highlighting | `tree-sitter` (`<tree_sitter/api.h>`) |
+| Markdown parsing | `md4c` (`<md4c.h>`) |
+| Terminal VT emulation | `libghostty-vt` |
+| Desktop UI | Qt 6 Quick (LGPLv3 modules only) |
 
 ## Engineering Principles
 
