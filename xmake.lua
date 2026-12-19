@@ -79,7 +79,19 @@ target("castor_core")
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
 
-    add_files("src/core/protocol/protocol_v2.cpp")
+    add_files(
+        "src/core/protocol/protocol_v2.cpp",
+        "src/core/storage/async_writer.cpp",
+        "src/core/storage/runtime_store.cpp",
+        "src/core/git/libgit2_service.cpp",
+        "src/platform/ipc/win_named_pipe.cpp",
+        "src/platform/process/win_job_object.cpp",
+        "src/platform/pty/win_conpty_raw.cpp",
+        "src/runtime/scheduler.cpp",
+        "src/runtime/session_registry.cpp",
+        "src/runtime/ipc_server.cpp",
+        "src/runtime/drivers/codex_runtime_driver.cpp"
+    )
 
     if is_plat("windows") then
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
@@ -109,7 +121,7 @@ target("castor_tests")
     set_default(false)
     add_deps("castor_core")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
-    add_files("tests/cpp/main_tests.cpp")
+    add_files("tests/cpp/main_tests.cpp", "tests/cpp/test_runtime_core.cpp")
 target_end()
 
 -- Native memory/FPS/throughput local benchmark harness.
