@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/ring_buffer.h"
 #include "platform/process/win_job_object.h"
 
 #include <atomic>
@@ -10,17 +9,21 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace castor::platform {
 
-// Win32 ConPTY wrapper backed by WinJobObject process-tree ownership
-// and a lock-free SPSC byte ring buffer for headless terminal I/O.
+// Win32 ConPTY backend owned by a WinJobObject child-process tree.
+// Supports bundled conpty.dll with kernel32.dll fallback, extra child env vars,
+// interrupt preemption over chunked writes, and deadlock-free shutdown ordering.
 class WinConPtyRaw {
 public:
     using OutputCallback = std::function<void(const std::uint8_t *data, std::size_t len)>;
     using ExitCallback = std::function<void(int exitCode)>;
+    using EnvList = std::vector<std::pair<std::string, std::string>>;
 
-    explicit WinConPtyRaw(std::size_t ringCapacity = 262144);
+    WinConPtyRaw() = default;
     ~WinConPtyRaw();
 
     WinConPtyRaw(const WinConPtyRaw &) = delete;
@@ -32,9 +35,11 @@ public:
                int rows,
                OutputCallback onOutput,
                ExitCallback onExit,
-               std::string &errorOut);
+               std::string &errorOut,
+               const EnvList &extraEnv = {});
 
     std::size_t write(const std::uint8_t *data, std::size_t len);
+    void sendInterrupt();
     void resize(int cols, int rows);
     void stop();
 
@@ -42,16 +47,14 @@ public:
     std::uint32_t processId() const noexcept { return m_pid.load(std::memory_order_acquire); }
     std::uint64_t processCreationTime() const noexcept { return m_creationTime.load(std::memory_order_acquire); }
 
-    std::size_t drainOutput(std::uint8_t *dst, std::size_t maxLen) noexcept;
-
 private:
     void readerLoop();
     void exitWatchLoop();
     void closePseudoConsole();
 
-    castor::core::SpscByteRingBuffer m_outputRing;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_stopping{false};
+    std::atomic<bool> m_interruptPending{false};
     std::atomic<std::uint32_t> m_pid{0};
     std::atomic<std::uint64_t> m_creationTime{0};
 

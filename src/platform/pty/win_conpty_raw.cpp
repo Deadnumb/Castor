@@ -5,6 +5,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <bcrypt.h>
 #endif
 
 namespace castor::platform {
@@ -54,6 +56,7 @@ ConPtyApi loadConPtyApi()
     const auto bundled = exeDir / L"conpty.dll";
     std::error_code ec;
     if (!exeDir.empty() && std::filesystem::exists(bundled, ec) && !ec) {
+        // Load bundled conpty.dll from the executable directory so OpenConsole.exe resolves alongside it.
         HMODULE mod = LoadLibraryExW(
             bundled.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (!mod) {
@@ -61,13 +64,21 @@ ConPtyApi loadConPtyApi()
         }
         if (mod) {
             api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "ConptyCreatePseudoConsole"));
-            if (!api.create) api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "CreatePseudoConsole"));
+            if (!api.create) {
+                api.create = reinterpret_cast<CreatePseudoConsoleFn>(GetProcAddress(mod, "CreatePseudoConsole"));
+            }
             api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ConptyResizePseudoConsole"));
-            if (!api.resize) api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
+            if (!api.resize) {
+                api.resize = reinterpret_cast<ResizePseudoConsoleFn>(GetProcAddress(mod, "ResizePseudoConsole"));
+            }
             api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(mod, "ConptyReleasePseudoConsole"));
-            if (!api.release) api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(mod, "ReleasePseudoConsole"));
+            if (!api.release) {
+                api.release = reinterpret_cast<ReleasePseudoConsoleFn>(GetProcAddress(mod, "ReleasePseudoConsole"));
+            }
             api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ConptyClosePseudoConsole"));
-            if (!api.close) api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+            if (!api.close) {
+                api.close = reinterpret_cast<ClosePseudoConsoleFn>(GetProcAddress(mod, "ClosePseudoConsole"));
+            }
             if (api.create && api.resize && api.close) {
                 api.module = mod;
                 return api;
@@ -118,7 +129,7 @@ std::wstring findOnPath(const wchar_t *name)
 
 std::wstring resolveDefaultShell(const std::string &requested)
 {
-    if (!requested.empty()) {
+    if (requested.find_first_not_of(" \t\r\n") != std::string::npos) {
         return utf8ToWide(requested);
     }
     const std::wstring pwsh = findOnPath(L"pwsh.exe");
@@ -143,7 +154,34 @@ std::wstring resolveDefaultShell(const std::string &requested)
     return L"cmd.exe";
 }
 
-std::vector<wchar_t> buildChildEnvBlock()
+std::wstring generateUuidV4Wide()
+{
+    std::uint8_t bytes[16]{};
+    const bool filled =
+        BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(sizeof(bytes)), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+    if (!filled) {
+        std::random_device rd;
+        for (auto &b : bytes) {
+            b = static_cast<std::uint8_t>(rd() & 0xFFu);
+        }
+    }
+    bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0Fu) | 0x40u);
+    bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3Fu) | 0x80u);
+
+    static constexpr wchar_t kHex[] = L"0123456789abcdef";
+    std::wstring out;
+    out.reserve(36);
+    for (std::size_t i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) {
+            out.push_back(L'-');
+        }
+        out.push_back(kHex[(bytes[i] >> 4) & 0x0Fu]);
+        out.push_back(kHex[bytes[i] & 0x0Fu]);
+    }
+    return out;
+}
+
+std::vector<wchar_t> buildChildEnvBlock(const WinConPtyRaw::EnvList &extraEnv)
 {
     std::map<std::wstring, std::pair<std::wstring, std::wstring>> merged;
     if (LPWCH envStrings = GetEnvironmentStringsW()) {
@@ -167,6 +205,16 @@ std::vector<wchar_t> buildChildEnvBlock()
     setVar(L"COLORTERM", L"truecolor");
     setVar(L"TERM_PROGRAM", L"Castor");
     setVar(L"FORCE_COLOR", L"1");
+    if (merged.find(L"WT_SESSION") == merged.end()) {
+        // Advertise modern ConPTY + OSC 10/11 support to Windows CLI/TUI tools.
+        setVar(L"WT_SESSION", generateUuidV4Wide());
+    }
+
+    for (const auto &kv : extraEnv) {
+        if (!kv.first.empty()) {
+            setVar(utf8ToWide(kv.first), utf8ToWide(kv.second));
+        }
+    }
 
     std::vector<wchar_t> block;
     block.reserve(8192);
@@ -187,11 +235,6 @@ std::vector<wchar_t> buildChildEnvBlock()
 
 #endif // _WIN32
 
-WinConPtyRaw::WinConPtyRaw(std::size_t ringCapacity)
-    : m_outputRing(ringCapacity)
-{
-}
-
 WinConPtyRaw::~WinConPtyRaw()
 {
     stop();
@@ -203,7 +246,8 @@ bool WinConPtyRaw::start(const std::string &command,
                          int rows,
                          OutputCallback onOutput,
                          ExitCallback onExit,
-                         std::string &errorOut)
+                         std::string &errorOut,
+                         const EnvList &extraEnv)
 {
     errorOut.clear();
     stop();
@@ -220,12 +264,12 @@ bool WinConPtyRaw::start(const std::string &command,
     m_releaseFn = reinterpret_cast<void *>(api.release);
     m_closeFn = reinterpret_cast<void *>(api.close);
 
-    m_cols = std::clamp(cols, 1, 1000);
+    m_cols = std::clamp(cols, 2, 1000);
     m_rows = std::clamp(rows, 1, 1000);
     m_onOutput = std::move(onOutput);
     m_onExit = std::move(onExit);
     m_stopping.store(false, std::memory_order_release);
-    m_outputRing.clear();
+    m_interruptPending.store(false, std::memory_order_release);
 
     HANDLE pipeInRead = INVALID_HANDLE_VALUE;
     HANDLE pipeInWrite = INVALID_HANDLE_VALUE;
@@ -285,12 +329,13 @@ bool WinConPtyRaw::start(const std::string &command,
     std::wstring cwdW;
     if (!workingDir.empty()) {
         std::error_code ec;
-        const std::filesystem::path p(utf8ToWide(workingDir));
-        if (std::filesystem::exists(p, ec) && !ec) {
+        std::filesystem::path p(utf8ToWide(workingDir));
+        p.make_preferred();
+        if (std::filesystem::is_directory(p, ec) && !ec) {
             cwdW = p.wstring();
         }
     }
-    const auto envBlock = buildChildEnvBlock();
+    const auto envBlock = buildChildEnvBlock(extraEnv);
 
     PROCESS_INFORMATION pi{};
     const bool spawned = m_job.spawnProcess(
@@ -337,8 +382,26 @@ bool WinConPtyRaw::start(const std::string &command,
     (void)rows;
     (void)onOutput;
     (void)onExit;
+    (void)extraEnv;
     errorOut = "WinConPtyRaw is Windows-only";
     return false;
+#endif
+}
+
+void WinConPtyRaw::sendInterrupt()
+{
+#ifdef _WIN32
+    if (!m_running.load(std::memory_order_acquire)) {
+        return;
+    }
+    m_interruptPending.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (m_pipeInWrite != INVALID_HANDLE_VALUE) {
+        const char ctrlC = '\x03';
+        DWORD written = 0;
+        WriteFile(m_pipeInWrite, &ctrlC, 1, &written, nullptr);
+    }
+    m_interruptPending.store(false, std::memory_order_release);
 #endif
 }
 
@@ -348,8 +411,15 @@ std::size_t WinConPtyRaw::write(const std::uint8_t *data, std::size_t len)
     if (!data || len == 0 || !m_running.load(std::memory_order_acquire)) {
         return 0;
     }
+    if (len == 1 && data[0] == 0x03) {
+        sendInterrupt();
+        return 1;
+    }
     std::size_t offset = 0;
     while (offset < len && m_running.load(std::memory_order_acquire)) {
+        if (m_interruptPending.load(std::memory_order_acquire)) {
+            break;
+        }
         std::lock_guard<std::mutex> lock(m_writeMutex);
         if (m_pipeInWrite == INVALID_HANDLE_VALUE) {
             break;
@@ -372,7 +442,7 @@ std::size_t WinConPtyRaw::write(const std::uint8_t *data, std::size_t len)
 void WinConPtyRaw::resize(int cols, int rows)
 {
 #ifdef _WIN32
-    cols = std::clamp(cols, 1, 1000);
+    cols = std::clamp(cols, 2, 1000);
     rows = std::clamp(rows, 1, 1000);
     std::lock_guard<std::mutex> lock(m_resizeMutex);
     if (!m_hpc || !m_running.load(std::memory_order_acquire)) {
@@ -394,11 +464,6 @@ void WinConPtyRaw::resize(int cols, int rows)
 #endif
 }
 
-std::size_t WinConPtyRaw::drainOutput(std::uint8_t *dst, std::size_t maxLen) noexcept
-{
-    return m_outputRing.read(dst, maxLen);
-}
-
 void WinConPtyRaw::readerLoop()
 {
 #ifdef _WIN32
@@ -408,14 +473,6 @@ void WinConPtyRaw::readerLoop()
         const BOOL ok = ReadFile(m_pipeOutRead, buf.data(), static_cast<DWORD>(buf.size()), &bytesRead, nullptr);
         if (!ok || bytesRead == 0) {
             break;
-        }
-        std::size_t offset = 0;
-        while (offset < bytesRead) {
-            const std::size_t wrote = m_outputRing.write(buf.data() + offset, bytesRead - offset);
-            if (wrote == 0) {
-                break;
-            }
-            offset += wrote;
         }
         if (m_onOutput && !m_stopping.load(std::memory_order_acquire)) {
             m_onOutput(buf.data(), static_cast<std::size_t>(bytesRead));
@@ -477,6 +534,7 @@ void WinConPtyRaw::stop()
 #ifdef _WIN32
     m_stopping.store(true, std::memory_order_release);
     m_running.store(false, std::memory_order_release);
+    m_interruptPending.store(false, std::memory_order_release);
     if (m_stopEvent) {
         SetEvent(m_stopEvent);
     }
