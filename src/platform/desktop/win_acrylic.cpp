@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QQuickItem>
 #include <QScreen>
 #include <QVariantMap>
@@ -65,6 +66,8 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT kTrayCallbackMsg = WM_APP + 0x42;
 constexpr UINT kTrayCmdRestore = 1001;
 constexpr UINT kTrayCmdQuitRuntime = 1002;
+constexpr int kWheelDeltaStep = 120;
+constexpr qint64 kZoomIdleResetMs = 300;
 
 } // namespace
 #endif
@@ -72,9 +75,12 @@ constexpr UINT kTrayCmdQuitRuntime = 1002;
 WinAcrylicController::WinAcrylicController(QObject *parent)
     : QObject(parent)
 {
+#ifdef Q_OS_WIN
+    m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+#endif
     updateMemoryStats();
 
-    // Coalesce high-frequency Ctrl+Wheel zoom notches into one layout update per frame.
+    // Coalesce high-frequency Ctrl+Wheel zoom steps into one layout update per frame.
     m_zoomCoalesceTimer.setSingleShot(true);
     m_zoomCoalesceTimer.setInterval(16);
     connect(&m_zoomCoalesceTimer, &QTimer::timeout, this, [this]() {
@@ -90,10 +96,26 @@ WinAcrylicController::WinAcrylicController(QObject *parent)
 
 WinAcrylicController::~WinAcrylicController()
 {
+    detachWindow();
+}
+
+void WinAcrylicController::detachWindow()
+{
+    m_zoomCoalesceTimer.stop();
+    m_pendingZoomSteps = 0;
+    m_zoomAngleAccum = 0;
+
+    // Delete the tray icon while m_hwnd is still valid to avoid orphan taskbar entries.
     removeTrayIcon();
+
+    if (m_window) {
+        m_window->removeEventFilter(this);
+        m_window = nullptr;
+    }
     if (auto *app = QCoreApplication::instance()) {
         app->removeNativeEventFilter(this);
     }
+    m_hwnd = 0;
 }
 
 void WinAcrylicController::attachWindow(QQuickWindow *window)
@@ -103,8 +125,11 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
     }
     m_window = window;
 
+    const bool isOffscreen = (window->x() < -2000);
+    m_trayEnabled = !isOffscreen;
+
     // Center non-offscreen windows on the single primary monitor (never spanning multi-monitor virtual desktop).
-    if (window->x() > -2000) {
+    if (!isOffscreen) {
         if (QScreen *scr = QGuiApplication::primaryScreen()) {
             const QRect avail = scr->availableGeometry();
             const int initW = qMin(1440, qMax(1020, qRound(avail.width() * 0.86)));
@@ -147,7 +172,9 @@ void WinAcrylicController::attachWindow(QQuickWindow *window)
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 #endif
-    installTrayIcon();
+    if (m_trayEnabled) {
+        installTrayIcon();
+    }
     syncMaximizedState();
     updateMemoryStats();
 }
@@ -188,6 +215,9 @@ void WinAcrylicController::updateDwmBorderColor()
 
 void WinAcrylicController::setWindowActiveState(bool active)
 {
+    if (!active) {
+        m_zoomAngleAccum = 0;
+    }
     if (m_windowActive == active) return;
     m_windowActive = active;
     updateDwmBorderColor();
@@ -290,18 +320,36 @@ QString WinAcrylicController::pickFolderDialog(const QString &initialDir)
 
 bool WinAcrylicController::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_window && event && event->type() == QEvent::Wheel) {
-        auto *we = static_cast<QWheelEvent *>(event);
-        if (we->modifiers() & Qt::ControlModifier) {
-            const int dy = we->angleDelta().y();
-            if (dy != 0) {
-                m_pendingZoomSteps += (dy > 0 ? 1 : -1);
-                m_pendingZoomPos = we->position();
-                if (!m_zoomCoalesceTimer.isActive()) {
-                    m_zoomCoalesceTimer.start();
+    if (watched == m_window && event) {
+        if (event->type() == QEvent::KeyRelease) {
+            auto *ke = static_cast<QKeyEvent *>(event);
+            if (ke->key() == Qt::Key_Control) {
+                m_zoomAngleAccum = 0;
+            }
+        } else if (event->type() == QEvent::Wheel) {
+            auto *we = static_cast<QWheelEvent *>(event);
+            if (!(we->modifiers() & Qt::ControlModifier)) {
+                m_zoomAngleAccum = 0;
+            } else {
+                const int dy = we->angleDelta().y();
+                if (dy != 0) {
+                    if (!m_zoomLastEventTimer.isValid() || m_zoomLastEventTimer.elapsed() > kZoomIdleResetMs) {
+                        m_zoomAngleAccum = 0;
+                    }
+                    m_zoomLastEventTimer.restart();
+                    m_zoomAngleAccum += dy;
+                    const int steps = m_zoomAngleAccum / kWheelDeltaStep;
+                    m_zoomAngleAccum %= kWheelDeltaStep;
+                    if (steps != 0) {
+                        m_pendingZoomSteps += steps;
+                        m_pendingZoomPos = we->position();
+                        if (!m_zoomCoalesceTimer.isActive()) {
+                            m_zoomCoalesceTimer.start();
+                        }
+                    }
+                    we->accept();
+                    return true;
                 }
-                we->accept();
-                return true;
             }
         }
     }
@@ -369,20 +417,25 @@ void WinAcrylicController::installTrayIcon()
 {
 #ifdef Q_OS_WIN
     removeTrayIcon();
+    if (!m_trayEnabled) return;
     HWND hwnd = reinterpret_cast<HWND>(m_hwnd);
     if (!hwnd) return;
 
     const HINSTANCE hInst = GetModuleHandleW(nullptr);
     const int cx = GetSystemMetrics(SM_CXSMICON);
     const int cy = GetSystemMetrics(SM_CYSMICON);
+    // Only LoadImageW without LR_SHARED yields an exclusive handle owned by this instance.
+    bool ownsIcon = false;
     HICON icon = static_cast<HICON>(
         LoadImageW(hInst, L"IDI_ICON1", IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR));
-    if (!icon) {
+    if (icon) {
+        ownsIcon = true;
+    } else {
         icon = LoadIconW(hInst, L"IDI_ICON1");
-    }
-    const bool ownsIcon = (icon != nullptr);
-    if (!icon) {
-        icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        if (!icon) {
+            icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        }
+        ownsIcon = false;
     }
 
     NOTIFYICONDATAW nid{};
@@ -485,6 +538,11 @@ bool WinAcrylicController::nativeEventFilter(const QByteArray &eventType, void *
     }
     MSG *msg = static_cast<MSG *>(message);
     if (!msg || reinterpret_cast<quintptr>(msg->hwnd) != m_hwnd) {
+        return false;
+    }
+
+    if (m_taskbarCreatedMsg != 0 && msg->message == m_taskbarCreatedMsg && m_hwnd != 0 && m_trayEnabled) {
+        installTrayIcon();
         return false;
     }
 

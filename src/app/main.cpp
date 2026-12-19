@@ -154,9 +154,16 @@ int main(int argc, char *argv[])
     QObject::connect(&layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app, [&app, &layoutStore]() {
         applyAppUiFont(app, layoutStore.resolvedUiFont());
     });
-    QObject::connect(&acrylic, &WinAcrylicController::trayQuitRuntimeRequested, &app, [&app, &agentBridge]() {
-        agentBridge.stopBackgroundRuntime();
-        app.quit();
+    QObject::connect(&app, &QGuiApplication::aboutToQuit, &acrylic, &WinAcrylicController::detachWindow);
+    auto runtimeQuitPending = std::make_shared<bool>(false);
+    QObject::connect(&acrylic, &WinAcrylicController::trayQuitRuntimeRequested, &app,
+                     [&app, &agentBridge, runtimeQuitPending]() {
+        if (*runtimeQuitPending) return;
+        *runtimeQuitPending = true;
+        QObject::connect(&agentBridge, &AgentBridge::runtimeStopFinished,
+                         &app, &QCoreApplication::quit, Qt::SingleShotConnection);
+        QTimer::singleShot(3000, &app, &QCoreApplication::quit);
+        agentBridge.stopBackgroundRuntimeAsync();
     });
 
     if (!opts.openDir.isEmpty() && QDir(opts.openDir).exists()) {

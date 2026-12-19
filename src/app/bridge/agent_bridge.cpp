@@ -76,6 +76,32 @@ bool probeRuntimeStatus(const std::string &pipe, const std::string &token, int &
     return true;
 }
 
+struct AtomicFlagGuard {
+    std::atomic<bool> &flag;
+    ~AtomicFlagGuard() { flag.store(false); }
+};
+
+bool sendRuntimeStopRpc(const QString &manifestPath)
+{
+    std::string pipe;
+    std::string token;
+    if (!loadManifestEndpoint(manifestPath, pipe, token)) {
+        return false;
+    }
+
+    castor::ipc::PipeEndpointConfig cfg;
+    cfg.pipePath = pipe;
+    cfg.token = token;
+    cfg.connectTimeoutMs = 800;
+    castor::ipc::WinPipeClient client(cfg);
+    std::string err;
+    if (!client.connect(err) || !client.hello("castor-shell", err, 1000)) {
+        return false;
+    }
+    const auto res = client.rpcCall("runtime.stop", nlohmann::json::object(), 2000);
+    return res.ok;
+}
+
 } // namespace
 
 AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
@@ -141,7 +167,16 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     m_runtime->restoreActiveSession();
 }
 
-AgentBridge::~AgentBridge() = default;
+AgentBridge::~AgentBridge()
+{
+    m_shuttingDown.store(true);
+    if (m_runtimeSpawnThread.joinable()) {
+        m_runtimeSpawnThread.join();
+    }
+    if (m_runtimeStopThread.joinable()) {
+        m_runtimeStopThread.join();
+    }
+}
 
 QString AgentBridge::workspaceName() const { return m_projectStore->activeProjectName(); }
 void AgentBridge::setWorkspaceName(const QString &name) { m_projectStore->setActiveProjectName(name); }
@@ -233,13 +268,26 @@ void AgentBridge::stopStreaming() { m_runtime->stopStreaming(); }
 
 bool AgentBridge::ensureRuntimeDaemon()
 {
+    if (m_shuttingDown.load()) {
+        return false;
+    }
+    // Single-flight guard coalesces concurrent spawn calls into one background attempt.
+    bool expected = false;
+    if (!m_runtimeSpawnInFlight.compare_exchange_strong(expected, true)) {
+        return false;
+    }
+    if (m_runtimeSpawnThread.joinable()) {
+        m_runtimeSpawnThread.join();
+    }
+
     const QString instance = m_dataDir.isEmpty() ? QStringLiteral("default") : QStringLiteral("sandbox");
     const QString manifestPath = runtimeManifestPath(m_dataDir, instance);
     const QString appDir = QCoreApplication::applicationDirPath();
     const QString dataDirCopy = m_dataDir;
 
     QPointer<AgentBridge> self(this);
-    std::thread([self, instance, manifestPath, appDir, dataDirCopy]() {
+    m_runtimeSpawnThread = std::thread([this, self, instance, manifestPath, appDir, dataDirCopy]() {
+        AtomicFlagGuard guard{m_runtimeSpawnInFlight};
         std::string pipe;
         std::string token;
         int pid = 0;
@@ -247,7 +295,7 @@ bool AgentBridge::ensureRuntimeDaemon()
 
         if (loadManifestEndpoint(manifestPath, pipe, token) && probeRuntimeStatus(pipe, token, pid)) {
             connected = true;
-        } else {
+        } else if (!m_shuttingDown.load()) {
 #ifdef Q_OS_WIN
             const QString runtimeExe = QDir(appDir).filePath(QStringLiteral("castor-runtime.exe"));
             if (QFileInfo::exists(runtimeExe)) {
@@ -256,6 +304,8 @@ bool AgentBridge::ensureRuntimeDaemon()
                     cmdLine += QStringLiteral(" --data-dir \"%1\"").arg(dataDirCopy);
                 }
                 std::wstring wideCmd = cmdLine.toStdWString();
+                // Pin daemon working directory to the application binary directory.
+                const std::wstring wideAppDir = QDir::toNativeSeparators(appDir).toStdWString();
                 STARTUPINFOW si{};
                 si.cb = sizeof(si);
                 PROCESS_INFORMATION pi{};
@@ -267,13 +317,14 @@ bool AgentBridge::ensureRuntimeDaemon()
                         FALSE,
                         DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
                         nullptr,
-                        nullptr,
+                        wideAppDir.empty() ? nullptr : wideAppDir.c_str(),
                         &si,
                         &pi)) {
                     CloseHandle(pi.hThread);
                     CloseHandle(pi.hProcess);
-                    for (int attempt = 0; attempt < 25; ++attempt) {
+                    for (int attempt = 0; attempt < 25 && !m_shuttingDown.load(); ++attempt) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                        if (m_shuttingDown.load()) break;
                         if (loadManifestEndpoint(manifestPath, pipe, token)
                             && probeRuntimeStatus(pipe, token, pid)) {
                             connected = true;
@@ -285,7 +336,7 @@ bool AgentBridge::ensureRuntimeDaemon()
 #endif
         }
 
-        if (!self) return;
+        if (m_shuttingDown.load() || !self) return;
         QMetaObject::invokeMethod(self, [self, connected, pid]() {
             if (!self) return;
             if (self->m_runtimeConnected != connected || self->m_runtimePid != pid) {
@@ -294,7 +345,7 @@ bool AgentBridge::ensureRuntimeDaemon()
                 emit self->runtimeStateChanged();
             }
         }, Qt::QueuedConnection);
-    }).detach();
+    });
     return true;
 }
 
@@ -302,26 +353,43 @@ bool AgentBridge::stopBackgroundRuntime()
 {
     const QString instance = m_dataDir.isEmpty() ? QStringLiteral("default") : QStringLiteral("sandbox");
     const QString manifestPath = runtimeManifestPath(m_dataDir, instance);
-    std::string pipe;
-    std::string token;
-    if (!loadManifestEndpoint(manifestPath, pipe, token)) {
-        return false;
-    }
-
-    castor::ipc::PipeEndpointConfig cfg;
-    cfg.pipePath = pipe;
-    cfg.token = token;
-    cfg.connectTimeoutMs = 800;
-    castor::ipc::WinPipeClient client(cfg);
-    std::string err;
-    if (!client.connect(err) || !client.hello("castor-shell", err, 1000)) {
-        return false;
-    }
-    const auto res = client.rpcCall("runtime.stop", nlohmann::json::object(), 2000);
-    if (res.ok) {
+    const bool stopped = sendRuntimeStopRpc(manifestPath);
+    if (stopped) {
         m_runtimeConnected = false;
         m_runtimePid = 0;
         emit runtimeStateChanged();
     }
-    return res.ok;
+    return stopped;
+}
+
+void AgentBridge::stopBackgroundRuntimeAsync()
+{
+    if (m_shuttingDown.load()) {
+        return;
+    }
+    bool expected = false;
+    if (!m_runtimeStopInFlight.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    if (m_runtimeStopThread.joinable()) {
+        m_runtimeStopThread.join();
+    }
+
+    const QString instance = m_dataDir.isEmpty() ? QStringLiteral("default") : QStringLiteral("sandbox");
+    const QString manifestPath = runtimeManifestPath(m_dataDir, instance);
+    QPointer<AgentBridge> self(this);
+    m_runtimeStopThread = std::thread([this, self, manifestPath]() {
+        AtomicFlagGuard guard{m_runtimeStopInFlight};
+        const bool stopped = sendRuntimeStopRpc(manifestPath);
+        if (m_shuttingDown.load() || !self) return;
+        QMetaObject::invokeMethod(self, [self, stopped]() {
+            if (!self) return;
+            if (stopped) {
+                self->m_runtimeConnected = false;
+                self->m_runtimePid = 0;
+                emit self->runtimeStateChanged();
+            }
+            emit self->runtimeStopFinished(stopped);
+        }, Qt::QueuedConnection);
+    });
 }
