@@ -28,7 +28,8 @@ public:
     std::uint64_t enqueue(std::filesystem::path path, std::string_view text);
 
     // Blocks until every write enqueued before this call has finished on disk.
-    void flush();
+    // Returns true only when every enqueued write up to that point succeeded.
+    bool flush();
 
     // Drains all queued writes and joins the worker thread. Safe to call repeatedly.
     void stop();
@@ -51,6 +52,12 @@ private:
         std::vector<std::uint8_t> bytes;
     };
 
+    static bool writeFileAtomicImpl(const std::filesystem::path &path,
+                                    const std::uint8_t *data,
+                                    std::size_t size,
+                                    std::uint64_t tempTag,
+                                    const std::atomic<bool> *cancelFlag,
+                                    std::string &errorOut);
     void workerLoop();
 
     mutable std::mutex m_mutex;
@@ -60,6 +67,7 @@ private:
     std::uint64_t m_nextSeq = 1;
     std::uint64_t m_doneSeq = 0;
     bool m_stopping = false;
+    std::atomic<bool> m_stoppingFlag{false};
     std::string m_lastError;
 
     std::atomic<std::uint64_t> m_completedCount{0};

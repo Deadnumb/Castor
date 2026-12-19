@@ -546,7 +546,8 @@ void Orchestrator::waitAsync(std::string_view callerToken,
                              const std::vector<std::string> &taskIds,
                              std::uint32_t timeoutMs,
                              bool wakeOnWaitingInput,
-                             WaitCallback callback)
+                             WaitCallback callback,
+                             std::uint64_t ownerTag)
 {
     if (!callback) return;
 
@@ -604,6 +605,7 @@ void Orchestrator::waitAsync(std::string_view callerToken,
             } else {
                 PendingWait pw;
                 pw.id = m_nextWaitId++;
+                pw.ownerTag = ownerTag;
                 pw.taskIds = taskIds;
                 pw.wakeOnWaitingInput = wakeOnWaitingInput;
                 if (timeoutMs > 0) {
@@ -624,6 +626,27 @@ void Orchestrator::waitAsync(std::string_view callerToken,
 
     if (immediate.has_value()) {
         callback(*immediate);
+    }
+}
+
+void Orchestrator::cancelWaitsForOwner(std::uint64_t ownerTag)
+{
+    if (ownerTag == 0) return;
+    bool removedDeadline = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = std::remove_if(m_pendingWaits.begin(), m_pendingWaits.end(),
+                                 [ownerTag, &removedDeadline](const PendingWait &pw) {
+                                     if (pw.ownerTag == ownerTag) {
+                                         if (pw.hasDeadline) removedDeadline = true;
+                                         return true;
+                                     }
+                                     return false;
+                                 });
+        m_pendingWaits.erase(it, m_pendingWaits.end());
+    }
+    if (removedDeadline) {
+        wakeTimerThread();
     }
 }
 
@@ -1034,7 +1057,12 @@ nlohmann::json Orchestrator::handleRpc(std::string_view method,
         if (!res.ok) {
             return makeRpcError(res.rpcCode, res.errorCode, res.errorMessage);
         }
-        return {{"task", res.task.toJson(false)}};
+        // Return scopedToken strictly at top level of the root spawn response, never on taskRecord.
+        nlohmann::json out = {{"task", res.task.toJson(false)}};
+        if (!res.task.scopedToken.empty()) {
+            out["scopedToken"] = res.task.scopedToken;
+        }
+        return out;
     }
 
     if (method == "orch.send") {

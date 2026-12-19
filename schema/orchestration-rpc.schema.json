@@ -11,6 +11,7 @@
     { "$ref": "#/$defs/orchStopRequest" },
     { "$ref": "#/$defs/orchKillRequest" },
     { "$ref": "#/$defs/orchTaskResponse" },
+    { "$ref": "#/$defs/orchSpawnResponse" },
     { "$ref": "#/$defs/orchWaitResponse" },
     { "$ref": "#/$defs/orchStatusResponse" },
     { "$ref": "#/$defs/orchErrorResponse" }
@@ -241,10 +242,36 @@
       },
       "additionalProperties": false
     },
-    "orchSpawnResult": { "$ref": "#/$defs/orchTaskResult" },
+    "orchSpawnResult": {
+      "type": "object",
+      "required": ["task"],
+      "properties": {
+        "task": { "$ref": "#/$defs/taskRecord" },
+        "scopedToken": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "orchSendResult": { "$ref": "#/$defs/orchTaskResult" },
     "orchStopResult": { "$ref": "#/$defs/orchTaskResult" },
     "orchKillResult": { "$ref": "#/$defs/orchTaskResult" },
+    "orchSpawnResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/rpcId" },
+        "result": {
+          "type": "object",
+          "required": ["task", "scopedToken"],
+          "properties": {
+            "task": { "$ref": "#/$defs/taskRecord" },
+            "scopedToken": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "orchTaskResponse": {
       "type": "object",
       "required": ["jsonrpc", "id", "result"],

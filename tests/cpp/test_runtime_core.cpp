@@ -6,7 +6,9 @@
 #include "core/storage/async_writer.h"
 #include "core/storage/runtime_store.h"
 #include "platform/ipc/win_named_pipe.h"
+#include "platform/ipc/win_pipe_client.h"
 #include "platform/process/win_job_object.h"
+#include "runtime/orchestration/orchestrator.h"
 
 #include <git2.h>
 #include <nlohmann/json.hpp>
@@ -109,6 +111,11 @@ bool testAsyncFileWriter()
             const std::string name = entry.path().filename().string();
             RT_CHECK(name.find(".tmp.") == std::string::npos);
         }
+        // Confirm flush() returns true on all-success and false when a write fails.
+        RT_CHECK(writer.flush());
+        writer.enqueue(dir, "cannot-replace-directory");
+        RT_CHECK(!writer.flush());
+        RT_CHECK(writer.failedCount() == 1);
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -621,6 +628,294 @@ int runRuntimeCoreTests()
 
     if (!testIpcServerLivePipe()) return 1;
     std::fprintf(stdout, "PASS testIpcServerLivePipe\n");
+
+    // Regression tests for security, concurrency, and lifecycle fixes.
+    auto testEncodeFrameRejectsOversized = []() -> bool {
+        castor::protocol::Frame huge;
+        huge.type = castor::protocol::FrameType::TerminalOutput;
+        huge.payload.resize(castor::protocol::kMaxFramePayloadBytes + 1, 0x41);
+        bool threw = false;
+        try {
+            (void)castor::protocol::encodeFrame(huge);
+        } catch (const std::length_error &) {
+            threw = true;
+        }
+        RT_CHECK(threw);
+        return true;
+    };
+    if (!testEncodeFrameRejectsOversized()) return 1;
+    std::fprintf(stdout, "PASS testEncodeFrameRejectsOversized\n");
+
+    auto testDuplicateCustomIdAndPreSubBuffer = []() -> bool {
+        castor::runtime::SessionRegistry reg;
+        std::string err1;
+        const auto first = reg.createTerminalSession("First", "", 80, 24, "", false, err1, "dup-term");
+        RT_CHECK(!first.id.empty() && err1.empty());
+
+        std::string err2;
+        const auto second = reg.createTerminalSession("Second", "", 80, 24, "", false, err2, "dup-term");
+        RT_CHECK(second.id.empty() && !err2.empty());
+
+        // Chat create with colliding customId preserves the live terminal without overwriting.
+        const auto chatAttempt = reg.createChatSession("Collide", "", "", "openai", "dup-term");
+        RT_CHECK(chatAttempt.id == "dup-term");
+        RT_CHECK(chatAttempt.kind == castor::runtime::SessionKind::Terminal);
+
+        // Pre-subscription output buffer flushes in order on sink attach.
+        const std::string early = "early-output-123";
+        reg.pushTerminalOutput(first.streamId,
+                               reinterpret_cast<const std::uint8_t *>(early.data()),
+                               early.size());
+        std::string received;
+        reg.registerTerminalSink(
+            first.streamId,
+            55,
+            [&](std::uint32_t sid, const std::uint8_t *data, std::size_t len) {
+                if (sid == first.streamId) {
+                    received.append(reinterpret_cast<const char *>(data), len);
+                }
+            },
+            8);
+        RT_CHECK(received == "early-ou");
+        reg.grantFlowCredit(first.streamId, 55, 16);
+        RT_CHECK(received == early);
+        return true;
+    };
+    if (!testDuplicateCustomIdAndPreSubBuffer()) return 1;
+    std::fprintf(stdout, "PASS testDuplicateCustomIdAndPreSubBuffer\n");
+
+    auto testFastExitingTerminalRecordsExit = []() -> bool {
+#ifdef _WIN32
+        castor::runtime::SessionRegistry reg;
+        std::string err;
+        const auto term = reg.createTerminalSession(
+            "FastExit", "", 80, 24, "cmd.exe /c exit 0", true, err, "fast-exit-term");
+        RT_CHECK(!term.id.empty() && err.empty());
+
+        bool sawTerminalState = false;
+        bool sawExitEvent = false;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (std::chrono::steady_clock::now() < deadline) {
+            const auto rec = reg.getSession(term.id);
+            if (rec.has_value() && rec->status != "starting" && rec->status != "running") {
+                sawTerminalState = true;
+            }
+            const auto events = reg.replayEvents(term.id, 0);
+            for (const auto &ev : events) {
+                if (ev.type == "terminal.exit") {
+                    sawExitEvent = true;
+                }
+            }
+            if (sawTerminalState && sawExitEvent) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        RT_CHECK(sawTerminalState);
+        RT_CHECK(sawExitEvent);
+#endif
+        return true;
+    };
+    if (!testFastExitingTerminalRecordsExit()) return 1;
+    std::fprintf(stdout, "PASS testFastExitingTerminalRecordsExit\n");
+
+    auto testSecurityRbacAsyncWaitAndSingleInstance = []() -> bool {
+#ifdef _WIN32
+        castor::runtime::Scheduler sched(4);
+        castor::core::Libgit2Service git;
+        castor::runtime::SessionRegistry sessions;
+        const std::string rootToken = castor::protocol::generateCapabilityToken();
+        const std::string pipeName = R"(\\.\pipe\castor-sec-test-)" +
+                                     std::to_string(GetCurrentProcessId()) + "-" +
+                                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+
+        castor::orchestration::Orchestrator orch({}, rootToken);
+        const auto childTask = orch.spawn(rootToken, castor::orchestration::SpawnRequest{
+            .prompt = "Scoped worker",
+            .mode = castor::orchestration::OrchestrationMode::Attached,
+            .agentType = "codex",
+        });
+        RT_CHECK(childTask.ok && !childTask.task.scopedToken.empty());
+        const std::string childToken = childTask.task.scopedToken;
+
+        castor::runtime::IpcServerConfig cfg;
+        cfg.endpoint = pipeName;
+        cfg.token = rootToken;
+        cfg.instanceName = "sec-test";
+
+        castor::runtime::IpcServer server(sched, sessions, git, cfg);
+        server.setExtraTokenValidator([&orch](std::string_view tok) { return orch.hasToken(tok); });
+        server.setConnectionClosedHook([&orch](std::uint64_t cid) { orch.cancelWaitsForOwner(cid); });
+        for (const char *m : {"orch.spawn", "orch.status", "orch.stop"}) {
+            const std::string method(m);
+            server.registerRpcHandler(method, [&orch, method](const nlohmann::json &params, const std::string &tok) {
+                return orch.handleRpc(method, params, tok);
+            });
+        }
+        server.registerAsyncRpcHandler(
+            "orch.wait",
+            [&orch](const nlohmann::json &params,
+                    const std::string &tok,
+                    std::uint64_t cid,
+                    castor::runtime::IpcServer::AsyncRpcCallback done) {
+                std::vector<std::string> ids;
+                if (params.contains("taskIds") && params["taskIds"].is_array()) {
+                    for (const auto &v : params["taskIds"]) {
+                        if (v.is_string()) ids.push_back(v.get<std::string>());
+                    }
+                }
+                const std::uint32_t timeoutMs = params.value("timeoutMs", 0u);
+                orch.waitAsync(
+                    tok, ids, timeoutMs, true,
+                    [done](const castor::orchestration::WaitResult &r) {
+                        if (!r.ok) {
+                            done({{"error", {{"code", r.rpcCode}, {"message", r.errorMessage}, {"data", {{"errorCode", r.errorCode}}}}}});
+                            return;
+                        }
+                        nlohmann::json tasks = nlohmann::json::array();
+                        for (const auto &t : r.tasks) tasks.push_back(t.toJson(false));
+                        done({{"timedOut", r.timedOut}, {"wakeReason", r.wakeReason}, {"tasks", std::move(tasks)}});
+                    },
+                    cid);
+            });
+        server.setStopHandler([&]() {
+            asio::post(sched.ioContext(), [&]() {
+                orch.shutdown();
+                server.stop();
+                sched.stop();
+            });
+        });
+
+        std::string err1;
+        RT_CHECK(server.start(err1));
+
+        // P0-5: Second server on the same endpoint must fail immediately without harming live server.
+        {
+            castor::runtime::Scheduler sched2(1);
+            castor::runtime::SessionRegistry sess2;
+            castor::core::Libgit2Service git2;
+            castor::runtime::IpcServer dupServer(sched2, sess2, git2, cfg);
+            std::string dupErr;
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool dupStarted = dupServer.start(dupErr);
+            const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now() - t0)
+                                       .count();
+            RT_CHECK(!dupStarted);
+            RT_CHECK(!dupErr.empty());
+            RT_CHECK(elapsedMs < 500);
+        }
+
+        std::atomic<bool> ok{false};
+        std::thread tester([&]() {
+            auto run = [&]() -> bool {
+                // P0-1: Malformed Hello JSON types rejected cleanly, server stays alive.
+                {
+                    TestPipeClient bad;
+                    RT_CHECK(bad.connect(pipeName));
+                    const std::string badHello = R"({"version":"2","token":123})";
+                    RT_CHECK(bad.writeAll(castor::protocol::encodeJsonFrame(
+                        castor::protocol::FrameType::Hello, badHello)));
+                    const auto f = bad.readFrame();
+                    RT_CHECK(f.has_value() && f->type == castor::protocol::FrameType::Error);
+                    const auto closed = bad.readFrame();
+                    RT_CHECK(!closed.has_value());
+                }
+
+                // Root client confirms daemon survived malformed Hello.
+                castor::ipc::PipeEndpointConfig rootCfg;
+                rootCfg.pipePath = pipeName;
+                rootCfg.token = rootToken;
+                castor::ipc::WinPipeClient rootCli(rootCfg);
+                std::string connErr;
+                RT_CHECK(rootCli.connect(connErr));
+                RT_CHECK(rootCli.hello("root-check", connErr));
+                const auto pingRes = rootCli.rpcCall("runtime.ping", nlohmann::json::object());
+                RT_CHECK(pingRes.ok && pingRes.result["ok"] == true);
+
+                // P0-2 + P0-3: Scoped child token authenticates, denied on built-ins & streams & orch.spawn.
+                castor::ipc::PipeEndpointConfig childCfg;
+                childCfg.pipePath = pipeName;
+                childCfg.token = childToken;
+                castor::ipc::WinPipeClient childCli(childCfg);
+                RT_CHECK(childCli.connect(connErr));
+                RT_CHECK(childCli.hello("scoped-child", connErr));
+
+                for (const char *deniedMethod : {"runtime.stop", "runtime.status", "session.create", "terminal.create", "git.status"}) {
+                    const auto denied = childCli.rpcCall(deniedMethod, nlohmann::json::object());
+                    RT_CHECK(!denied.ok);
+                    RT_CHECK(denied.errorCodeStr == "ERR_UNAUTHORIZED");
+                }
+                const auto childPing = childCli.rpcCall("runtime.ping", nlohmann::json::object());
+                RT_CHECK(childPing.ok);
+
+                // Scoped token attempting grandchild spawn (even with spoofed callerToken) is rejected.
+                const auto spawnDenied = childCli.rpcCall(
+                    "orch.spawn",
+                    {{"prompt", "Grandchild"}, {"callerToken", rootToken}});
+                RT_CHECK(!spawnDenied.ok);
+                RT_CHECK(spawnDenied.errorCodeStr == "ERR_MAX_DEPTH_EXCEEDED");
+
+                // Scoped token denied on Subscribe frame.
+                castor::protocol::Frame subFrame;
+                subFrame.type = castor::protocol::FrameType::Subscribe;
+                const std::string subBody = R"({"sessionId":"any"})";
+                subFrame.payload.assign(subBody.begin(), subBody.end());
+                RT_CHECK(childCli.sendFrame(subFrame, connErr));
+                bool timedOut = false;
+                const auto subResp = childCli.recvFrame(2000, timedOut, connErr);
+                RT_CHECK(subResp.has_value() && subResp->type == castor::protocol::FrameType::Error);
+                childCli.disconnect();
+
+                // P0-4: 8 concurrent orch.wait RPCs on 4-thread Scheduler must NOT starve orch.status/stop.
+                std::vector<std::thread> waiters;
+                std::atomic<int> waitsCompleted{0};
+                for (int i = 0; i < 8; ++i) {
+                    waiters.emplace_back([&]() {
+                        castor::ipc::WinPipeClient w(rootCfg);
+                        std::string e;
+                        if (!w.connect(e) || !w.hello("waiter", e)) return;
+                        const auto wr = w.rpcCall("orch.wait", {{"taskIds", {childTask.task.taskId}}, {"timeoutMs", 10000}}, 15000);
+                        if (wr.ok && !wr.result.value("timedOut", true)) {
+                            waitsCompleted.fetch_add(1, std::memory_order_release);
+                        }
+                    });
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+                const auto stStart = std::chrono::steady_clock::now();
+                const auto stRes = rootCli.rpcCall("orch.status", {{"taskId", childTask.task.taskId}}, 3000);
+                const auto stMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - stStart)
+                                      .count();
+                RT_CHECK(stRes.ok && stMs < 2000);
+
+                const auto stopTaskRes = rootCli.rpcCall("orch.stop", {{"taskId", childTask.task.taskId}}, 3000);
+                RT_CHECK(stopTaskRes.ok && stopTaskRes.result["task"]["state"] == "stopped");
+
+                for (auto &t : waiters) t.join();
+                RT_CHECK(waitsCompleted.load(std::memory_order_acquire) == 8);
+
+                const auto stopRuntime = rootCli.rpcCall("runtime.stop", nlohmann::json::object(), 3000);
+                RT_CHECK(stopRuntime.ok);
+                return true;
+            };
+            ok.store(run(), std::memory_order_release);
+            if (!ok.load(std::memory_order_acquire)) {
+                orch.shutdown();
+                server.stop();
+                sched.stop();
+            }
+        });
+
+        sched.run();
+        tester.join();
+        RT_CHECK(ok.load(std::memory_order_acquire));
+#endif
+        return true;
+    };
+    if (!testSecurityRbacAsyncWaitAndSingleInstance()) return 1;
+    std::fprintf(stdout, "PASS testSecurityRbacAsyncWaitAndSingleInstance\n");
 
     return 0;
 }

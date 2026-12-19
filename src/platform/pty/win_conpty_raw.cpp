@@ -104,12 +104,32 @@ ConPtyApi loadConPtyApi()
     return api;
 }
 
+std::wstring systemDirectoryPath()
+{
+    std::vector<wchar_t> buf(MAX_PATH);
+    while (true) {
+        const UINT len = GetSystemDirectoryW(buf.data(), static_cast<UINT>(buf.size()));
+        if (len == 0) return {};
+        if (len < buf.size()) {
+            return std::wstring(buf.data(), len);
+        }
+        buf.resize(len + 1);
+    }
+}
+
 std::wstring findOnPath(const wchar_t *name)
 {
-    const DWORD needed = SearchPathW(nullptr, name, nullptr, 0, nullptr, nullptr);
+    const DWORD pathLen = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    if (pathLen == 0) return {};
+    std::wstring pathEnv(pathLen, L'\0');
+    const DWORD written = GetEnvironmentVariableW(L"PATH", pathEnv.data(), pathLen);
+    if (written == 0) return {};
+    pathEnv.resize(written);
+
+    const DWORD needed = SearchPathW(pathEnv.c_str(), name, nullptr, 0, nullptr, nullptr);
     if (needed == 0) return {};
     std::wstring buf(needed, L'\0');
-    const DWORD len = SearchPathW(nullptr, name, nullptr, needed, buf.data(), nullptr);
+    const DWORD len = SearchPathW(pathEnv.c_str(), name, nullptr, needed, buf.data(), nullptr);
     if (len == 0) return {};
     buf.resize(len);
     return buf;
@@ -127,6 +147,17 @@ std::wstring resolveDefaultShell(const std::string &requested)
     const std::wstring powershell = findOnPath(L"powershell.exe");
     if (!powershell.empty()) {
         return L"\"" + powershell + L"\" -NoLogo";
+    }
+    const std::wstring sysDir = systemDirectoryPath();
+    if (!sysDir.empty()) {
+        std::error_code ec;
+        const std::filesystem::path sysPs =
+            std::filesystem::path(sysDir) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+        if (std::filesystem::exists(sysPs, ec) && !ec) {
+            return L"\"" + sysPs.wstring() + L"\" -NoLogo";
+        }
+        const std::filesystem::path sysCmd = std::filesystem::path(sysDir) / L"cmd.exe";
+        return L"\"" + sysCmd.wstring() + L"\"";
     }
     return L"cmd.exe";
 }
@@ -208,8 +239,8 @@ bool WinConPtyRaw::start(const std::string &command,
     m_releaseFn = reinterpret_cast<void *>(api.release);
     m_closeFn = reinterpret_cast<void *>(api.close);
 
-    m_cols = std::max(2, cols);
-    m_rows = std::max(1, rows);
+    m_cols = std::clamp(cols, 1, 1000);
+    m_rows = std::clamp(rows, 1, 1000);
     m_onOutput = std::move(onOutput);
     m_onExit = std::move(onExit);
     m_stopping.store(false, std::memory_order_release);
@@ -293,16 +324,30 @@ bool WinConPtyRaw::start(const std::string &command,
         return false;
     }
 
+    HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stopEvent) {
+        api.close(hpc);
+        CloseHandle(pipeInWrite);
+        CloseHandle(pipeOutRead);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        errorOut = "CreateEventW failed for ConPTY exit watcher";
+        stop();
+        return false;
+    }
+
     m_hpc = hpc;
     m_pipeInWrite = pipeInWrite;
     m_pipeOutRead = pipeOutRead;
     m_process = pi.hProcess;
     m_thread = pi.hThread;
+    m_stopEvent = stopEvent;
     m_pid.store(static_cast<std::uint32_t>(pi.dwProcessId), std::memory_order_release);
     m_creationTime.store(WinJobObject::queryProcessHandleCreationTime(pi.hProcess), std::memory_order_release);
     m_running.store(true, std::memory_order_release);
 
     m_readerThread = std::thread(&WinConPtyRaw::readerLoop, this);
+    m_exitWatchThread = std::thread(&WinConPtyRaw::exitWatchLoop, this);
     return true;
 #else
     (void)command;
@@ -346,8 +391,8 @@ std::size_t WinConPtyRaw::write(const std::uint8_t *data, std::size_t len)
 void WinConPtyRaw::resize(int cols, int rows)
 {
 #ifdef _WIN32
-    cols = std::max(2, cols);
-    rows = std::max(1, rows);
+    cols = std::clamp(cols, 1, 1000);
+    rows = std::clamp(rows, 1, 1000);
     std::lock_guard<std::mutex> lock(m_resizeMutex);
     if (!m_hpc || !m_running.load(std::memory_order_acquire)) {
         return;
@@ -411,29 +456,60 @@ void WinConPtyRaw::readerLoop()
 #endif
 }
 
+void WinConPtyRaw::closePseudoConsole()
+{
+#ifdef _WIN32
+    HPCON hpcToClose = nullptr;
+    ReleasePseudoConsoleFn releaseFn = nullptr;
+    ClosePseudoConsoleFn closeFn = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_resizeMutex);
+        hpcToClose = static_cast<HPCON>(m_hpc);
+        m_hpc = nullptr;
+        releaseFn = reinterpret_cast<ReleasePseudoConsoleFn>(m_releaseFn);
+        closeFn = reinterpret_cast<ClosePseudoConsoleFn>(m_closeFn);
+    }
+    if (hpcToClose) {
+        if (releaseFn) releaseFn(hpcToClose);
+        if (closeFn) closeFn(hpcToClose);
+    }
+#endif
+}
+
+void WinConPtyRaw::exitWatchLoop()
+{
+#ifdef _WIN32
+    if (!m_process || !m_stopEvent) {
+        return;
+    }
+    HANDLE waitHandles[2] = {m_stopEvent, m_process};
+    const DWORD waitRes = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+    if (waitRes == WAIT_OBJECT_0 + 1 && !m_stopping.load(std::memory_order_acquire)) {
+        // Closing HPCON flushes remaining output and signals EOF to readerLoop().
+        closePseudoConsole();
+    }
+#endif
+}
+
 void WinConPtyRaw::stop()
 {
 #ifdef _WIN32
     m_stopping.store(true, std::memory_order_release);
     m_running.store(false, std::memory_order_release);
+    if (m_stopEvent) {
+        SetEvent(m_stopEvent);
+    }
 
     // Terminate the job tree first so no descendant keeps the ConPTY output pipe open.
     m_job.terminate(0);
     m_job.close();
 
+    if (m_exitWatchThread.joinable()) {
+        m_exitWatchThread.join();
+    }
+
     // Close HPCON outside m_writeMutex to unblock any active WriteFile cleanly.
-    HPCON hpcToClose = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(m_resizeMutex);
-        hpcToClose = static_cast<HPCON>(m_hpc);
-        m_hpc = nullptr;
-    }
-    if (hpcToClose) {
-        auto releaseFn = reinterpret_cast<ReleasePseudoConsoleFn>(m_releaseFn);
-        auto closeFn = reinterpret_cast<ClosePseudoConsoleFn>(m_closeFn);
-        if (releaseFn) releaseFn(hpcToClose);
-        if (closeFn) closeFn(hpcToClose);
-    }
+    closePseudoConsole();
 
     {
         std::lock_guard<std::mutex> lock(m_writeMutex);
@@ -453,6 +529,10 @@ void WinConPtyRaw::stop()
     if (m_pipeOutRead != INVALID_HANDLE_VALUE) {
         CloseHandle(m_pipeOutRead);
         m_pipeOutRead = INVALID_HANDLE_VALUE;
+    }
+    if (m_stopEvent) {
+        CloseHandle(m_stopEvent);
+        m_stopEvent = nullptr;
     }
     if (m_thread) {
         CloseHandle(m_thread);

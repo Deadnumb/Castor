@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,8 +35,16 @@ struct IpcServerConfig {
 class IpcServer {
 public:
     using RpcHandler = std::function<nlohmann::json(const nlohmann::json &params, const std::string &callerToken)>;
+    using AsyncRpcCallback = std::function<void(nlohmann::json)>;
+    using AsyncRpcHandler = std::function<void(const nlohmann::json &params,
+                                               const std::string &callerToken,
+                                               std::uint64_t connectionId,
+                                               AsyncRpcCallback done)>;
+    using ConnectionClosedHook = std::function<void(std::uint64_t connectionId)>;
     using StopHandler = std::function<void()>;
     using TokenValidator = std::function<bool(std::string_view token)>;
+
+    static constexpr std::size_t kMaxPendingWriteFrames = 4096;
 
     IpcServer(Scheduler &scheduler,
               SessionRegistry &sessions,
@@ -48,6 +57,12 @@ public:
 
     // Registers a custom JSON-RPC method handler (for example, orchestration orch.* endpoints).
     void registerRpcHandler(std::string method, RpcHandler handler);
+
+    // Registers a non-blocking async JSON-RPC handler that runs without occupying worker-pool threads.
+    void registerAsyncRpcHandler(std::string method, AsyncRpcHandler handler);
+
+    // Invoked once when an accepted IPC connection finishes closing.
+    void setConnectionClosedHook(ConnectionClosedHook hook);
 
     // Invoked after a `runtime.stop` RPC response has finished writing over the pipe.
     void setStopHandler(StopHandler handler);
@@ -76,6 +91,7 @@ private:
         std::shared_ptr<castor::platform::IpcConnection> conn;
         asio::steady_timer writeSignal;
         std::deque<PendingWrite> writeQueue;
+        std::set<std::string> subscribedSessions;
         bool authenticated = false;
         bool isRootToken = false;
         std::string authToken;
@@ -104,6 +120,11 @@ private:
                       bool stopServerAfter = false);
     void closeConnection(const std::shared_ptr<ConnectionState> &state);
 
+    void dispatchAsyncRpc(const std::shared_ptr<ConnectionState> &state,
+                          const nlohmann::json &id,
+                          const nlohmann::json &params,
+                          const std::string &callerToken,
+                          const AsyncRpcHandler &handler);
     asio::awaitable<RpcOutcome> dispatchRpc(const nlohmann::json &req,
                                             const std::string &defaultToken,
                                             bool isRootToken);
@@ -128,7 +149,9 @@ private:
 
     mutable std::mutex m_mutex;
     std::map<std::string, RpcHandler> m_customHandlers;
+    std::map<std::string, AsyncRpcHandler> m_asyncHandlers;
     std::map<std::uint64_t, std::shared_ptr<ConnectionState>> m_connections;
+    ConnectionClosedHook m_connectionClosedHook;
     StopHandler m_stopHandler;
     TokenValidator m_extraTokenValidator;
 };

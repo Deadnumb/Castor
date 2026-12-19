@@ -1,6 +1,7 @@
 #include "platform/ipc/win_named_pipe.h"
 
 #ifdef _WIN32
+#include <cwctype>
 #include <sddl.h>
 #include <vector>
 #endif
@@ -39,6 +40,47 @@ std::string formatWin32Error(DWORD code)
         LocalFree(buf);
     }
     return out;
+}
+
+std::uint64_t fnv1a64Lower(std::wstring_view s) noexcept
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    for (wchar_t ch : s) {
+        const auto lower = static_cast<std::uint16_t>(std::towlower(ch));
+        hash ^= static_cast<std::uint64_t>(lower & 0xFFu);
+        hash *= 1099511628211ull;
+        hash ^= static_cast<std::uint64_t>((lower >> 8) & 0xFFu);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+std::wstring hexUint64(std::uint64_t v)
+{
+    static constexpr wchar_t kHex[] = L"0123456789abcdef";
+    std::wstring out(16, L'0');
+    for (int i = 15; i >= 0; --i) {
+        out[static_cast<std::size_t>(i)] = kHex[v & 0xFu];
+        v >>= 4;
+    }
+    return out;
+}
+
+std::wstring sanitizeMutexSegment(std::wstring_view raw)
+{
+    std::wstring out;
+    out.reserve(std::min<std::size_t>(raw.size(), 64));
+    for (wchar_t ch : raw) {
+        if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+            (ch >= L'0' && ch <= L'9') || ch == L'-' || ch == L'_') {
+            out.push_back(ch);
+            if (out.size() >= 64) break;
+        } else {
+            out.push_back(L'_');
+            if (out.size() >= 64) break;
+        }
+    }
+    return out.empty() ? L"default" : out;
 }
 
 } // namespace
@@ -138,9 +180,9 @@ WinNamedPipeServer::~WinNamedPipeServer()
     close();
 }
 
-bool WinNamedPipeServer::buildCurrentUserDaclSddl(std::wstring &outSddl, std::string &errorOut)
+bool WinNamedPipeServer::buildCurrentUserSidString(std::wstring &outSid, std::string &errorOut)
 {
-    outSddl.clear();
+    outSid.clear();
     errorOut.clear();
 
     HANDLE token = nullptr;
@@ -174,10 +216,117 @@ bool WinNamedPipeServer::buildCurrentUserDaclSddl(std::wstring &outSddl, std::st
         return false;
     }
 
+    outSid = sidStr;
+    LocalFree(sidStr);
+    return true;
+}
+
+bool WinNamedPipeServer::buildCurrentUserDaclSddl(std::wstring &outSddl, std::string &errorOut)
+{
+    outSddl.clear();
+    errorOut.clear();
+
+    std::wstring sidStr;
+    if (!buildCurrentUserSidString(sidStr, errorOut)) {
+        return false;
+    }
+
     outSddl = L"D:(A;;GA;;;";
     outSddl += sidStr;
     outSddl += L")";
-    LocalFree(sidStr);
+    return true;
+}
+
+std::wstring WinNamedPipeServer::buildInstanceMutexName() const
+{
+    std::wstring sid;
+    std::string sidErr;
+    if (!buildCurrentUserSidString(sid, sidErr)) {
+        wchar_t userBuf[128] = {};
+        DWORD userLen = static_cast<DWORD>(std::size(userBuf));
+        if (GetUserNameW(userBuf, &userLen) && userLen > 1) {
+            sid = sanitizeMutexSegment(std::wstring_view(userBuf, userLen - 1));
+        } else {
+            sid = L"user";
+        }
+    }
+
+    std::wstring_view tail = m_endpointWide;
+    const std::wstring_view prefix = LR"(\\.\pipe\)";
+    if (tail.size() >= prefix.size() && _wcsnicmp(tail.data(), prefix.data(), prefix.size()) == 0) {
+        tail.remove_prefix(prefix.size());
+    }
+    return L"Local\\castor-runtime-" + sanitizeMutexSegment(sid) + L"-" +
+           sanitizeMutexSegment(tail) + L"-" + hexUint64(fnv1a64Lower(m_endpointWide));
+}
+
+bool WinNamedPipeServer::start(std::string &errorOut)
+{
+    errorOut.clear();
+    if (m_started) {
+        return true;
+    }
+    if (m_endpointWide.empty()) {
+        errorOut = "IPC endpoint is empty";
+        return false;
+    }
+
+    std::wstring sddl;
+    std::string sddlErr;
+    if (!buildCurrentUserDaclSddl(sddl, sddlErr)) {
+        errorOut = sddlErr;
+        return false;
+    }
+
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &sd, nullptr) || !sd) {
+        errorOut = "ConvertStringSecurityDescriptorToSecurityDescriptorW failed: " +
+                   formatWin32Error(GetLastError());
+        return false;
+    }
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    sa.bInheritHandle = FALSE;
+
+    const std::wstring mutexName = buildInstanceMutexName();
+    HANDLE hMutex = CreateMutexW(&sa, FALSE, mutexName.c_str());
+    const DWORD mutexErr = GetLastError();
+    LocalFree(sd);
+
+    if (!hMutex) {
+        errorOut = "CreateMutexW failed: " + formatWin32Error(mutexErr);
+        return false;
+    }
+    if (mutexErr == ERROR_ALREADY_EXISTS) {
+        CloseHandle(hMutex);
+        errorOut = "Another castor-runtime instance is already running";
+        return false;
+    }
+
+    asio::error_code pipeEc;
+    HANDLE firstPipe = createPipeInstance(true, pipeEc);
+    if (firstPipe == INVALID_HANDLE_VALUE || pipeEc) {
+        CloseHandle(hMutex);
+        const int code = pipeEc.value();
+        if (code == ERROR_ACCESS_DENIED || code == ERROR_PIPE_BUSY || code == ERROR_ALREADY_EXISTS) {
+            errorOut = "Another castor-runtime instance is already running";
+        } else {
+            errorOut = "CreateNamedPipeW failed: " + formatWin32Error(static_cast<DWORD>(code));
+        }
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_pendingMutex);
+        m_instanceMutex = hMutex;
+        m_initialPipeHandle = firstPipe;
+        m_firstInstance = false;
+        m_started = true;
+    }
+    m_closed.store(false, std::memory_order_release);
     return true;
 }
 
@@ -239,11 +388,25 @@ asio::awaitable<std::shared_ptr<IpcConnection>> WinNamedPipeServer::accept(asio:
         co_return nullptr;
     }
 
-    HANDLE hPipe = createPipeInstance(m_firstInstance, ec);
-    if (hPipe == INVALID_HANDLE_VALUE || ec) {
-        co_return nullptr;
+    HANDLE hPipe = INVALID_HANDLE_VALUE;
+    {
+        std::lock_guard<std::mutex> lock(m_pendingMutex);
+        if (m_closed.load(std::memory_order_acquire)) {
+            ec = asio::error::operation_aborted;
+            co_return nullptr;
+        }
+        if (m_initialPipeHandle != INVALID_HANDLE_VALUE) {
+            hPipe = m_initialPipeHandle;
+            m_initialPipeHandle = INVALID_HANDLE_VALUE;
+        }
     }
-    m_firstInstance = false;
+    if (hPipe == INVALID_HANDLE_VALUE) {
+        hPipe = createPipeInstance(m_firstInstance, ec);
+        if (hPipe == INVALID_HANDLE_VALUE || ec) {
+            co_return nullptr;
+        }
+        m_firstInstance = false;
+    }
 
     // Bind pipe to the io_context IOCP before issuing overlapped ConnectNamedPipe.
     auto conn = std::make_shared<WinNamedPipeConnection>(m_io, hPipe);
@@ -303,13 +466,25 @@ void WinNamedPipeServer::close()
         return;
     }
     HANDLE pending = INVALID_HANDLE_VALUE;
+    HANDLE initial = INVALID_HANDLE_VALUE;
+    HANDLE mutex = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_pendingMutex);
         pending = m_pendingHandle;
         m_pendingHandle = INVALID_HANDLE_VALUE;
+        initial = m_initialPipeHandle;
+        m_initialPipeHandle = INVALID_HANDLE_VALUE;
+        mutex = m_instanceMutex;
+        m_instanceMutex = nullptr;
     }
     if (pending != INVALID_HANDLE_VALUE) {
         CancelIoEx(pending, nullptr);
+    }
+    if (initial != INVALID_HANDLE_VALUE) {
+        CloseHandle(initial);
+    }
+    if (mutex) {
+        CloseHandle(mutex);
     }
 }
 
@@ -321,13 +496,58 @@ std::unique_ptr<IpcServerTransport> createLocalIpcServer(asio::io_context &io,
 {
     errorOut.clear();
 #ifdef _WIN32
-    return std::make_unique<WinNamedPipeServer>(io, std::move(endpoint));
+    auto server = std::make_unique<WinNamedPipeServer>(io, std::move(endpoint));
+    if (!server->start(errorOut)) {
+        return nullptr;
+    }
+    return server;
 #else
     (void)io;
     (void)endpoint;
     errorOut = "Local IPC server transport is not implemented on this platform";
     return nullptr;
 #endif
+}
+
+std::uint64_t fnv1a64Lower(std::wstring_view s) noexcept
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    for (wchar_t ch : s) {
+        const auto lower = static_cast<std::uint16_t>(std::towlower(ch));
+        hash ^= static_cast<std::uint64_t>(lower & 0xFFu);
+        hash *= 1099511628211ull;
+        hash ^= static_cast<std::uint64_t>((lower >> 8) & 0xFFu);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+std::wstring hexUint64(std::uint64_t v)
+{
+    static constexpr wchar_t kHex[] = L"0123456789abcdef";
+    std::wstring out(16, L'0');
+    for (int i = 15; i >= 0; --i) {
+        out[static_cast<std::size_t>(i)] = kHex[v & 0xFu];
+        v >>= 4;
+    }
+    return out;
+}
+
+std::wstring sanitizeMutexSegment(std::wstring_view raw)
+{
+    std::wstring out;
+    out.reserve(std::min<std::size_t>(raw.size(), 64));
+    for (wchar_t ch : raw) {
+        if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+            (ch >= L'0' && ch <= L'9') || ch == L'-' || ch == L'_') {
+            out.push_back(ch);
+            if (out.size() >= 64) break;
+        } else {
+            out.push_back(L'_');
+            if (out.size() >= 64) break;
+        }
+    }
+    return out.empty() ? L"default" : out;
 }
 
 } // namespace castor::platform

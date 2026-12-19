@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <random>
+#include <stdexcept>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -46,8 +47,10 @@ inline std::uint32_t readLe32(const std::uint8_t *src) noexcept
 
 std::vector<std::uint8_t> encodeFrame(const Frame &frame)
 {
-    const auto payloadLen = static_cast<std::uint32_t>(
-        frame.payload.size() <= kMaxFramePayloadBytes ? frame.payload.size() : kMaxFramePayloadBytes);
+    if (frame.payload.size() > kMaxFramePayloadBytes) {
+        throw std::length_error("Protocol v2 frame payload exceeds maximum size");
+    }
+    const auto payloadLen = static_cast<std::uint32_t>(frame.payload.size());
     std::vector<std::uint8_t> out(kFrameHeaderBytes + payloadLen);
     writeLe32(out.data() + 0, kFrameMagic);
     writeLe32(out.data() + 4, payloadLen);

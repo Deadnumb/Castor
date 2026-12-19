@@ -2,6 +2,7 @@
 
 #include <asio.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -30,7 +31,7 @@ public:
     // Releases the work guard, stops the event loop, and joins the worker pool.
     void stop();
 
-    bool isStopped() const noexcept { return m_stopped; }
+    bool isStopped() const noexcept { return m_stopped.load(std::memory_order_acquire); }
 
     template <typename Fn>
     auto runBlocking(Fn &&fn) -> asio::awaitable<std::invoke_result_t<std::decay_t<Fn>>>
@@ -91,7 +92,7 @@ private:
     asio::io_context m_io;
     std::optional<asio::executor_work_guard<asio::io_context::executor_type>> m_workGuard;
     asio::thread_pool m_pool;
-    bool m_stopped = false;
+    std::atomic<bool> m_stopped{false};
 };
 
 } // namespace castor::runtime

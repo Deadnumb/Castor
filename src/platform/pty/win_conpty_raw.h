@@ -46,6 +46,8 @@ public:
 
 private:
     void readerLoop();
+    void exitWatchLoop();
+    void closePseudoConsole();
 
     castor::core::SpscByteRingBuffer m_outputRing;
     std::atomic<bool> m_running{false};
@@ -61,6 +63,7 @@ private:
     std::mutex m_writeMutex;
     std::mutex m_resizeMutex;
     std::thread m_readerThread;
+    std::thread m_exitWatchThread;
 
 #ifdef _WIN32
     WinJobObject m_job;
@@ -73,6 +76,7 @@ private:
     HANDLE m_pipeOutRead = INVALID_HANDLE_VALUE;
     HANDLE m_process = nullptr;
     HANDLE m_thread = nullptr;
+    HANDLE m_stopEvent = nullptr;
 #endif
 };
 
