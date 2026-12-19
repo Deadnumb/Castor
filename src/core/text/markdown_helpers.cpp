@@ -8,14 +8,6 @@
 
 namespace {
 
-bool hasAllowedRemoteOrInlineScheme(const QString &src)
-{
-    return src.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
-        || src.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
-        || src.startsWith(QLatin1String("qrc:/"), Qt::CaseInsensitive)
-        || src.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive);
-}
-
 bool isUncOrProtocolRelative(const QString &src)
 {
     return src.size() >= 2
@@ -23,33 +15,20 @@ bool isUncOrProtocolRelative(const QString &src)
         && (src[1] == QLatin1Char('/') || src[1] == QLatin1Char('\\'));
 }
 
-bool hasUnsupportedScheme(const QString &src)
+bool isWindowsDrivePath(const QString &src)
 {
-    const qsizetype colonIdx = src.indexOf(QLatin1Char(':'));
-    if (colonIdx <= 0) return false;
-    // Allow Windows drive-letter paths (e.g. C:/... or C:\...) to proceed to baseDir containment checks.
-    if (colonIdx == 1 && src[0].isLetter()
-        && src.size() >= 3 && (src[2] == QLatin1Char('/') || src[2] == QLatin1Char('\\'))) {
-        return false;
-    }
-    if (!src[0].isLetter()) return false;
-    for (qsizetype i = 1; i < colonIdx; ++i) {
-        const QChar ch = src[i];
-        const bool validSchemeChar = ch.isLetterOrNumber()
-            || ch == QLatin1Char('+') || ch == QLatin1Char('-') || ch == QLatin1Char('.');
-        if (!validSchemeChar) return false;
-    }
-    return true;
+    return src.size() >= 3
+        && src[0].isLetter()
+        && src[1] == QLatin1Char(':')
+        && (src[2] == QLatin1Char('/') || src[2] == QLatin1Char('\\'));
 }
 
-QString stripQueryAndFragment(const QString &src)
+bool isSafeLocalPathCandidate(const QString &candidate)
 {
-    qsizetype cut = src.size();
-    const qsizetype qIdx = src.indexOf(QLatin1Char('?'));
-    if (qIdx >= 0 && qIdx < cut) cut = qIdx;
-    const qsizetype hIdx = src.indexOf(QLatin1Char('#'));
-    if (hIdx >= 0 && hIdx < cut) cut = hIdx;
-    return src.left(cut);
+    if (candidate.isEmpty() || isUncOrProtocolRelative(candidate)) {
+        return false;
+    }
+    return isWindowsDrivePath(candidate) || QUrl(candidate).scheme().isEmpty();
 }
 
 } // namespace
@@ -59,12 +38,25 @@ namespace MarkdownHelpers {
 QString resolveImageSource(const QString &rawSrc, const QString &baseDir)
 {
     const QString trimmed = rawSrc.trimmed();
-    if (trimmed.isEmpty()) return QString();
-    if (hasAllowedRemoteOrInlineScheme(trimmed)) return trimmed;
-    if (isUncOrProtocolRelative(trimmed)) return QString();
+    if (trimmed.isEmpty() || isUncOrProtocolRelative(trimmed)) return QString();
 
-    const bool isFileUrl = trimmed.startsWith(QLatin1String("file://"), Qt::CaseInsensitive);
-    if (!isFileUrl && hasUnsupportedScheme(trimmed)) return QString();
+    const bool winDrive = isWindowsDrivePath(trimmed);
+    const QUrl parsed(trimmed);
+    const QString scheme = winDrive ? QString() : parsed.scheme().toLower();
+
+    if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
+        return trimmed.startsWith(scheme + QLatin1String("://"), Qt::CaseInsensitive) ? trimmed : QString();
+    }
+    if (scheme == QLatin1String("qrc")) {
+        return trimmed.startsWith(QLatin1String("qrc:/"), Qt::CaseInsensitive) ? trimmed : QString();
+    }
+    if (scheme == QLatin1String("data")) {
+        return trimmed.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive) ? trimmed : QString();
+    }
+
+    const bool isFileUrl = (scheme == QLatin1String("file"))
+        && trimmed.startsWith(QLatin1String("file://"), Qt::CaseInsensitive);
+    if (!scheme.isEmpty() && !isFileUrl) return QString();
 
     if (baseDir.trimmed().isEmpty()) return QString();
 
@@ -90,27 +82,26 @@ QString resolveImageSource(const QString &rawSrc, const QString &baseDir)
 
     QFileInfo fi;
     if (isFileUrl) {
-        const QUrl fileUrl(trimmed);
-        if (!fileUrl.isValid() || !fileUrl.isLocalFile()) return QString();
-        const QString host = fileUrl.host();
+        if (!parsed.isValid() || !parsed.isLocalFile()) return QString();
+        const QString host = parsed.host();
         if (!host.isEmpty() && host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) != 0) {
             return QString();
         }
-        const QString localPath = fileUrl.toLocalFile();
+        const QString localPath = parsed.toLocalFile();
         if (localPath.isEmpty() || isUncOrProtocolRelative(localPath)) return QString();
         fi = fileInfoFor(localPath);
     } else {
-        const QString stripped = stripQueryAndFragment(trimmed);
-        if (stripped.isEmpty() || isUncOrProtocolRelative(stripped) || hasUnsupportedScheme(stripped)) {
-            return QString();
+        const QUrl localUrl(QDir::fromNativeSeparators(trimmed));
+        const QString encoded =
+            localUrl.toString(QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::FullyEncoded);
+        const QString decoded =
+            localUrl.toString(QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::FullyDecoded);
+        if (isSafeLocalPathCandidate(encoded)) {
+            fi = fileInfoFor(encoded);
         }
-        fi = fileInfoFor(stripped);
-        if (!fi.exists() && stripped.contains(QLatin1Char('%'))) {
-            const QString decoded = QUrl::fromPercentEncoding(stripped.toUtf8());
-            if (!decoded.isEmpty() && !isUncOrProtocolRelative(decoded) && !hasUnsupportedScheme(decoded)) {
-                const QFileInfo decodedFi = fileInfoFor(decoded);
-                if (decodedFi.exists()) fi = decodedFi;
-            }
+        if (!fi.exists() && decoded != encoded && isSafeLocalPathCandidate(decoded)) {
+            const QFileInfo decodedFi = fileInfoFor(decoded);
+            if (decodedFi.exists()) fi = decodedFi;
         }
     }
 

@@ -32,45 +32,6 @@ constexpr std::uint64_t kMaxFullParseBytes = 8ull * 1024ull * 1024ull;
 constexpr int kHtmlCacheCapacity = 512;
 constexpr std::size_t kWriteBufferBytes = 64u * 1024u;
 
-void appendEscapedWithTabs(QString &out, std::string_view slice)
-{
-    if (slice.empty()) {
-        return;
-    }
-    const QString decoded = QString::fromUtf8(slice.data(), static_cast<int>(slice.size()));
-    out.reserve(out.size() + decoded.size());
-    for (const QChar ch : decoded) {
-        switch (ch.unicode()) {
-        case '&':
-            out += QStringLiteral("&amp;");
-            break;
-        case '<':
-            out += QStringLiteral("&lt;");
-            break;
-        case '>':
-            out += QStringLiteral("&gt;");
-            break;
-        case '"':
-            out += QStringLiteral("&quot;");
-            break;
-        case '\t':
-            out += QStringLiteral("    ");
-            break;
-        default:
-            out += ch;
-            break;
-        }
-    }
-}
-
-QString wrapPreHtml(const QString &inner)
-{
-    if (inner.isEmpty()) {
-        return QString();
-    }
-    return QStringLiteral("<span style=\"white-space:pre;\">%1</span>").arg(inner);
-}
-
 QString normalizeComparablePath(const QString &path)
 {
     return QDir::cleanPath(QDir::fromNativeSeparators(QFileInfo(path).absoluteFilePath())).toLower();
@@ -611,44 +572,12 @@ bool CodeDocumentModel::save(bool force)
 
 void CodeDocumentModel::setPalette(const QVariantMap &colors)
 {
-    auto readColor = [&](const char *key) -> QString {
-        const auto it = colors.constFind(QLatin1String(key));
-        return (it != colors.constEnd()) ? it.value().toString() : QString();
-    };
-    m_palette.text = readColor("text");
-    m_palette.keyword = readColor("keyword");
-    m_palette.type = readColor("type");
-    m_palette.string = readColor("string");
-    m_palette.number = readColor("number");
-    m_palette.comment = readColor("comment");
-    m_palette.function = readColor("function");
-    m_palette.op = readColor("operator");
-    m_palette.property = readColor("property");
-    m_palette.constant = readColor("constant");
-    m_palette.punctuation = readColor("punctuation");
+    m_palette = castor::text::SyntaxPalette::fromVariantMap(colors);
 
     m_htmlCache.clear();
     const int total = m_cachedLineCount;
     if (total > 0) {
         emit dataChanged(index(0, 0), index(total - 1, 0), {HighlightedHtmlRole});
-    }
-}
-
-QString CodeDocumentModel::colorFor(castor::text::TokenKind kind) const
-{
-    switch (kind) {
-    case castor::text::TokenKind::Keyword: return m_palette.keyword;
-    case castor::text::TokenKind::Type: return m_palette.type;
-    case castor::text::TokenKind::String: return m_palette.string;
-    case castor::text::TokenKind::Number: return m_palette.number;
-    case castor::text::TokenKind::Comment: return m_palette.comment;
-    case castor::text::TokenKind::Function: return m_palette.function;
-    case castor::text::TokenKind::Operator: return m_palette.op;
-    case castor::text::TokenKind::Property: return m_palette.property;
-    case castor::text::TokenKind::Constant: return m_palette.constant;
-    case castor::text::TokenKind::Punctuation: return m_palette.punctuation;
-    case castor::text::TokenKind::Plain:
-    default: return m_palette.text;
     }
 }
 
@@ -662,49 +591,9 @@ QString CodeDocumentModel::rawLineText(int lineIndex) const
     return QString::fromUtf8(sv.data(), static_cast<int>(sv.size()));
 }
 
-QString CodeDocumentModel::formatSpannedHtml(
-    std::string_view line,
-    const std::vector<castor::text::HighlightSpan> &spans) const
-{
-    if (line.empty()) {
-        return QString();
-    }
-    QString inner;
-    inner.reserve(static_cast<qsizetype>(line.size() * 2));
-    if (spans.empty()) {
-        appendEscapedWithTabs(inner, line);
-        return wrapPreHtml(inner);
-    }
-
-    std::size_t cursor = 0;
-    for (const auto &span : spans) {
-        if (span.startCol > line.size()) break;
-        const std::size_t s = span.startCol;
-        const std::size_t e = std::min(span.endCol, line.size());
-        if (e <= s) continue;
-        if (s > cursor) {
-            appendEscapedWithTabs(inner, line.substr(cursor, s - cursor));
-        }
-        const QString col = colorFor(span.kind);
-        QString esc;
-        appendEscapedWithTabs(esc, line.substr(s, e - s));
-        if (col.isEmpty()) {
-            inner += esc;
-        } else if (span.kind == castor::text::TokenKind::Comment) {
-            inner += QStringLiteral("<span style=\"color:%1;font-style:italic;\">%2</span>").arg(col, esc);
-        } else {
-            inner += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(col, esc);
-        }
-        cursor = e;
-    }
-    if (cursor < line.size()) {
-        appendEscapedWithTabs(inner, line.substr(cursor));
-    }
-    return wrapPreHtml(inner);
-}
-
 QString CodeDocumentModel::renderLineHtml(int lineIndex) const
 {
+    static constexpr castor::text::SyntaxHtmlOptions kLineOpts{true, true};
     const auto editIt = m_edits.constFind(lineIndex);
     if (editIt != m_edits.constEnd()) {
         const QByteArray utf8 = editIt.value().toUtf8();
@@ -715,9 +604,10 @@ QString CodeDocumentModel::renderLineHtml(int lineIndex) const
         const std::string lang = m_languageId.toStdString();
         if (!castor::text::TreeSitterHighlighter::hasLanguage(lang) ||
             !m_editHighlighter.parse(lang, line)) {
-            return formatSpannedHtml(line, {});
+            return castor::text::formatHighlightedLineHtml(line, {}, m_palette, kLineOpts);
         }
-        return formatSpannedHtml(line, m_editHighlighter.highlightLine(0, line.size()));
+        return castor::text::formatHighlightedLineHtml(
+            line, m_editHighlighter.highlightLine(0, line.size()), m_palette, kLineOpts);
     }
 
     const std::string_view line = m_mmap.lineView(static_cast<std::size_t>(lineIndex));
@@ -725,9 +615,11 @@ QString CodeDocumentModel::renderLineHtml(int lineIndex) const
         return QString();
     }
     if (!m_hasHighlightTree) {
-        return formatSpannedHtml(line, {});
+        return castor::text::formatHighlightedLineHtml(line, {}, m_palette, kLineOpts);
     }
-    return formatSpannedHtml(line, m_highlighter.highlightLine(static_cast<std::size_t>(lineIndex), line.size()));
+    return castor::text::formatHighlightedLineHtml(
+        line, m_highlighter.highlightLine(static_cast<std::size_t>(lineIndex), line.size()),
+        m_palette, kLineOpts);
 }
 
 void CodeDocumentModel::setDirtyFlag(bool dirty)

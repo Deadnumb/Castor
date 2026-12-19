@@ -2,9 +2,6 @@
 
 #include "core/git/libgit2_service.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QHash>
 #include <QStringList>
 #include <QVariantMap>
@@ -31,25 +28,9 @@ QString mapEntryStatus(const castor::core::GitStatusEntry &entry)
 
 } // namespace
 
-QString GitClient::resolveGitDir(const QString &repoPath)
+bool GitClient::isGitRepo(const QString &repoPath)
 {
-    if (repoPath.isEmpty()) return QString();
-    const QDir dir(repoPath);
-    QString gitDirPath = dir.filePath(QStringLiteral(".git"));
-    const QFileInfo gi(gitDirPath);
-    if (!gi.exists()) return QString();
-
-    if (gi.isFile()) {
-        QFile gf(gitDirPath);
-        if (gf.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            const QString line = QString::fromUtf8(gf.readLine()).trimmed();
-            if (line.startsWith(QStringLiteral("gitdir:"))) {
-                const QString target = line.mid(7).trimmed();
-                gitDirPath = QFileInfo(target).isAbsolute() ? target : dir.filePath(target);
-            }
-        }
-    }
-    return QDir::cleanPath(gitDirPath);
+    return !repoPath.isEmpty() && gitService().isGitRepo(repoPath.toStdString(), false);
 }
 
 QString GitClient::readBranchDirect(const QString &repoPath)
@@ -174,19 +155,7 @@ QString GitClient::commitAllChanges(const QString &repoPath, const QString &mess
         return QStringLiteral("当前目录不是 Git 仓库");
     }
 
-    const auto statusRes = gitService().status(repoStd);
-    if (!statusRes.ok) {
-        return QString::fromStdString(statusRes.error);
-    }
-    for (const auto &entry : statusRes.value) {
-        if (entry.path.empty()) continue;
-        const auto stageRes = gitService().stageFile(repoStd, entry.path);
-        if (!stageRes.ok) {
-            return QString::fromStdString(stageRes.error);
-        }
-    }
-
-    const auto commitRes = gitService().commit(repoStd, trimmed.toStdString());
+    const auto commitRes = gitService().commit(repoStd, trimmed.toStdString(), {}, {}, true);
     if (!commitRes.ok) {
         return QString::fromStdString(commitRes.error);
     }

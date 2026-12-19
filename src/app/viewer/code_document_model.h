@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/text/syntax_html.h"
 #include "core/text/treesitter_highlighter.h"
 #include "platform/fs/win_dir_watcher.h"
 #include "platform/fs/win_mmap_file.h"
@@ -75,27 +76,11 @@ signals:
     void scrollRequested(int lineIndex, int column);
 
 private:
-    struct Palette {
-        QString text;
-        QString keyword;
-        QString type;
-        QString string;
-        QString number;
-        QString comment;
-        QString function;
-        QString op;
-        QString property;
-        QString constant;
-        QString punctuation;
-    };
-
     bool loadInternal(const QString &path, bool restartWatcher);
     void startWatcherForFile(const QString &path);
     void stopWatcher();
     void reparseIfEligible();
     bool hasExternalModification(const QString &path) const;
-    QString colorFor(castor::text::TokenKind kind) const;
-    QString formatSpannedHtml(std::string_view line, const std::vector<castor::text::HighlightSpan> &spans) const;
     QString renderLineHtml(int lineIndex) const;
     QString rawLineText(int lineIndex) const;
     void setDirtyFlag(bool dirty);
@@ -125,5 +110,5 @@ private:
 
     QHash<int, QString> m_edits;
     mutable QCache<int, QString> m_htmlCache;
-    Palette m_palette;
+    castor::text::SyntaxPalette m_palette;
 };

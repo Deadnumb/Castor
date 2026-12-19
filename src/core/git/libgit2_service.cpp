@@ -14,31 +14,23 @@ namespace castor::core {
 
 namespace {
 
-struct RepoDeleter { void operator()(git_repository *p) const noexcept { if (p) git_repository_free(p); } };
-struct IndexDeleter { void operator()(git_index *p) const noexcept { if (p) git_index_free(p); } };
-struct StatusListDeleter { void operator()(git_status_list *p) const noexcept { if (p) git_status_list_free(p); } };
-struct DiffDeleter { void operator()(git_diff *p) const noexcept { if (p) git_diff_free(p); } };
-struct RevwalkDeleter { void operator()(git_revwalk *p) const noexcept { if (p) git_revwalk_free(p); } };
-struct CommitDeleter { void operator()(git_commit *p) const noexcept { if (p) git_commit_free(p); } };
-struct TreeDeleter { void operator()(git_tree *p) const noexcept { if (p) git_tree_free(p); } };
-struct RefDeleter { void operator()(git_reference *p) const noexcept { if (p) git_reference_free(p); } };
-struct BranchIterDeleter { void operator()(git_branch_iterator *p) const noexcept { if (p) git_branch_iterator_free(p); } };
-struct WorktreeDeleter { void operator()(git_worktree *p) const noexcept { if (p) git_worktree_free(p); } };
-struct SignatureDeleter { void operator()(git_signature *p) const noexcept { if (p) git_signature_free(p); } };
-struct ObjectDeleter { void operator()(git_object *p) const noexcept { if (p) git_object_free(p); } };
+template <typename T, void (*FreeFn)(T *)>
+struct GitDeleter {
+    void operator()(T *p) const noexcept { if (p) FreeFn(p); }
+};
 
-using RepoPtr = std::unique_ptr<git_repository, RepoDeleter>;
-using IndexPtr = std::unique_ptr<git_index, IndexDeleter>;
-using StatusListPtr = std::unique_ptr<git_status_list, StatusListDeleter>;
-using DiffPtr = std::unique_ptr<git_diff, DiffDeleter>;
-using RevwalkPtr = std::unique_ptr<git_revwalk, RevwalkDeleter>;
-using CommitPtr = std::unique_ptr<git_commit, CommitDeleter>;
-using TreePtr = std::unique_ptr<git_tree, TreeDeleter>;
-using RefPtr = std::unique_ptr<git_reference, RefDeleter>;
-using BranchIterPtr = std::unique_ptr<git_branch_iterator, BranchIterDeleter>;
-using WorktreePtr = std::unique_ptr<git_worktree, WorktreeDeleter>;
-using SignaturePtr = std::unique_ptr<git_signature, SignatureDeleter>;
-using ObjectPtr = std::unique_ptr<git_object, ObjectDeleter>;
+using RepoPtr = std::unique_ptr<git_repository, GitDeleter<git_repository, git_repository_free>>;
+using IndexPtr = std::unique_ptr<git_index, GitDeleter<git_index, git_index_free>>;
+using StatusListPtr = std::unique_ptr<git_status_list, GitDeleter<git_status_list, git_status_list_free>>;
+using DiffPtr = std::unique_ptr<git_diff, GitDeleter<git_diff, git_diff_free>>;
+using RevwalkPtr = std::unique_ptr<git_revwalk, GitDeleter<git_revwalk, git_revwalk_free>>;
+using CommitPtr = std::unique_ptr<git_commit, GitDeleter<git_commit, git_commit_free>>;
+using TreePtr = std::unique_ptr<git_tree, GitDeleter<git_tree, git_tree_free>>;
+using RefPtr = std::unique_ptr<git_reference, GitDeleter<git_reference, git_reference_free>>;
+using BranchIterPtr = std::unique_ptr<git_branch_iterator, GitDeleter<git_branch_iterator, git_branch_iterator_free>>;
+using WorktreePtr = std::unique_ptr<git_worktree, GitDeleter<git_worktree, git_worktree_free>>;
+using SignaturePtr = std::unique_ptr<git_signature, GitDeleter<git_signature, git_signature_free>>;
+using ObjectPtr = std::unique_ptr<git_object, GitDeleter<git_object, git_object_free>>;
 
 struct StrArrayGuard {
     git_strarray arr{};
@@ -166,6 +158,33 @@ int diffLineCallback(const git_diff_delta * /*delta*/,
     return 0;
 }
 
+IndexPtr openIndex(git_repository *repo, std::string &errorOut)
+{
+    git_index *raw = nullptr;
+    const int rc = git_repository_index(&raw, repo);
+    if (rc != 0) {
+        errorOut = lastGitError(rc, "git_repository_index failed");
+        return nullptr;
+    }
+    return IndexPtr(raw);
+}
+
+bool checkGitRc(int rc, const char *op, std::string &errorOut)
+{
+    if (rc == 0) return true;
+    errorOut = lastGitError(rc, op);
+    return false;
+}
+
+bool stageAllInIndex(git_index *idx, std::string &errorOut)
+{
+    return checkGitRc(git_index_add_all(idx, nullptr, GIT_INDEX_ADD_DEFAULT, nullptr, nullptr),
+                      "git_index_add_all failed", errorOut)
+        && checkGitRc(git_index_update_all(idx, nullptr, nullptr, nullptr),
+                      "git_index_update_all failed", errorOut)
+        && checkGitRc(git_index_write(idx), "git_index_write failed", errorOut);
+}
+
 std::mutex &libgit2InitMutex()
 {
     static std::mutex m;
@@ -233,9 +252,12 @@ Libgit2Service::~Libgit2Service()
     git_libgit2_shutdown();
 }
 
-bool Libgit2Service::isGitRepo(const std::string &path) const
+bool Libgit2Service::isGitRepo(const std::string &path, bool searchParents) const
 {
     if (path.empty()) return false;
+    if (!searchParents) {
+        return git_repository_open_ext(nullptr, path.c_str(), GIT_REPOSITORY_OPEN_NO_SEARCH, nullptr) == 0;
+    }
     BufGuard buf;
     return git_repository_discover(&buf.buf, path.c_str(), 0, nullptr) == 0;
 }
@@ -604,12 +626,8 @@ GitResult<bool> Libgit2Service::stageFile(const std::string &repoPath, const std
     RepoPtr repo = openRepo(repoPath, err);
     if (!repo) return GitResult<bool>::failure(std::move(err));
 
-    git_index *idxRaw = nullptr;
-    int rc = git_repository_index(&idxRaw, repo.get());
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "git_repository_index failed"));
-    }
-    IndexPtr idx(idxRaw);
+    IndexPtr idx = openIndex(repo.get(), err);
+    if (!idx) return GitResult<bool>::failure(std::move(err));
 
     const std::string norm = normalizeRelPath(relPath);
     const char *workdir = git_repository_workdir(repo.get());
@@ -622,6 +640,7 @@ GitResult<bool> Libgit2Service::stageFile(const std::string &repoPath, const std
     const int statusRc = git_status_file(&statusFlags, repo.get(), norm.c_str());
     const bool wtDeleted = (statusRc == 0) && ((statusFlags & GIT_STATUS_WT_DELETED) != 0);
 
+    int rc = 0;
     if (wtDeleted || (!exists && !ec)) {
         rc = git_index_remove_bypath(idx.get(), norm.c_str());
     } else if (exists || statusRc == 0) {
@@ -629,12 +648,21 @@ GitResult<bool> Libgit2Service::stageFile(const std::string &repoPath, const std
     } else {
         return GitResult<bool>::failure("Failed to inspect file path: " + ec.message());
     }
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "Failed to update index for file"));
+    if (!checkGitRc(rc, "Failed to update index for file", err)
+        || !checkGitRc(git_index_write(idx.get()), "git_index_write failed", err)) {
+        return GitResult<bool>::failure(std::move(err));
     }
-    rc = git_index_write(idx.get());
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "git_index_write failed"));
+    return GitResult<bool>::success(true);
+}
+
+GitResult<bool> Libgit2Service::stageAll(const std::string &repoPath) const
+{
+    std::string err;
+    RepoPtr repo = openRepo(repoPath, err);
+    if (!repo) return GitResult<bool>::failure(std::move(err));
+    IndexPtr idx = openIndex(repo.get(), err);
+    if (!idx || !stageAllInIndex(idx.get(), err)) {
+        return GitResult<bool>::failure(std::move(err));
     }
     return GitResult<bool>::success(true);
 }
@@ -663,19 +691,11 @@ GitResult<bool> Libgit2Service::unstageFile(const std::string &repoPath, const s
     }
 
     // Unborn HEAD: remove entry directly from index.
-    git_index *idxRaw = nullptr;
-    int rc = git_repository_index(&idxRaw, repo.get());
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "git_repository_index failed"));
-    }
-    IndexPtr idx(idxRaw);
-    rc = git_index_remove_bypath(idx.get(), norm.c_str());
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "git_index_remove_bypath failed"));
-    }
-    rc = git_index_write(idx.get());
-    if (rc != 0) {
-        return GitResult<bool>::failure(lastGitError(rc, "git_index_write failed"));
+    IndexPtr idx = openIndex(repo.get(), err);
+    if (!idx) return GitResult<bool>::failure(std::move(err));
+    if (!checkGitRc(git_index_remove_bypath(idx.get(), norm.c_str()), "git_index_remove_bypath failed", err)
+        || !checkGitRc(git_index_write(idx.get()), "git_index_write failed", err)) {
+        return GitResult<bool>::failure(std::move(err));
     }
     return GitResult<bool>::success(true);
 }
@@ -683,7 +703,8 @@ GitResult<bool> Libgit2Service::unstageFile(const std::string &repoPath, const s
 GitResult<std::string> Libgit2Service::commit(const std::string &repoPath,
                                               const std::string &message,
                                               const std::string &authorName,
-                                              const std::string &authorEmail) const
+                                              const std::string &authorEmail,
+                                              bool stageAllChanges) const
 {
     if (message.empty()) {
         return GitResult<std::string>::failure("Commit message is required");
@@ -692,15 +713,15 @@ GitResult<std::string> Libgit2Service::commit(const std::string &repoPath,
     RepoPtr repo = openRepo(repoPath, err);
     if (!repo) return GitResult<std::string>::failure(std::move(err));
 
-    git_index *idxRaw = nullptr;
-    int rc = git_repository_index(&idxRaw, repo.get());
-    if (rc != 0) {
-        return GitResult<std::string>::failure(lastGitError(rc, "git_repository_index failed"));
+    IndexPtr idx = openIndex(repo.get(), err);
+    if (!idx) return GitResult<std::string>::failure(std::move(err));
+
+    if (stageAllChanges && !stageAllInIndex(idx.get(), err)) {
+        return GitResult<std::string>::failure(std::move(err));
     }
-    IndexPtr idx(idxRaw);
 
     git_oid treeOid{};
-    rc = git_index_write_tree(&treeOid, idx.get());
+    int rc = git_index_write_tree(&treeOid, idx.get());
     if (rc != 0) {
         return GitResult<std::string>::failure(lastGitError(rc, "git_index_write_tree failed"));
     }

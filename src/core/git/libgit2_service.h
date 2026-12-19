@@ -85,7 +85,7 @@ public:
     Libgit2Service(const Libgit2Service &) = delete;
     Libgit2Service &operator=(const Libgit2Service &) = delete;
 
-    bool isGitRepo(const std::string &path) const;
+    bool isGitRepo(const std::string &path, bool searchParents = true) const;
     GitResult<std::string> currentBranch(const std::string &repoPath) const;
     GitResult<std::vector<GitStatusEntry>> status(const std::string &repoPath) const;
     GitResult<std::string> diff(const std::string &repoPath,
@@ -104,11 +104,13 @@ public:
                                    const std::string &name,
                                    bool force = false) const;
     GitResult<bool> stageFile(const std::string &repoPath, const std::string &relPath) const;
+    GitResult<bool> stageAll(const std::string &repoPath) const;
     GitResult<bool> unstageFile(const std::string &repoPath, const std::string &relPath) const;
     GitResult<std::string> commit(const std::string &repoPath,
                                   const std::string &message,
                                   const std::string &authorName = {},
-                                  const std::string &authorEmail = {}) const;
+                                  const std::string &authorEmail = {},
+                                  bool stageAllChanges = false) const;
 };
 
 } // namespace castor::core

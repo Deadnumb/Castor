@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,7 +16,7 @@ namespace castor::core {
 class SpscByteRingBuffer {
 public:
     explicit SpscByteRingBuffer(std::size_t minCapacity = 262144)
-        : m_capacity(nextPowerOfTwo(std::max<std::size_t>(minCapacity, 1024)))
+        : m_capacity(std::bit_ceil(std::max<std::size_t>(minCapacity, 1024)))
         , m_mask(m_capacity - 1)
         , m_buffer(m_capacity)
     {
@@ -81,13 +82,6 @@ public:
     }
 
 private:
-    static std::size_t nextPowerOfTwo(std::size_t v) noexcept
-    {
-        std::size_t p = 1;
-        while (p < v) p <<= 1;
-        return p;
-    }
-
     const std::size_t m_capacity;
     const std::size_t m_mask;
     std::vector<std::uint8_t> m_buffer;

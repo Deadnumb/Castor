@@ -135,6 +135,11 @@ bool testLibgit2Service()
     git_repository_free(rawRepo);
 
     RT_CHECK(git.isGitRepo(repoStr));
+    RT_CHECK(git.isGitRepo(repoStr, false));
+    const auto subDir = dir / "nested";
+    std::filesystem::create_directories(subDir);
+    RT_CHECK(git.isGitRepo(subDir.string(), true));
+    RT_CHECK(!git.isGitRepo(subDir.string(), false));
     const auto branch0 = git.currentBranch(repoStr);
     RT_CHECK(branch0.ok && !branch0.value.empty());
 
@@ -173,6 +178,22 @@ bool testLibgit2Service()
     RT_CHECK(git.unstageFile(repoStr, "hello.txt").ok);
     const auto st3 = git.status(repoStr);
     RT_CHECK(st3.ok && st3.value.size() == 1 && !st3.value[0].staged && st3.value[0].unstaged);
+
+    // stageAll stages untracked, modified, and deleted entries in a single index pass.
+    writeAllFile(dir / "added.txt", "new file\n");
+    std::filesystem::remove(dir / "hello.txt");
+    RT_CHECK(git.stageAll(repoStr).ok);
+    const auto commit2 = git.commit(repoStr, "Stage all changes", "Test User", "test@local");
+    RT_CHECK(commit2.ok && commit2.value.size() == 40);
+    const auto stClean = git.status(repoStr);
+    RT_CHECK(stClean.ok && stClean.value.empty());
+
+    // Single-open commit(..., stageAllChanges=true) stages and commits together.
+    writeAllFile(dir / "added.txt", "updated\n");
+    const auto commit3 = git.commit(repoStr, "Single open commit", "Test User", "test@local", true);
+    RT_CHECK(commit3.ok && commit3.value.size() == 40);
+    const auto stClean2 = git.status(repoStr);
+    RT_CHECK(stClean2.ok && stClean2.value.empty());
 
     const auto brRes = git.branches(repoStr, true);
     RT_CHECK(brRes.ok && !brRes.value.empty());

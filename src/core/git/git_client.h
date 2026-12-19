@@ -18,7 +18,7 @@ struct GitStatusSnapshot {
  */
 class GitClient {
 public:
-    static QString resolveGitDir(const QString &repoPath);
+    static bool isGitRepo(const QString &repoPath);
     static QString readBranchDirect(const QString &repoPath);
     static QVariantList readWorktreesDirect(const QString &repoPath, const QString &mainBranch);
     static GitStatusSnapshot readStatusAndLog(const QString &repoPath, int maxCommits = 15);

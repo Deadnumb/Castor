@@ -1,195 +1,26 @@
 #include "markdown_renderer.h"
 #include "markdown_helpers.h"
+#include "syntax_html.h"
 #include "treesitter_highlighter.h"
 
 #include <md4c.h>
 
 #include <QByteArray>
 #include <QList>
-#include <QStringList>
+#include <QTextDocumentFragment>
 #include <QVariantMap>
 #include <QtGlobal>
 
 namespace {
 
-struct HtmlPalette {
-    QString base;
-    QString keyword;
-    QString typeName;
-    QString stringLit;
-    QString numberLit;
-    QString comment;
-    QString funcName;
-    QString opColor;
-    QString propertyName;
-    QString constant;
-    QString diffAddBg;
-    QString diffAddFg;
-    QString diffDelBg;
-    QString diffDelFg;
-    QString diffHunkFg;
-};
-
-HtmlPalette syntaxPaletteFor(bool dark)
+QString decodeHtmlEntity(const QString &entity)
 {
-    if (dark) {
-        return HtmlPalette{
-            QStringLiteral("#E2E8F0"),
-            QStringLiteral("#C792EA"),
-            QStringLiteral("#7DD3FC"),
-            QStringLiteral("#A5E075"),
-            QStringLiteral("#F78C6C"),
-            QStringLiteral("#6B7A90"),
-            QStringLiteral("#82AAFF"),
-            QStringLiteral("#89DDFF"),
-            QStringLiteral("#93C5FD"),
-            QStringLiteral("#FBBF24"),
-            QStringLiteral("#12291D"),
-            QStringLiteral("#4ADE80"),
-            QStringLiteral("#2E151A"),
-            QStringLiteral("#FB7185"),
-            QStringLiteral("#93C5FD"),
-        };
-    }
-    return HtmlPalette{
-        QStringLiteral("#1F2328"),
-        QStringLiteral("#CF222E"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#0A3069"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#6E7781"),
-        QStringLiteral("#8250DF"),
-        QStringLiteral("#1F2328"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#953800"),
-        QStringLiteral("#ECFDF3"),
-        QStringLiteral("#166534"),
-        QStringLiteral("#FEF2F2"),
-        QStringLiteral("#991B1B"),
-        QStringLiteral("#1D4ED8"),
-    };
-}
-
-QString colorForToken(castor::text::TokenKind kind, const HtmlPalette &pal, bool &italic)
-{
-    italic = false;
-    switch (kind) {
-    case castor::text::TokenKind::Keyword: return pal.keyword;
-    case castor::text::TokenKind::Type: return pal.typeName;
-    case castor::text::TokenKind::String: return pal.stringLit;
-    case castor::text::TokenKind::Number: return pal.numberLit;
-    case castor::text::TokenKind::Comment: italic = true; return pal.comment;
-    case castor::text::TokenKind::Function: return pal.funcName;
-    case castor::text::TokenKind::Operator: return pal.opColor;
-    case castor::text::TokenKind::Property: return pal.propertyName;
-    case castor::text::TokenKind::Constant: return pal.constant;
-    case castor::text::TokenKind::Punctuation:
-    case castor::text::TokenKind::Plain:
-    default: return QString();
-    }
-}
-
-QString escapeUtf8Slice(std::string_view slice)
-{
-    if (slice.empty()) return QString();
-    return QString::fromUtf8(slice.data(), static_cast<int>(slice.size())).toHtmlEscaped();
-}
-
-QString highlightDiffHtml(const QString &code, const HtmlPalette &pal)
-{
-    const QStringList lines = code.split(QLatin1Char('\n'));
-    QString out;
-    out.reserve(code.size() * 2);
-    for (int i = 0; i < lines.size(); ++i) {
-        const QString &line = lines[i];
-        if (line.startsWith(QStringLiteral("@@"))) {
-            out += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(pal.diffHunkFg, line.toHtmlEscaped());
-        } else if (line.startsWith(QLatin1Char('+')) && !line.startsWith(QStringLiteral("+++"))) {
-            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
-                       .arg(pal.diffAddBg, pal.diffAddFg, line.toHtmlEscaped());
-        } else if (line.startsWith(QLatin1Char('-')) && !line.startsWith(QStringLiteral("---"))) {
-            out += QStringLiteral("<span style=\"background:%1;color:%2;\">%3</span>")
-                       .arg(pal.diffDelBg, pal.diffDelFg, line.toHtmlEscaped());
-        } else {
-            out += line.toHtmlEscaped();
-        }
-        if (i + 1 < lines.size()) out += QLatin1Char('\n');
-    }
-    return out;
-}
-
-QString highlightWithTreeSitter(const QString &code, const QString &language, bool dark)
-{
-    const HtmlPalette pal = syntaxPaletteFor(dark);
-    const std::string normLang = castor::text::TreeSitterHighlighter::normalizeLanguage(language.toStdString());
-    if (normLang == "diff") {
-        return highlightDiffHtml(code, pal);
-    }
-
-    QString normalized = code;
-    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    const QByteArray utf8 = normalized.toUtf8();
-    const std::string_view src(utf8.constData(), static_cast<std::size_t>(utf8.size()));
-
-    castor::text::TreeSitterHighlighter highlighter;
-    if (!highlighter.parse(normLang, src)) {
-        return normalized.toHtmlEscaped();
-    }
-
-    QString out;
-    out.reserve(normalized.size() * 2);
-
-    std::size_t lineStart = 0;
-    std::size_t lineIndex = 0;
-    while (lineStart <= src.size()) {
-        const std::size_t nlPos = src.find('\n', lineStart);
-        const bool hasNewline = (nlPos != std::string_view::npos);
-        const std::size_t lineEnd = hasNewline ? nlPos : src.size();
-        const std::string_view line = src.substr(lineStart, lineEnd - lineStart);
-
-        const auto spans = highlighter.highlightLine(lineIndex, line.size());
-        std::size_t cursor = 0;
-        for (const auto &span : spans) {
-            if (span.startCol > line.size()) break;
-            const std::size_t s = span.startCol;
-            const std::size_t e = (span.endCol <= line.size()) ? span.endCol : line.size();
-            if (e <= s) continue;
-            if (s > cursor) {
-                out += escapeUtf8Slice(line.substr(cursor, s - cursor));
-            }
-            bool italic = false;
-            const QString color = colorForToken(span.kind, pal, italic);
-            const QString escaped = escapeUtf8Slice(line.substr(s, e - s));
-            if (color.isEmpty()) {
-                out += escaped;
-            } else if (italic) {
-                out += QStringLiteral("<span style=\"color:%1;font-style:italic;\">%2</span>").arg(color, escaped);
-            } else {
-                out += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(color, escaped);
-            }
-            cursor = e;
-        }
-        if (cursor < line.size()) {
-            out += escapeUtf8Slice(line.substr(cursor));
-        }
-        if (!hasNewline) break;
-        out += QLatin1Char('\n');
-        lineStart = nlPos + 1;
-        ++lineIndex;
-    }
-
-    return out;
-}
-
-QString decodeBasicEntity(const QString &entity)
-{
-    if (entity == QLatin1String("&amp;")) return QStringLiteral("&");
-    if (entity == QLatin1String("&lt;")) return QStringLiteral("<");
-    if (entity == QLatin1String("&gt;")) return QStringLiteral(">");
-    if (entity == QLatin1String("&quot;")) return QStringLiteral("\"");
-    if (entity == QLatin1String("&apos;") || entity == QLatin1String("&#39;")) return QStringLiteral("'");
-    if (entity == QLatin1String("&nbsp;")) return QStringLiteral(" ");
-    return entity;
+    const QString wrapped = QTextDocumentFragment::fromHtml(
+        QStringLiteral("<pre>x%1x</pre>").arg(entity)).toPlainText();
+    return (wrapped.size() >= 2 && wrapped.startsWith(QLatin1Char('x'))
+            && wrapped.endsWith(QLatin1Char('x')))
+        ? wrapped.mid(1, wrapped.size() - 2)
+        : entity;
 }
 
 QString escapeInlineCodeText(const QString &text)
@@ -203,13 +34,9 @@ QString escapeInlineCodeText(const QString &text)
 
 QString alignToString(MD_ALIGN align)
 {
-    switch (align) {
-    case MD_ALIGN_CENTER: return QStringLiteral("center");
-    case MD_ALIGN_RIGHT: return QStringLiteral("right");
-    case MD_ALIGN_LEFT:
-    case MD_ALIGN_DEFAULT:
-    default: return QStringLiteral("left");
-    }
+    if (align == MD_ALIGN_CENTER) return QStringLiteral("center");
+    if (align == MD_ALIGN_RIGHT) return QStringLiteral("right");
+    return QStringLiteral("left");
 }
 
 /**
@@ -278,7 +105,6 @@ struct Md4cCollector {
     bool collectingTopTable = false;
     bool inTableHead = false;
     bool inTableCell = false;
-    bool inTableHeadCell = false;
     int currentTableCol = 0;
     QString currentCellAlign;
     QString cellHtmlBuf;
@@ -327,7 +153,7 @@ struct Md4cCollector {
                 out += QChar(0xFFFD);
             } else {
                 const QString part = QString::fromUtf8(a.text + beg, static_cast<int>(end - beg));
-                out += (st == MD_TEXT_ENTITY) ? decodeBasicEntity(part) : part;
+                out += (st == MD_TEXT_ENTITY) ? decodeHtmlEntity(part) : part;
             }
         }
         return out;
@@ -423,7 +249,7 @@ struct Md4cCollector {
             liStack.clear();
             openSpans.clear();
             pendingBlocks.clear();
-            collectingTopTable = inTableHead = inTableCell = inTableHeadCell = false;
+            collectingTopTable = inTableHead = inTableCell = false;
             currentTableCol = 0;
             cellHtmlBuf.clear();
             tableHeaders.clear();
@@ -475,10 +301,6 @@ struct Md4cCollector {
                 break;
             }
         } else {
-            if (depth == 1 && topKind == QLatin1String("quote") && !quoteFirstChildRecorded) {
-                quoteFirstChildRecorded = true;
-                quoteFirstChildIsParagraph = (type == MD_BLOCK_P);
-            }
             switch (type) {
             case MD_BLOCK_CODE: {
                 closeOpenListParagraph();
@@ -598,7 +420,6 @@ struct Md4cCollector {
                 const QString align = alignToString(td ? td->align : MD_ALIGN_DEFAULT);
                 if (collectingTopTable) {
                     inTableCell = true;
-                    inTableHeadCell = true;
                     currentCellAlign = align;
                     cellHtmlBuf.clear();
                     while (tableAlignments.size() <= currentTableCol) {
@@ -616,7 +437,6 @@ struct Md4cCollector {
                 const QString align = alignToString(td ? td->align : MD_ALIGN_DEFAULT);
                 if (collectingTopTable) {
                     inTableCell = true;
-                    inTableHeadCell = false;
                     currentCellAlign = align;
                     cellHtmlBuf.clear();
                     if (currentTableCol >= tableAlignments.size()) {
@@ -655,7 +475,7 @@ struct Md4cCollector {
                         {QStringLiteral("kind"), QStringLiteral("code")},
                         {QStringLiteral("language"), codeLang.isEmpty() ? QStringLiteral("text") : codeLang},
                         {QStringLiteral("rawCode"), rawCode},
-                        {QStringLiteral("html"), highlightWithTreeSitter(rawCode, codeLang, dark)},
+                        {QStringLiteral("html"), castor::text::highlightSnippetToHtml(rawCode, codeLang, dark)},
                     });
                 }
                 inCodeBlock = false;
@@ -703,10 +523,6 @@ struct Md4cCollector {
             liStack.clear();
             topKind.clear();
         } else {
-            if (depth == 1 && topKind == QLatin1String("quote") && !quoteFirstChildRecorded) {
-                quoteFirstChildRecorded = true;
-                quoteFirstChildIsParagraph = (type == MD_BLOCK_P);
-            }
             switch (type) {
             case MD_BLOCK_CODE:
                 inCodeBlock = false;
@@ -760,7 +576,6 @@ struct Md4cCollector {
                     tableHeaders.append(cellRich);
                     cellHtmlBuf.clear();
                     inTableCell = false;
-                    inTableHeadCell = false;
                     ++currentTableCol;
                 } else if (!collectingTopTable) {
                     htmlBuf += QStringLiteral("</th>");
@@ -869,7 +684,7 @@ struct Md4cCollector {
             else if (type == MD_TEXT_NULLCHAR) imageAlt += QChar(0xFFFD);
             else {
                 const QString s = QString::fromUtf8(text, static_cast<int>(size));
-                imageAlt += (type == MD_TEXT_ENTITY) ? decodeBasicEntity(s) : s;
+                imageAlt += (type == MD_TEXT_ENTITY) ? decodeHtmlEntity(s) : s;
             }
             return 0;
         }
@@ -930,11 +745,6 @@ QString MarkdownRenderer::detectLanguageFromPath(const QString &filePath)
             std::filesystem::path(filePath.toStdWString())));
 }
 
-QString MarkdownRenderer::highlightCodeToHtml(const QString &code, const QString &language, bool dark)
-{
-    return highlightWithTreeSitter(code, language, dark);
-}
-
 QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool dark, const QString &baseDir)
 {
     if (markdown.isEmpty()) return QVariantList{};
@@ -977,7 +787,7 @@ QVariantList MarkdownRenderer::renderSourceCodeBlocks(const QString &filePath, c
             {QStringLiteral("kind"), QStringLiteral("code")},
             {QStringLiteral("language"), lang.isEmpty() ? QStringLiteral("text") : lang},
             {QStringLiteral("rawCode"), clean},
-            {QStringLiteral("html"), highlightWithTreeSitter(clean, lang, dark)},
+            {QStringLiteral("html"), castor::text::highlightSnippetToHtml(clean, lang, dark)},
             {QStringLiteral("fullFile"), true},
         },
     };

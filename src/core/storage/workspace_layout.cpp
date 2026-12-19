@@ -107,13 +107,9 @@ QStringList collectAvailableUiFonts()
         QStringLiteral("DengXian"),
         QStringLiteral("SimHei"),
     };
-    const QStringList installed = QFontDatabase::families();
     for (const QString &cand : candidates) {
-        for (const QString &fam : installed) {
-            if (fam.compare(cand, Qt::CaseInsensitive) == 0 && !result.contains(fam)) {
-                result.append(fam);
-                break;
-            }
+        if (QFontDatabase::hasFamily(cand) && !result.contains(cand)) {
+            result.append(cand);
         }
     }
     return result;
@@ -270,13 +266,8 @@ void WorkspaceLayoutStore::setUiFont(const QString &font)
 QString WorkspaceLayoutStore::resolvedUiFont() const
 {
     const QString wanted = m_uiFont.trimmed();
-    if (!wanted.isEmpty()) {
-        const QStringList installed = QFontDatabase::families();
-        for (const QString &fam : installed) {
-            if (fam.compare(wanted, Qt::CaseInsensitive) == 0) {
-                return fam;
-            }
-        }
+    if (!wanted.isEmpty() && QFontDatabase::hasFamily(wanted)) {
+        return wanted;
     }
     return m_defaultUiFont;
 }

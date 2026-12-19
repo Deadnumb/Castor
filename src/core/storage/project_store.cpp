@@ -671,7 +671,7 @@ void ProjectStore::refreshGitStatus()
 {
     m_gitRefreshScheduled = false;
 
-    if (m_activeProjectPath.isEmpty() || GitClient::resolveGitDir(m_activeProjectPath).isEmpty()) {
+    if (m_activeProjectPath.isEmpty() || !GitClient::isGitRepo(m_activeProjectPath)) {
         clearGitState();
         return;
     }
@@ -687,7 +687,7 @@ void ProjectStore::refreshGitStatus()
 QString ProjectStore::commitAllChanges(const QString &message)
 {
     const QString err = GitClient::commitAllChanges(m_activeProjectPath, message);
-    if (!m_activeProjectPath.isEmpty() && !GitClient::resolveGitDir(m_activeProjectPath).isEmpty()) {
+    if (!m_activeProjectPath.isEmpty() && GitClient::isGitRepo(m_activeProjectPath)) {
         refreshGitStatus();
     }
     return err;
