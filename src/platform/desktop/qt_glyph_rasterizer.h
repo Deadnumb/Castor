@@ -1,6 +1,6 @@
 #pragma once
 
-#include "terminal/glyph_rasterizer.h"
+#include "app/terminal/glyph_rasterizer.h"
 
 #include <QFont>
 #include <QString>

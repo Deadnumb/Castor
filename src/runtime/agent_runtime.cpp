@@ -1,8 +1,8 @@
 #include "agent_runtime.h"
 
-#include "agents/codex_driver.h"
-#include "core/project_store.h"
-#include "core/session_store.h"
+#include "runtime/drivers/codex_driver.h"
+#include "core/storage/project_store.h"
+#include "core/storage/session_store.h"
 
 #include <QDir>
 

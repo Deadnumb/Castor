@@ -4,7 +4,7 @@
 
 #ifdef Q_OS_WIN
 
-#include "terminal/glyph_rasterizer.h"
+#include "app/terminal/glyph_rasterizer.h"
 
 #include <memory>
 

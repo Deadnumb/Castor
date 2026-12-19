@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pty_process.h"
+#include "platform/pty/pty_process.h"
 #include "terminal_buffer.h"
 
 #include <QColor>

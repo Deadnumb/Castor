@@ -4,51 +4,168 @@ set_languages("c++20")
 
 add_rules("mode.release", "mode.debug")
 add_rules("plugin.compile_commands.autoupdate", {outputdir = "."})
-add_requires("md4c")
 
+package("castor_asio")
+    set_kind("library", {headeronly = true})
+    set_homepage("https://think-async.com/Asio/")
+    set_description("Standalone Asio C++20 asynchronous I/O and coroutine library")
+    set_license("BSL-1.0")
+
+    add_urls("https://github.com/chriskohlhoff/asio.git")
+    add_versions("1.36.0", "asio-1-36-0")
+
+    on_install(function (package)
+        os.cp("asio/include/*", package:installdir("include"))
+    end)
+
+    on_test(function (package)
+        assert(package:check_cxxsnippets({test = [[
+            #include <asio.hpp>
+            void test() { asio::io_context io; (void)io; }
+        ]]}, {configs = {languages = "c++20", defines = "ASIO_STANDALONE"}}))
+    end)
+package_end()
+
+package("castor_libgit2")
+    set_homepage("https://libgit2.org/")
+    set_description("In-process C library for native Git repository operations")
+    set_license("GPL-2.0-with-GCC-exception")
+
+    add_urls("https://github.com/libgit2/libgit2.git")
+    add_versions("1.9.1", "v1.9.1")
+
+    if is_plat("windows") then
+        add_syslinks("winhttp", "rpcrt4", "crypt32", "ole32", "ws2_32", "advapi32", "secur32")
+    end
+
+    on_install(function (package)
+        local configs = {
+            "-DBUILD_TESTS=OFF",
+            "-DBUILD_CLI=OFF",
+            "-DBUILD_EXAMPLES=OFF",
+            "-DBUILD_FUZZERS=OFF",
+            "-DBUILD_SHARED_LIBS=OFF",
+            "-DUSE_BUNDLED_ZLIB=ON",
+            "-DREGEX_BACKEND=builtin",
+            "-DUSE_HTTP_PARSER=builtin",
+            "-DUSE_SSH=OFF",
+            "-DUSE_NTLMCLIENT=OFF",
+            "-DUSE_GSSAPI=OFF",
+            "-DUSE_ICONV=OFF",
+            "-DSTATIC_CRT=OFF",
+        }
+        if package:is_plat("windows") then
+            table.insert(configs, "-DUSE_HTTPS=WinHTTP")
+        end
+        import("package.tools.cmake").install(package, configs)
+    end)
+
+    on_test(function (package)
+        assert(package:has_cfuncs("git_libgit2_init", {includes = "git2.h"}))
+    end)
+package_end()
+
+add_requires("xmake::md4c", {alias = "md4c"})
+add_requires("castor_asio 1.36.0")
+add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
+add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
+add_requires("castor_libgit2 1.9.1")
+
+-- Zero-Qt pure C++20 core static library (compile-time enforced boundary).
+target("castor_core")
+    set_kind("static")
+    add_packages("castor_asio", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
+    add_includedirs("src", {public = true})
+    add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+
+    add_files("src/core/protocol/protocol_v2.cpp")
+
+    if is_plat("windows") then
+        add_defines("_WIN32_WINNT=0x0A00", {public = true})
+        add_syslinks("bcrypt", "ws2_32", "mswsock", "advapi32", "kernel32", {public = true})
+    end
+target_end()
+
+-- Zero-Qt pure C++20 headless runtime daemon (castor-runtime).
+target("castor-runtime")
+    set_kind("binary")
+    add_deps("castor_core")
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+    add_files("src/runtime/main.cpp")
+target_end()
+
+-- Zero-Qt thin native CLI client for orchestration and runtime control (castor-cli).
+target("castor-cli")
+    set_kind("binary")
+    add_deps("castor_core")
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+    add_files("src/cli/main.cpp")
+target_end()
+
+-- Zero-Qt C++20 headless unit test binary.
+target("castor_tests")
+    set_kind("binary")
+    set_default(false)
+    add_deps("castor_core")
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+    add_files("tests/cpp/main_tests.cpp")
+target_end()
+
+-- Native memory/FPS/throughput local benchmark harness.
+target("castor_bench")
+    set_kind("binary")
+    set_default(false)
+    add_deps("castor_core")
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+    add_files("tests/bench/castor_bench.cpp")
+target_end()
+
+-- Qt 6 Quick native desktop shell (sole target allowed to link Qt 6 LGPLv3 modules).
 target("castor")
     add_rules("qt.quickapp")
     set_kind("binary")
 
+    add_deps("castor_core")
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtSvg", "QtTest")
     add_packages("md4c")
     add_includedirs("src", "build/deps/libghostty-vt/include")
     add_linkdirs("build/deps/libghostty-vt/lib")
     add_links("ghostty-vt")
 
-    add_files("src/main.cpp")
-    add_files("src/core/syntax_highlighter.h", "src/core/syntax_highlighter.cpp")
-    add_files("src/core/markdown_helpers.h", "src/core/markdown_helpers.cpp")
-    add_files("src/core/markdown_renderer.h", "src/core/markdown_renderer.cpp")
-    add_files("src/core/git_client.h", "src/core/git_client.cpp")
-    add_files("src/core/project_store.h", "src/core/project_store.cpp")
-    add_files("src/core/session_store.h", "src/core/session_store.cpp")
-    add_files("src/core/workspace_layout.h", "src/core/workspace_layout.cpp")
+    add_files("src/app/main.cpp")
+    add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
+    add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
+    add_files("src/app/terminal/glyph_rasterizer.h")
+    add_files("src/app/terminal/terminal_buffer.h", "src/app/terminal/terminal_buffer.cpp")
+    add_files("src/app/terminal/terminal_profile.h", "src/app/terminal/terminal_profile.cpp")
+    add_files("src/app/terminal/terminal_sg_node.h", "src/app/terminal/terminal_sg_node.cpp")
+    add_files("src/app/terminal/terminal_item.h", "src/app/terminal/terminal_item.cpp")
+    add_files("src/core/text/syntax_highlighter.h", "src/core/text/syntax_highlighter.cpp")
+    add_files("src/core/text/markdown_helpers.h", "src/core/text/markdown_helpers.cpp")
+    add_files("src/core/text/markdown_renderer.h", "src/core/text/markdown_renderer.cpp")
+    add_files("src/core/git/git_client.h", "src/core/git/git_client.cpp")
+    add_files("src/core/storage/project_store.h", "src/core/storage/project_store.cpp")
+    add_files("src/core/storage/session_store.h", "src/core/storage/session_store.cpp")
+    add_files("src/core/storage/workspace_layout.h", "src/core/storage/workspace_layout.cpp")
     add_files("src/runtime/agent_runtime.h", "src/runtime/agent_runtime.cpp")
-    add_files("src/platform/win_acrylic.h", "src/platform/win_acrylic.cpp")
-    add_files("src/platform/qt_glyph_rasterizer.h", "src/platform/qt_glyph_rasterizer.cpp")
-    add_files("src/terminal/pty_process.h")
-    add_files("src/terminal/glyph_rasterizer.h")
+    add_files("src/runtime/drivers/codex_driver.h", "src/runtime/drivers/codex_driver.cpp")
+    add_files("src/platform/pty/pty_process.h")
+    add_files("src/platform/desktop/win_acrylic.h", "src/platform/desktop/win_acrylic.cpp")
+    add_files("src/platform/desktop/qt_glyph_rasterizer.h", "src/platform/desktop/qt_glyph_rasterizer.cpp")
     if is_plat("windows") then
-        add_files("src/platform/win_dwrite_rasterizer.h", "src/platform/win_dwrite_rasterizer.cpp")
-        add_files("src/terminal/conpty_process.h", "src/terminal/conpty_process.cpp")
+        add_files("src/platform/desktop/win_dwrite_rasterizer.h", "src/platform/desktop/win_dwrite_rasterizer.cpp")
+        add_files("src/platform/pty/conpty_process.h", "src/platform/pty/conpty_process.cpp")
         add_files("resources/castor.rc")
-        add_syslinks("dwmapi", "dwrite", "psapi", "user32", "gdi32", "kernel32", "ole32")
+        add_syslinks("dwmapi", "dwrite", "psapi", "user32", "gdi32", "kernel32", "ole32", "shell32")
     else
-        add_files("src/terminal/posix_pty_process.cpp")
+        add_files("src/platform/pty/posix_pty_process.cpp")
         if is_plat("linux") then
             add_syslinks("util")
         end
     end
-    add_files("src/terminal/terminal_buffer.h", "src/terminal/terminal_buffer.cpp")
-    add_files("src/terminal/terminal_profile.h", "src/terminal/terminal_profile.cpp")
-    add_files("src/terminal/terminal_sg_node.h", "src/terminal/terminal_sg_node.cpp")
-    add_files("src/terminal/terminal_item.h", "src/terminal/terminal_item.cpp")
-    add_files("src/agents/codex_driver.h", "src/agents/codex_driver.cpp")
-    add_files("src/agents/agent_bridge.h", "src/agents/agent_bridge.cpp")
     add_files("src/testing/debug_server.h", "src/testing/debug_server.cpp")
     add_files("src/testing/self_tests.h", "src/testing/self_tests.cpp")
-    add_files("src/ui/icon_provider.h", "src/ui/icon_provider.cpp")
     add_files("resources/resources.qrc")
 
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
@@ -131,7 +248,7 @@ target("castor")
             local mod_dir = path.join(qml_build_dir, "Castor")
             os.mkdir(mod_dir)
 
-            local term_hdr = path.join(proj_dir, "src", "terminal", "terminal_item.h")
+            local term_hdr = path.join(proj_dir, "src", "app", "terminal", "terminal_item.h")
             local moc_cpp = path.join(mod_dir, "moc_terminal_item.cpp")
             local moc_json = moc_cpp .. ".json"
             local qmltypes = path.join(mod_dir, "castor.qmltypes")
@@ -196,5 +313,16 @@ task("lint")
     }
     on_run(function ()
         os.execv("python", {path.join(os.projectdir(), "tests", "lint_repo.py")})
+    end)
+task_end()
+
+task("bench")
+    set_menu {
+        usage = "xmake bench",
+        description = "Build and run Castor native local performance benchmark harness"
+    }
+    on_run(function ()
+        os.execv("xmake", {"build", "-j", "4", "castor_bench"})
+        os.execv("xmake", {"run", "castor_bench"})
     end)
 task_end()

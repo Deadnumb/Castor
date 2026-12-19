@@ -1,7 +1,7 @@
 #include "project_store.h"
 
-#include "core/git_client.h"
-#include "core/markdown_renderer.h"
+#include "core/git/git_client.h"
+#include "core/text/markdown_renderer.h"
 
 #include <QDateTime>
 #include <QDir>

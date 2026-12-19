@@ -1,8 +1,8 @@
 #include "debug_server.h"
 
-#include "agents/agent_bridge.h"
-#include "platform/win_acrylic.h"
-#include "terminal/terminal_item.h"
+#include "app/bridge/agent_bridge.h"
+#include "platform/desktop/win_acrylic.h"
+#include "app/terminal/terminal_item.h"
 
 #include <QCoreApplication>
 #include <QDir>

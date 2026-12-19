@@ -1,8 +1,8 @@
 #include "agent_bridge.h"
 
-#include "core/markdown_renderer.h"
-#include "core/project_store.h"
-#include "core/session_store.h"
+#include "core/text/markdown_renderer.h"
+#include "core/storage/project_store.h"
+#include "core/storage/session_store.h"
 #include "runtime/agent_runtime.h"
 
 #include <QClipboard>

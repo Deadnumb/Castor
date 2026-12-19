@@ -1,11 +1,11 @@
-#include "agents/agent_bridge.h"
-#include "core/workspace_layout.h"
-#include "platform/win_acrylic.h"
-#include "terminal/terminal_item.h"
-#include "terminal/terminal_profile.h"
+#include "app/bridge/agent_bridge.h"
+#include "core/storage/workspace_layout.h"
+#include "platform/desktop/win_acrylic.h"
+#include "app/terminal/terminal_item.h"
+#include "app/terminal/terminal_profile.h"
 #include "testing/debug_server.h"
 #include "testing/self_tests.h"
-#include "ui/icon_provider.h"
+#include "app/ui/icon_provider.h"
 
 #include <QDir>
 #include <QFile>

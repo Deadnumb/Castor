@@ -1,8 +1,8 @@
 #include "self_tests.h"
 
-#include "agents/codex_driver.h"
-#include "terminal/pty_process.h"
-#include "terminal/terminal_buffer.h"
+#include "runtime/drivers/codex_driver.h"
+#include "platform/pty/pty_process.h"
+#include "app/terminal/terminal_buffer.h"
 
 #include <QDir>
 #include <QEventLoop>

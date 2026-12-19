@@ -1,4 +1,4 @@
-#include "pty_process.h"
+#include "platform/pty/pty_process.h"
 
 #ifndef Q_OS_WIN
 

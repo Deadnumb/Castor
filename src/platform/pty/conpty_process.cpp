@@ -1,4 +1,4 @@
-#include "conpty_process.h"
+#include "platform/pty/conpty_process.h"
 
 #include <QCoreApplication>
 #include <QDir>

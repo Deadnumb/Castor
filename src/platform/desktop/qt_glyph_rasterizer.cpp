@@ -1,7 +1,7 @@
-#include "platform/qt_glyph_rasterizer.h"
+#include "platform/desktop/qt_glyph_rasterizer.h"
 
 #ifdef Q_OS_WIN
-#include "platform/win_dwrite_rasterizer.h"
+#include "platform/desktop/win_dwrite_rasterizer.h"
 #endif
 
 #include <QFontMetricsF>
