@@ -25,6 +25,9 @@
 #ifndef DWMWCP_ROUND
 #define DWMWCP_ROUND 2
 #endif
+#ifndef DWMSBT_NONE
+#define DWMSBT_NONE 1
+#endif
 #ifndef DWMSBT_TRANSIENTWINDOW
 #define DWMSBT_TRANSIENTWINDOW 3
 #endif
@@ -74,27 +77,44 @@ void applyWindowBackdrop(std::uintptr_t nativeHandle, bool darkMode, bool maximi
 
     updateWindowCornerRounding(nativeHandle, maximized);
 
-    if (style == BackdropStyle::Acrylic) {
-        // DWMSBT_TRANSIENTWINDOW (3) selects the Windows 11 DWM Acrylic system backdrop.
-        const DWORD backdropType = DWMSBT_TRANSIENTWINDOW;
-        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
-    }
+    const DWORD backdropType =
+        (style == BackdropStyle::Acrylic) ? DWMSBT_TRANSIENTWINDOW : DWMSBT_NONE;
+    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
 
     updateWindowBorderColor(nativeHandle, darkMode, windowActive, maximized);
 }
 
 void refreshWindowBackdropAndFrame(std::uintptr_t nativeHandle, bool darkMode, bool maximized,
-                                   bool windowActive) {
+                                   bool windowActive, BackdropStyle style, bool rebuildBackdrop) {
     HWND hwnd = reinterpret_cast<HWND>(nativeHandle);
     if (!hwnd || IsIconic(hwnd)) {
         return;
+    }
+
+    if (style == BackdropStyle::Acrylic) {
+        if (rebuildBackdrop) {
+            // Cycle DWM backdrop type so Win11 discards the cached Acrylic surface and ghost border.
+            const DWORD noneType = DWMSBT_NONE;
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &noneType, sizeof(noneType));
+        }
+        const DWORD acrylicType = DWMSBT_TRANSIENTWINDOW;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &acrylicType, sizeof(acrylicType));
+    } else {
+        const DWORD noneType = DWMSBT_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &noneType, sizeof(noneType));
     }
 
     const MARGINS margins = {-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
     updateWindowCornerRounding(nativeHandle, maximized);
     updateWindowBorderColor(nativeHandle, darkMode, windowActive, maximized);
-    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (style == BackdropStyle::Acrylic && rebuildBackdrop) {
+        DwmFlush();
+    }
+    RedrawWindow(hwnd, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 } // namespace castor::platform

@@ -108,9 +108,23 @@ void WindowHost::setDarkMode(bool dark) {
         return;
     }
     m_darkMode = dark;
-    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+    const BackdropStyle style = m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive, style);
     scheduleWindowRepaint();
     emit darkModeChanged();
+}
+
+void WindowHost::setPureAcrylic(bool enabled) {
+    if (m_pureAcrylic == enabled) {
+        return;
+    }
+    m_pureAcrylic = enabled;
+    const BackdropStyle style = m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive, style);
+    refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive, style,
+                                  false);
+    scheduleWindowRepaint();
+    emit pureAcrylicChanged();
 }
 
 void WindowHost::setWindowActiveState(bool active) {

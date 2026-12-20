@@ -579,13 +579,6 @@ void TerminalItem::keyPressEvent(QKeyEvent *ev)
         return;
     }
 
-    // On primary screen at a shell prompt, preserve visible lines in scrollback before Ctrl+L clears.
-    if (ctrl && !shift && !alt && key == Qt::Key_L &&
-        !m_buffer->altScreenActive() && !m_buffer->mouseTrackingEnabled()) {
-        static constexpr char kScrollClear[] = "\x1b[22J";
-        m_buffer->feed(kScrollClear, sizeof(kScrollClear) - 1);
-    }
-
     const QByteArray seq = encodeKeySequence(key, mods, ev->text(), m_buffer->appCursorKeys());
     if (!seq.isEmpty()) {
         sendRawBytes(seq);
