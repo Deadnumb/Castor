@@ -121,7 +121,10 @@ QML_HARDCODED_FONT_RE = re.compile(
     r"""\b(?:font\.family|monoFont|uiFont)\s*:\s*["'][^"']+["']"""
 )
 QML_MAGIC_DURATION_RE = re.compile(r"\bduration\s*:\s*[0-9]+\b")
+QML_MAGIC_BEZIER_RE = re.compile(r"\bbezierCurve\s*:\s*\[")
 QML_RAW_SCROLLBAR_RE = re.compile(r"\bScrollBar\s*\{")
+QML_RAW_POPUP_RE = re.compile(r"(?<![A-Za-z0-9_])Popup\s*\{")
+QML_RAW_TOOLTIP_RE = re.compile(r"(?<![A-Za-z0-9_])ToolTip\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
 
 # Interactive QML click handler check (excluding frameless window move drag handlers)
@@ -1382,11 +1385,26 @@ def lint_repo(root: Path) -> list[str]:
                             f"{rel}:{idx} [qml-no-magic-motion] Hardcoded animation duration outside Theme.qml; "
                             f"use Theme.motion* duration tokens."
                         )
+                    if QML_MAGIC_BEZIER_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-magic-easing] Inline bezierCurve array outside Theme.qml; "
+                            f"use Theme.ease*Curve tokens."
+                        )
                 if not rel.startswith("resources/qml/ui/"):
                     if QML_RAW_SCROLLBAR_RE.search(code):
                         violations.append(
                             f"{rel}:{idx} [qml-no-raw-scrollbar] Raw ScrollBar is banned outside resources/qml/ui/; "
                             f"use CastorScrollBar for consistent overlay scrollbars."
+                        )
+                    if QML_RAW_POPUP_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-raw-popup] Raw Popup is banned outside resources/qml/ui/; "
+                            f"use CastorPopup for unified spring physics and elevation shadow."
+                        )
+                    if QML_RAW_TOOLTIP_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-raw-tooltip] Raw ToolTip is banned outside resources/qml/ui/; "
+                            f"use CastorTooltip or CastorIconButton.tooltipText."
                         )
                     if QML_RAW_SCRIM_RE.search(code):
                         violations.append(

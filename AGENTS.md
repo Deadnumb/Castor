@@ -17,8 +17,8 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | Runtime modules under `src/runtime/` log via `spdlog` (no raw `printf`/`fprintf`/`puts`)                                                                                                           | `xmake lint` (`[no-raw-fprintf-in-runtime]`)                                                                     |
 | No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths                                                                                                              | `xmake lint` (`[banned-api]`)                                                                                    |
 | No `QtQuick.Shapes`, no Emoji UI icons                                                                                                                                                             | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`)                                                            |
-| All QML colors, font families, and animation durations come from `resources/qml/Theme.qml` (compiled from `resources/themes/vercel.css`)                                                             | `xmake lint` (`[theme-tokens-only]`, `[theme-codegen-drift]`, `[qml-no-hardcoded-font]`, `[qml-no-magic-motion]`) |
-| Panels reuse `resources/qml/ui/` primitives (`CastorScrollBar`, `CastorPopup`) and pass Qt 6 `qmllint` (`.qmllint.ini`)                                                                              | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`)                              |
+| All QML colors, font families, animation durations, and easing curves come from `resources/qml/Theme.qml` (compiled from `resources/themes/vercel.css`)                                              | `xmake lint` (`[theme-tokens-only]`, `[theme-codegen-drift]`, `[qml-no-hardcoded-font]`, `[qml-no-magic-motion]`, `[qml-no-magic-easing]`) |
+| Panels reuse `resources/qml/ui/` primitives (`CastorPopup`, `CastorTooltip`, `CastorScrollBar`, `CastorTextField`, `CastorSegmentedControl`) and pass Qt 6 `qmllint` (`.qmllint.ini`)                 | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup]`, `[qml-no-raw-tooltip]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`)          |
 | Interactive QML controls expose `objectName` and `Accessible.name` (or use `resources/qml/ui/`)                                                                                                    | `xmake lint` (`[qml-a11y]`)                                                                                      |
 | No tombstone comments or stage/changelog narration in comments or docs (ZH+EN)                                                                                                                     | `xmake lint` (`[no-tombstones]`)                                                                                 |
 | No internal workflow jargon or opaque shorthand in comments or docs                                                                                                                                | `xmake lint` (`[no-internal-jargon]`)                                                                            |
@@ -46,6 +46,21 @@ Check this table and `xmake.lua` before writing >80 lines of non-domain infrastr
 | Markdown parsing                   | `md4c` (`<md4c.h>`)                                                      |
 | Terminal VT emulation              | `libghostty-vt`                                                          |
 | Desktop UI                         | Qt 6 Quick (LGPLv3 modules only)                                         |
+
+## UI Kit Primitives (`resources/qml/ui/`, Reuse First)
+
+All panels and dialogs must compose these shared controls instead of hand-rolling raw Qt Quick primitives:
+
+| Need | Primitive | Contract |
+| :--- | :--- | :--- |
+| Icon action with keycap tooltip | `CastorIconButton` | Spring press physics + built-in `tooltipText` / `tooltipShortcut` |
+| Labeled button (`surface`/`ghost`/`accent`) | `CastorButton` | Spring press physics + `Theme.accent` monochrome primary |
+| Modal dialog / anchored dropdown | `CastorPopup` | Spring pop-in + `MultiEffect` shadow (0 idle VRAM while closed) |
+| Keycap shortcut tooltip | `CastorTooltip` | Dark pill + auto-split `[Ctrl] + [Key]` keycaps |
+| Single-line search / text input | `CastorTextField` | Leading icon/prefix + clear button + focus border |
+| Sliding pill mode switcher | `CastorSegmentedControl` | Spring-animated elevated thumb (`Chat` / `Terminal`, etc.) |
+| Overlay scrollbar & 1px hairline | `CastorScrollBar`, `CastorDivider` | 5px auto-fade scrollbar; crisp `Theme.border` / `soft` hairline |
+| GPU motion & status primitives | `CastorRingSpinner`, `CastorThinkingShimmer`, `ThemeRevealOverlay` | RHI GLSL 440 shaders (`resources/shaders/*.frag`), zero `QtQuick.Shapes` |
 
 
 ## Engineering Principles

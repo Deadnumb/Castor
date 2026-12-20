@@ -445,8 +445,9 @@ class TestLintRepo(unittest.TestCase):
                 "Rectangle {\n"
                 '    property string monoFont: "Cascadia Mono"\n'
                 "    color: Theme.modalScrim\n"
-                "    Behavior on opacity { NumberAnimation { duration: 150 } }\n"
+                "    Behavior on opacity { NumberAnimation { duration: 150; easing.bezierCurve: [0.1, 0.2, 0.3, 1, 1, 1] } }\n"
                 "    Flickable { ScrollBar.vertical: ScrollBar { width: 6 } }\n"
+                "    Popup { ToolTip { text: 'raw' } }\n"
                 "}\n"
             ),
             "resources/qml/ui/CastorClean.qml": (
@@ -461,7 +462,10 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("Drift.qml:5 [qml-no-hardcoded-font]" in x for x in v), v)
         self.assertTrue(any("Drift.qml:6 [qml-no-raw-popup-backdrop]" in x for x in v), v)
         self.assertTrue(any("Drift.qml:7 [qml-no-magic-motion]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:7 [qml-no-magic-easing]" in x for x in v), v)
         self.assertTrue(any("Drift.qml:8 [qml-no-raw-scrollbar]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:9 [qml-no-raw-popup]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:9 [qml-no-raw-tooltip]" in x for x in v), v)
         self.assertFalse(any("CastorClean.qml" in x for x in v), v)
 
         css_src = (lint_repo.REPO_ROOT / "resources" / "themes" / "vercel.css").read_text(encoding="utf-8")
