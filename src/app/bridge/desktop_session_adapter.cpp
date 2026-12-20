@@ -17,8 +17,9 @@ QString normalizeProviderName(const QString &raw)
     if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
         return QStringLiteral("claude");
     }
-    if (s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
-        return QStringLiteral("gemini");
+    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
+        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
+        return QStringLiteral("antigravity");
     }
     return QStringLiteral("codex");
 }
@@ -28,8 +29,8 @@ QString defaultModelForProvider(const QString &provider)
     if (provider == QLatin1String("claude")) {
         return QStringLiteral("claude code");
     }
-    if (provider == QLatin1String("gemini")) {
-        return QStringLiteral("gemini cli");
+    if (provider == QLatin1String("antigravity")) {
+        return QStringLiteral("antigravity");
     }
     return QStringLiteral("codex app-server");
 }
@@ -207,7 +208,7 @@ void DesktopSessionAdapter::sendUserMessage(const QString &prompt)
     if (m_activeProvider != QLatin1String("codex")) {
         const QString displayName = (m_activeProvider == QLatin1String("claude"))
             ? QStringLiteral("Claude Code")
-            : QStringLiteral("Gemini CLI");
+            : QStringLiteral("Antigravity");
         const QVariantMap noticeMsg{
             {QStringLiteral("kind"), QStringLiteral("turn.assistant.completed")},
             {QStringLiteral("role"), QStringLiteral("assistant")},

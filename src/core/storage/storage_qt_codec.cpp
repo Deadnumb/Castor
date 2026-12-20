@@ -19,8 +19,9 @@ QString inferVendorFromHint(const QString &hint)
     if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
         return QStringLiteral("claude");
     }
-    if (s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
-        return QStringLiteral("gemini");
+    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
+        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
+        return QStringLiteral("antigravity");
     }
     if (s.contains(QLatin1String("openai")) || s.contains(QLatin1String("codex")) || s.contains(QLatin1String("gpt"))) {
         return QStringLiteral("openai");
@@ -44,14 +45,15 @@ QString schemaProviderForSession(const QVariantMap &sess, const QString &fallbac
     const QString p = sess.value(QStringLiteral("provider")).toString().trimmed().toLower();
     if (p == QLatin1String("codex")
         || p == QLatin1String("claude")
-        || p == QLatin1String("gemini")
+        || p == QLatin1String("antigravity")
         || p == QLatin1String("acp")
         || p == QLatin1String("terminal")) {
         return p;
     }
+    if (p == QLatin1String("gemini")) return QStringLiteral("antigravity");
     const QString v = sess.value(QStringLiteral("vendor")).toString().trimmed().toLower();
     if (v == QLatin1String("claude")) return QStringLiteral("claude");
-    if (v == QLatin1String("gemini")) return QStringLiteral("gemini");
+    if (v == QLatin1String("antigravity") || v == QLatin1String("gemini")) return QStringLiteral("antigravity");
     if (v == QLatin1String("openai")) return QStringLiteral("codex");
     return fallback;
 }

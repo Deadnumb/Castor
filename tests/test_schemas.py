@@ -321,10 +321,10 @@ class TestCastorSchemas(unittest.TestCase):
                             "threadId": "thr_abc123",
                         },
                         {
-                            "id": "sess_gemini_01",
+                            "id": "sess_antigravity_01",
                             "title": "Review visual layout",
                             "worktree": "main",
-                            "provider": "gemini",
+                            "provider": "antigravity",
                         },
                     ],
                 },

@@ -19,7 +19,7 @@ CastorPopup {
     readonly property var agentEntries: [
         { id: "claude", name: "Claude Code", subtitle: "Anthropic" },
         { id: "codex", name: "Codex", subtitle: "OpenAI" },
-        { id: "gemini", name: "Gemini CLI", subtitle: "Google" }
+        { id: "antigravity", name: "Antigravity", subtitle: "Google" }
     ]
 
     readonly property var filteredAgents: {

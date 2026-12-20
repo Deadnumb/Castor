@@ -31,8 +31,9 @@ QString inferVendorFromHint(const QString &hint)
     if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
         return QStringLiteral("claude");
     }
-    if (s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
-        return QStringLiteral("gemini");
+    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
+        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
+        return QStringLiteral("antigravity");
     }
     if (s.contains(QLatin1String("openai")) || s.contains(QLatin1String("codex")) || s.contains(QLatin1String("gpt"))) {
         return QStringLiteral("openai");

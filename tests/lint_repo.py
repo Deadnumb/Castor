@@ -193,7 +193,7 @@ DIR_TREE_GLYPH_RE = re.compile(r"[├└]──")
 INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
-            r"\b(?:poteto-mode|Level\s+3\s+cage|pstack|antigravity)\b",
+            r"\b(?:poteto-mode|Level\s+3\s+cage|pstack)\b",
             re.IGNORECASE,
         ),
         "Internal agent-harness/workflow jargon is banned; describe the rule or invariant in plain open-source English.",

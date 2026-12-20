@@ -311,15 +311,15 @@ QtObject {
     // Authentic Vendor Brand Icon Colors (vivid brand identity on neutral Vercel chrome)
     readonly property color vendorOpenAI: dark ? "#F4F4F5" : "#18181B"
     readonly property color vendorClaude: "#D97757"
-    readonly property color vendorGemini: "#3186FF"
+    readonly property color vendorAntigravity: "#3186FF"
 
     function vendorMeta(agentType) {
         const v = String(agentType || "").toLowerCase()
         if (v === "claude" || v === "anthropic") {
             return { icon: "claude", color: vendorClaude }
         }
-        if (v === "gemini" || v === "google") {
-            return { icon: "gemini", color: vendorGemini }
+        if (v === "antigravity" || v === "agy" || v === "gemini" || v === "google") {
+            return { icon: "antigravity", color: vendorAntigravity }
         }
         return { icon: "openai", color: vendorOpenAI }
     }

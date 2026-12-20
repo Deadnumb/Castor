@@ -162,7 +162,7 @@ class TestLintRepo(unittest.TestCase):
             ),
             "tests/helper.py": (
                 '"""Helper script (poteto-mode Level 3 cage)."""\n'
-                "# Run via pstack workflow under antigravity\n"
+                "# Run via pstack workflow harness\n"
                 "x = 1\n"
             ),
             "docs/notes.md": (

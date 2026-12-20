@@ -63,13 +63,14 @@ CastorPopup {
             efforts: ["low", "medium", "high"]
         },
         {
-            id: "gemini",
-            name: "Gemini CLI",
-            icon: "gemini",
+            id: "antigravity",
+            name: "Antigravity",
+            icon: "antigravity",
             preserveColor: true,
             models: [
-                { id: "gemini-2.5-pro", label: "Google / Gemini 2.5 Pro" },
-                { id: "gemini-2.5-flash", label: "Google / Gemini 2.5 Flash" }
+                { id: "gemini-3-pro", label: "Google / Gemini 3 Pro" },
+                { id: "gemini-3-flash", label: "Google / Gemini 3 Flash" },
+                { id: "claude-sonnet-4-6-agy", label: "Anthropic / Claude Sonnet 4.6" }
             ],
             efforts: ["low", "medium", "high"]
         }
