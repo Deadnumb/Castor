@@ -8,6 +8,7 @@ Run directly via `python tests/lint_repo.py` or `xmake lint`.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -149,11 +151,12 @@ INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 # Qt headers are forbidden in headless core, IPC, platform, runtime, and CLI units.
 ZERO_QT_DIR_PREFIXES = (
     "src/core/contracts/",
+    "src/core/json/",
     "src/core/protocol/",
     "src/platform/ipc/",
     "src/platform/process/",
     "src/platform/fs/",
-    "src/runtime/orchestration/",
+    "src/runtime/",
     "src/cli/",
 )
 
@@ -165,11 +168,6 @@ ZERO_QT_FILE_STEMS = {
     "src/core/text/treesitter_highlighter",
     "src/platform/pty/win_conpty_raw",
     "src/platform/win_utf8",
-    "src/runtime/scheduler",
-    "src/runtime/session_registry",
-    "src/runtime/builtin_rpc",
-    "src/runtime/ipc_server",
-    "src/runtime/main",
 }
 
 QT_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:Q[A-Z]|Qt)')
@@ -187,7 +185,6 @@ FILE_SIZE_RATCHET: dict[str, int] = {
     "resources/qml/panels/Sidebar.qml": 820,
     "src/app/terminal/terminal_buffer.cpp": 973,
     "src/app/terminal/terminal_item.cpp": 920,
-    "src/runtime/drivers/codex_driver.cpp": 843,
 }
 
 HANDROLLED_CLI_RE = re.compile(r"\bargv\s*\[\s*[^\]]")
@@ -242,7 +239,6 @@ OS_IFDEF_RATCHET: dict[str, int] = {
     "src/core/storage/runtime_store.cpp": 1,
     "src/core/storage/workspace_layout.cpp": 1,
     "src/core/text/markdown_helpers.cpp": 1,
-    "src/runtime/drivers/codex_driver.cpp": 1,
     "src/runtime/orchestration/child_worker_registry.cpp": 5,
     "src/runtime/orchestration/child_worker_registry.h": 2,
 }
@@ -680,17 +676,29 @@ def _resolve_buf_binary(root: Path) -> Path | None:
     return Path(on_path) if on_path else None
 
 
-def _normalized_file_map(directory: Path) -> dict[str, bytes]:
+def _normalized_hash_map(directory: Path) -> dict[str, str]:
     if not directory.is_dir():
         return {}
-    result: dict[str, bytes] = {}
+    result: dict[str, str] = {}
     for path in sorted(directory.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(directory).as_posix()
-        raw = path.read_bytes()
-        result[rel] = raw.replace(b"\r\n", b"\n")
+        norm = path.read_bytes().replace(b"\r\n", b"\n")
+        result[rel] = hashlib.sha256(norm).hexdigest()
     return result
+
+
+def _contracts_input_digest(root: Path) -> str:
+    h = hashlib.sha256()
+    for cfg in ("buf.yaml", "buf.gen.yaml"):
+        p = root / cfg
+        if p.is_file():
+            h.update(cfg.encode("utf-8") + b"\0")
+            h.update(p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    for rel, digest in sorted(_normalized_hash_map(root / "contracts").items()):
+        h.update(rel.encode("utf-8") + b"=" + digest.encode("ascii") + b"\n")
+    return h.hexdigest()
 
 
 def check_buf_contracts(root: Path) -> list[str]:
@@ -744,36 +752,72 @@ def check_buf_contracts(root: Path) -> list[str]:
 
     gen_dir = root / "gen"
     if (root / "buf.gen.yaml").is_file() and gen_dir.is_dir():
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            gen_res = subprocess.run(
-                [str(buf_bin), "generate", "-o", str(tmp_root)],
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            if gen_res.returncode != 0:
-                detail = (gen_res.stderr or gen_res.stdout).strip()
-                violations.append(f"buf.gen.yaml:1 [buf-codegen-drift] buf generate failed: {detail}")
-            else:
-                expected = _normalized_file_map(tmp_root / "gen")
-                actual = _normalized_file_map(gen_dir)
-                missing = sorted(set(expected) - set(actual))
-                extra = sorted(set(actual) - set(expected))
-                changed = sorted(k for k in set(expected) & set(actual) if expected[k] != actual[k])
-                for rel in missing:
-                    violations.append(
-                        f"gen/{rel}:1 [buf-codegen-drift] Missing generated file; run `buf generate`."
+        input_digest = _contracts_input_digest(root)
+        manifest_path = root / "build" / "deps" / "buf" / "codegen_manifest.json"
+        expected: dict[str, str] | None = None
+
+        if (root / "build").is_dir() and manifest_path.is_file():
+            try:
+                cached = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(cached, dict)
+                    and cached.get("input_digest") == input_digest
+                    and isinstance(cached.get("files"), dict)
+                    and cached["files"]
+                ):
+                    expected = {str(k): str(v) for k, v in cached["files"].items()}
+            except (OSError, json.JSONDecodeError):
+                expected = None
+
+        if expected is None:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                gen_res: subprocess.CompletedProcess[str] | None = None
+                for attempt in range(3):
+                    out_gen = tmp_root / "gen"
+                    if out_gen.exists():
+                        shutil.rmtree(out_gen)
+                    gen_res = subprocess.run(
+                        [str(buf_bin), "generate", "-o", str(tmp_root)],
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
                     )
-                for rel in extra:
-                    violations.append(
-                        f"gen/{rel}:1 [buf-codegen-drift] Unexpected stale generated file; run `buf generate`."
-                    )
-                for rel in changed:
-                    violations.append(
-                        f"gen/{rel}:1 [buf-codegen-drift] Generated file drifted from contracts/; run `buf generate`."
-                    )
+                    if gen_res.returncode == 0:
+                        break
+                    if attempt < 2:
+                        time.sleep(1.5 * (attempt + 1))
+
+                if gen_res is None or gen_res.returncode != 0:
+                    detail = ((gen_res.stderr or gen_res.stdout) if gen_res else "buf generate failed").strip()
+                    violations.append(f"buf.gen.yaml:1 [buf-codegen-drift] buf generate failed: {detail}")
+                else:
+                    expected = _normalized_hash_map(tmp_root / "gen")
+                    if (root / "build").is_dir() and expected:
+                        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                        manifest_path.write_text(
+                            json.dumps({"input_digest": input_digest, "files": expected}, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+
+        if expected is not None:
+            actual = _normalized_hash_map(gen_dir)
+            missing = sorted(set(expected) - set(actual))
+            extra = sorted(set(actual) - set(expected))
+            changed = sorted(k for k in set(expected) & set(actual) if expected[k] != actual[k])
+            for rel in missing:
+                violations.append(
+                    f"gen/{rel}:1 [buf-codegen-drift] Missing generated file; run `buf generate`."
+                )
+            for rel in extra:
+                violations.append(
+                    f"gen/{rel}:1 [buf-codegen-drift] Unexpected stale generated file; run `buf generate`."
+                )
+            for rel in changed:
+                violations.append(
+                    f"gen/{rel}:1 [buf-codegen-drift] Generated file drifted from contracts/; run `buf generate`."
+                )
 
     return violations
 

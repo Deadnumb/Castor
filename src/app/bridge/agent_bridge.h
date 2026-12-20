@@ -8,12 +8,12 @@
 #include <memory>
 #include <thread>
 
-class AgentRuntime;
+class DesktopSessionAdapter;
 class ProjectStore;
 class SessionStore;
 
 /**
- * Thin QML-facing facade over `ProjectStore`, `SessionStore`, and `AgentRuntime`.
+ * Thin QML-facing facade over `ProjectStore`, `SessionStore`, and `DesktopSessionAdapter`.
  *
  * Exposes workspace, file-browser, session, and streaming state to Qt Quick
  * while keeping desktop-only UI dependencies (such as `QClipboard` and theme
@@ -123,7 +123,7 @@ private:
     QString m_dataDir;
     std::unique_ptr<ProjectStore> m_projectStore;
     std::unique_ptr<SessionStore> m_sessionStore;
-    std::unique_ptr<AgentRuntime> m_runtime;
+    std::unique_ptr<DesktopSessionAdapter> m_runtime;
 
     QString m_lastStreamingSessionId;
     bool m_wasStreaming = false;

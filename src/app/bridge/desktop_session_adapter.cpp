@@ -1,10 +1,13 @@
-#include "agent_runtime.h"
+#include "app/bridge/desktop_session_adapter.h"
 
-#include "runtime/drivers/codex_driver.h"
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
+#include "runtime/drivers/codex_driver.h"
 
 #include <QDir>
+#include <QMetaObject>
+#include <QPointer>
+#include <string>
 
 namespace {
 
@@ -31,11 +34,22 @@ QString defaultModelForProvider(const QString &provider)
     return QStringLiteral("codex app-server");
 }
 
+QString fromStdUtf8(const std::string &s)
+{
+    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
+}
+
+std::string toStdUtf8(const QString &s)
+{
+    const QByteArray bytes = s.toUtf8();
+    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
 } // namespace
 
-AgentRuntime::AgentRuntime(ProjectStore *projectStore,
-                           SessionStore *sessionStore,
-                           QObject *parent)
+DesktopSessionAdapter::DesktopSessionAdapter(ProjectStore *projectStore,
+                                             SessionStore *sessionStore,
+                                             QObject *parent)
     : QObject(parent)
     , m_projectStore(projectStore)
     , m_sessionStore(sessionStore)
@@ -44,30 +58,14 @@ AgentRuntime::AgentRuntime(ProjectStore *projectStore,
     wireCodexDriver();
 }
 
-AgentRuntime::~AgentRuntime()
+DesktopSessionAdapter::~DesktopSessionAdapter()
 {
     if (m_codex) {
         m_codex->stop();
     }
 }
 
-QVariantMap AgentRuntime::statusSnapshot() const
-{
-    return QVariantMap{
-        {QStringLiteral("activeProjectId"), m_projectStore ? m_projectStore->activeProjectId() : QString()},
-        {QStringLiteral("activeProjectPath"), activeWorkingDir()},
-        {QStringLiteral("activeSessionId"), m_activeSessionId},
-        {QStringLiteral("activeSessionTitle"), m_activeSessionTitle},
-        {QStringLiteral("activeThreadId"), m_activeThreadId},
-        {QStringLiteral("activeProvider"), m_activeProvider},
-        {QStringLiteral("activeModel"), m_activeModel},
-        {QStringLiteral("sessionLive"), m_sessionLive},
-        {QStringLiteral("streaming"), m_streaming},
-        {QStringLiteral("messageCount"), static_cast<int>(m_messages.size())},
-    };
-}
-
-void AgentRuntime::restoreActiveSession()
+void DesktopSessionAdapter::restoreActiveSession()
 {
     if (!m_projectStore) return;
     const QString savedSessionId = m_projectStore->activeSessionId();
@@ -76,17 +74,16 @@ void AgentRuntime::restoreActiveSession()
     }
 }
 
-void AgentRuntime::setActiveModel(const QString &model)
+void DesktopSessionAdapter::setActiveModel(const QString &model)
 {
     if (m_activeModel == model) return;
     m_activeModel = model;
     emit modelChanged();
 }
 
-bool AgentRuntime::selectSession(const QString &sessionId)
+bool DesktopSessionAdapter::selectSession(const QString &sessionId)
 {
     if (sessionId.isEmpty() || !m_projectStore) return false;
-
     if (!m_projectStore->findSession(sessionId).found) return false;
 
     const QString prevSessionId = m_activeSessionId;
@@ -136,7 +133,7 @@ bool AgentRuntime::selectSession(const QString &sessionId)
     return true;
 }
 
-QString AgentRuntime::startNewTask(const QString &projectId, const QString &provider)
+QString DesktopSessionAdapter::startNewTask(const QString &projectId, const QString &provider)
 {
     if (!m_projectStore) return QString();
 
@@ -173,7 +170,7 @@ QString AgentRuntime::startNewTask(const QString &projectId, const QString &prov
     return info.sessionId;
 }
 
-void AgentRuntime::sendUserMessage(const QString &prompt)
+void DesktopSessionAdapter::sendUserMessage(const QString &prompt)
 {
     const QString clean = prompt.trimmed();
     if (clean.isEmpty()) return;
@@ -220,7 +217,8 @@ void AgentRuntime::sendUserMessage(const QString &prompt)
             {QStringLiteral("projectPath"), cwd},
             {QStringLiteral("provider"), m_activeProvider},
             {QStringLiteral("text"),
-             QStringLiteral("%1 驱动正在接入中。当前可切换 OpenAI Codex 会话，或在终端页签直接运行 CLI。").arg(displayName)},
+             QStringLiteral("%1 驱动正在接入中。当前可切换 OpenAI Codex 会话，或在终端页签直接运行 CLI。")
+                 .arg(displayName)},
         };
         m_messages.append(noticeMsg);
         persistEvent(m_activeSessionId, noticeMsg);
@@ -250,10 +248,10 @@ void AgentRuntime::sendUserMessage(const QString &prompt)
     m_streamingGeneration = m_turnGeneration;
     m_streaming = true;
     emit streamingChanged();
-    m_codex->sendPrompt(cwd, m_activeThreadId, clean);
+    m_codex->sendPrompt(toStdUtf8(cwd), toStdUtf8(m_activeThreadId), toStdUtf8(clean));
 }
 
-void AgentRuntime::stopStreaming()
+void DesktopSessionAdapter::stopStreaming()
 {
     ++m_turnGeneration;
     if (!m_streaming) {
@@ -270,7 +268,7 @@ void AgentRuntime::stopStreaming()
     emit streamingChanged();
 }
 
-QString AgentRuntime::activeWorkingDir() const
+QString DesktopSessionAdapter::activeWorkingDir() const
 {
     if (m_projectStore && !m_projectStore->activeProjectPath().isEmpty()) {
         return m_projectStore->activeProjectPath();
@@ -278,27 +276,24 @@ QString AgentRuntime::activeWorkingDir() const
     return QDir::currentPath();
 }
 
-void AgentRuntime::persistEvent(const QString &sessionId, const QVariantMap &event)
+void DesktopSessionAdapter::persistEvent(const QString &sessionId, const QVariantMap &event)
 {
-    if (sessionId.isEmpty()) return;
-    if (m_sessionStore) {
-        m_sessionStore->appendEvent(sessionId, event);
-    }
-    emit eventEmitted(sessionId, event);
+    if (sessionId.isEmpty() || !m_sessionStore) return;
+    m_sessionStore->appendEvent(sessionId, event);
 }
 
-bool AgentRuntime::isActiveStreamingTurn() const
+bool DesktopSessionAdapter::isActiveStreamingTurn() const
 {
     return m_streaming
         && m_streamingSessionId == m_activeSessionId
         && m_streamingGeneration == m_turnGeneration;
 }
 
-void AgentRuntime::finalizeAssistantTurn(const QString &errorMessage,
-                                         bool forceErrorKind,
-                                         const QString &traceIcon,
-                                         const QString &traceText,
-                                         bool pruneIfEmpty)
+void DesktopSessionAdapter::finalizeAssistantTurn(const QString &errorMessage,
+                                                  bool forceErrorKind,
+                                                  const QString &traceIcon,
+                                                  const QString &traceText,
+                                                  bool pruneIfEmpty)
 {
     if (m_messages.isEmpty()) {
         return;
@@ -356,93 +351,119 @@ void AgentRuntime::finalizeAssistantTurn(const QString &errorMessage,
     persistEvent(m_activeSessionId, last);
 }
 
-void AgentRuntime::wireCodexDriver()
+void DesktopSessionAdapter::wireCodexDriver()
 {
-    connect(m_codex.get(), &CodexDriver::traceUpdated, this,
-            [this](const QString &icon, const QString &text, const QString &ms) {
-                if (!isActiveStreamingTurn()) return;
-                if (!m_messages.isEmpty()) {
-                    QVariantMap last = m_messages.last().toMap();
-                    if (last.value(QStringLiteral("role")).toString() == QLatin1String("assistant")) {
-                        last.insert(QStringLiteral("traceIcon"), icon);
-                        last.insert(QStringLiteral("traceText"), text);
-                        last.insert(QStringLiteral("traceMs"), ms);
-                        m_messages[m_messages.size() - 1] = last;
-                        emit messagesChanged();
-                    }
+    QPointer<DesktopSessionAdapter> self(this);
+
+    m_codex->onTraceUpdated = [self](const std::string &icon,
+                                     const std::string &text,
+                                     const std::string &ms) {
+        if (!self) return;
+        const QString qIcon = fromStdUtf8(icon);
+        const QString qText = fromStdUtf8(text);
+        const QString qMs = fromStdUtf8(ms);
+        QMetaObject::invokeMethod(self, [self, qIcon, qText, qMs]() {
+            if (!self || !self->isActiveStreamingTurn()) return;
+            if (self->m_messages.isEmpty()) return;
+            QVariantMap last = self->m_messages.last().toMap();
+            if (last.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+            last.insert(QStringLiteral("traceIcon"), qIcon);
+            last.insert(QStringLiteral("traceText"), qText);
+            last.insert(QStringLiteral("traceMs"), qMs);
+            self->m_messages[self->m_messages.size() - 1] = last;
+            emit self->messagesChanged();
+        }, Qt::QueuedConnection);
+    };
+
+    m_codex->onThreadOpened = [self](const std::string &threadId, const std::string &modelName) {
+        if (!self) return;
+        const QString qTid = fromStdUtf8(threadId);
+        const QString qModel = fromStdUtf8(modelName);
+        QMetaObject::invokeMethod(self, [self, qTid, qModel]() {
+            if (!self || !self->isActiveStreamingTurn()) return;
+            self->m_activeThreadId = qTid;
+            if (!qModel.isEmpty()) {
+                self->setActiveModel(QStringLiteral("codex · %1").arg(qModel));
+            }
+            self->persistEvent(self->m_activeSessionId, QVariantMap{
+                {QStringLiteral("kind"), QStringLiteral("session.created")},
+                {QStringLiteral("role"), QStringLiteral("system")},
+                {QStringLiteral("text"), QString()},
+                {QStringLiteral("projectPath"), self->activeWorkingDir()},
+                {QStringLiteral("provider"), self->m_activeProvider},
+                {QStringLiteral("threadId"), qTid},
+            });
+        }, Qt::QueuedConnection);
+    };
+
+    m_codex->onDeltaReceived = [self](const std::string &delta) {
+        if (!self) return;
+        const QString qDelta = fromStdUtf8(delta);
+        QMetaObject::invokeMethod(self, [self, qDelta]() {
+            if (!self || !self->isActiveStreamingTurn()) return;
+            if (self->m_messages.isEmpty()) return;
+            QVariantMap last = self->m_messages.last().toMap();
+            if (last.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+            last.insert(QStringLiteral("text"), last.value(QStringLiteral("text")).toString() + qDelta);
+            self->m_messages[self->m_messages.size() - 1] = last;
+            emit self->messagesChanged();
+        }, Qt::QueuedConnection);
+    };
+
+    m_codex->onTurnCompleted = [self](const std::string &, const std::string &errorDetail) {
+        if (!self) return;
+        const QString qErr = fromStdUtf8(errorDetail);
+        QMetaObject::invokeMethod(self, [self, qErr]() {
+            if (!self || !self->isActiveStreamingTurn()) return;
+            self->finalizeAssistantTurn(qErr, !qErr.isEmpty());
+            self->m_streaming = false;
+            self->m_streamingSessionId.clear();
+            emit self->streamingChanged();
+        }, Qt::QueuedConnection);
+    };
+
+    m_codex->onErrorOccurred = [self](const std::string &msg) {
+        if (!self) return;
+        const QString qMsg = fromStdUtf8(msg);
+        QMetaObject::invokeMethod(self, [self, qMsg]() {
+            if (!self || !self->isActiveStreamingTurn()) return;
+            self->finalizeAssistantTurn(qMsg,
+                                        true,
+                                        QStringLiteral("zap"),
+                                        QStringLiteral("codex app-server error"));
+            self->m_streaming = false;
+            self->m_streamingSessionId.clear();
+            emit self->streamingChanged();
+        }, Qt::QueuedConnection);
+    };
+
+    m_codex->onProcessStopped = [self]() {
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self]() {
+            if (!self) return;
+            const QString prevSessionId = !self->m_streamingSessionId.isEmpty()
+                ? self->m_streamingSessionId
+                : self->m_activeSessionId;
+            const bool wasStreaming = self->m_streaming;
+            if (wasStreaming) {
+                if (self->isActiveStreamingTurn()) {
+                    self->finalizeAssistantTurn(QString(), false, QString(), QString(), true);
                 }
-                emit traceEmitted(m_activeSessionId, icon, text, ms);
-            });
+                self->m_streaming = false;
+                self->m_streamingSessionId.clear();
+                emit self->streamingChanged();
+            }
 
-    connect(m_codex.get(), &CodexDriver::threadOpened, this,
-            [this](const QString &threadId, const QString &modelName) {
-                if (!isActiveStreamingTurn()) return;
-                m_activeThreadId = threadId;
-                if (!modelName.isEmpty()) {
-                    setActiveModel(QStringLiteral("codex · %1").arg(modelName));
+            const bool wasLive = self->m_sessionLive;
+            if (wasStreaming || wasLive) {
+                self->m_sessionLive = false;
+                if (self->m_projectStore && !prevSessionId.isEmpty()) {
+                    self->m_projectStore->updateSessionMetadata(prevSessionId, false);
                 }
-                persistEvent(m_activeSessionId, QVariantMap{
-                    {QStringLiteral("kind"), QStringLiteral("session.created")},
-                    {QStringLiteral("role"), QStringLiteral("system")},
-                    {QStringLiteral("text"), QString()},
-                    {QStringLiteral("projectPath"), activeWorkingDir()},
-                    {QStringLiteral("provider"), m_activeProvider},
-                    {QStringLiteral("threadId"), threadId},
-                });
-            });
-
-    connect(m_codex.get(), &CodexDriver::deltaReceived, this, [this](const QString &delta) {
-        if (!isActiveStreamingTurn()) return;
-        if (m_messages.isEmpty()) return;
-        QVariantMap last = m_messages.last().toMap();
-        if (last.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
-        last.insert(QStringLiteral("text"), last.value(QStringLiteral("text")).toString() + delta);
-        m_messages[m_messages.size() - 1] = last;
-        emit messagesChanged();
-        emit deltaEmitted(m_activeSessionId, delta);
-    });
-
-    connect(m_codex.get(), &CodexDriver::turnCompleted, this,
-            [this](const QString &, const QString &errorDetail) {
-                if (!isActiveStreamingTurn()) return;
-                finalizeAssistantTurn(errorDetail, !errorDetail.isEmpty());
-                m_streaming = false;
-                m_streamingSessionId.clear();
-                emit streamingChanged();
-            });
-
-    connect(m_codex.get(), &CodexDriver::errorOccurred, this, [this](const QString &msg) {
-        if (!isActiveStreamingTurn()) return;
-        finalizeAssistantTurn(msg,
-                              true,
-                              QStringLiteral("zap"),
-                              QStringLiteral("codex app-server error"));
-        m_streaming = false;
-        m_streamingSessionId.clear();
-        emit streamingChanged();
-    });
-
-    connect(m_codex.get(), &CodexDriver::processStopped, this, [this]() {
-        const QString prevSessionId = !m_streamingSessionId.isEmpty() ? m_streamingSessionId : m_activeSessionId;
-        const bool wasStreaming = m_streaming;
-        if (wasStreaming) {
-            if (isActiveStreamingTurn()) {
-                finalizeAssistantTurn(QString(), false, QString(), QString(), true);
+                if (wasLive) {
+                    emit self->sessionChanged();
+                }
             }
-            m_streaming = false;
-            m_streamingSessionId.clear();
-            emit streamingChanged();
-        }
-
-        const bool wasLive = m_sessionLive;
-        if (wasStreaming || wasLive) {
-            m_sessionLive = false;
-            if (m_projectStore && !prevSessionId.isEmpty()) {
-                m_projectStore->updateSessionMetadata(prevSessionId, false);
-            }
-            if (wasLive) {
-                emit sessionChanged();
-            }
-        }
-    });
+        }, Qt::QueuedConnection);
+    };
 }

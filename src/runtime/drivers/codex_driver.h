@@ -1,119 +1,142 @@
 #pragma once
 
-#include <QElapsedTimer>
-#include <QHash>
-#include <QJsonObject>
-#include <QList>
-#include <QObject>
-#include <QProcess>
-#include <QSet>
-#include <QString>
-#include <QStringList>
+#include "platform/process/child_process.h"
+
+#include <chrono>
+#include <cstdint>
+#include <deque>
 #include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace castor::codex {
+struct IncomingMessage;
+}
 
 /**
- * Stdio JSON-RPC client driving the local `codex app-server` child process.
+ * Pure C++20 stdio JSON-RPC client driving the local `codex app-server` process.
  *
- * Manages process lifecycle, handshake (`initialize` / `initialized`), thread
- * creation and resumption, turn streaming with bounded delta coalescing, and
- * clean interruption using QtCore exclusively.
+ * Manages process lifecycle via `ChildProcess`, handshake (`initialize` / `initialized`),
+ * thread creation and resumption, streaming with bounded delta coalescing, and
+ * clean turn interruption without depending on Qt or OS headers.
  */
-class CodexDriver : public QObject {
-    Q_OBJECT
-
+class CodexDriver {
 public:
-    explicit CodexDriver(QObject *parent = nullptr);
-    ~CodexDriver() override;
+    using LineWriter = std::function<bool(std::string_view lineWithNewline)>;
 
-    bool isRunning() const;
-    bool isReady() const { return m_initialized; }
-    QString threadId() const { return m_threadId; }
-    QString reportedModel() const { return m_reportedModel; }
+    CodexDriver();
+    explicit CodexDriver(LineWriter customWriter);
+    ~CodexDriver();
 
-    /**
-     * Dispatches @p prompt in @p workingDir, starting the app-server process
-     * and opening or resuming @p resumeThreadId on demand. Passing an empty
-     * @p resumeThreadId opens a fresh thread.
-     */
-    bool ensureStarted(const QString &workingDir);
-    void sendPrompt(const QString &workingDir, const QString &resumeThreadId, const QString &prompt);
+    CodexDriver(const CodexDriver &) = delete;
+    CodexDriver &operator=(const CodexDriver &) = delete;
 
-    /**
-     * Requests server-side interruption of the active turn and drops any
-     * in-flight trailing deltas belonging to that turn.
-     */
+    // Callbacks run without holding internal locks; configure before starting.
+    std::function<void(const std::string &icon,
+                       const std::string &text,
+                       const std::string &elapsedMs)>
+        onTraceUpdated;
+    std::function<void(const std::string &threadId, const std::string &modelName)> onThreadOpened;
+    std::function<void(const std::string &deltaText)> onDeltaReceived;
+    std::function<void(const std::string &finalStatus, const std::string &errorDetail)>
+        onTurnCompleted;
+    std::function<void(const std::string &message)> onErrorOccurred;
+    std::function<void()> onProcessStopped;
+
+    bool isRunning() const noexcept;
+    bool isReady() const;
+    std::string threadId() const;
+    std::string reportedModel() const;
+
+    void setCustomCommand(std::string program, std::vector<std::string> args);
+    bool ensureStarted(const std::string &workingDir);
+    void sendPrompt(const std::string &workingDir,
+                    const std::string &resumeThreadId,
+                    const std::string &prompt);
     void interruptTurn();
-
-    /**
-     * Gracefully terminates the child process without emitting spurious crash
-     * errors for the intentional shutdown.
-     */
     void stop();
+    void feedOutputForTesting(std::string_view chunk);
 
-    /**
-     * Resolves the local `codex` executable. On Windows, npm `.cmd` shims are
-     * statically parsed to invoke `node.exe <script.js>` directly without an
-     * intermediate `cmd.exe` wrapper.
-     */
-    static bool resolveCodexInvocation(QString &outProgram, QStringList &outPrefixArgs);
-
-signals:
-    void traceUpdated(const QString &icon, const QString &text, const QString &elapsedMs);
-    void threadOpened(const QString &threadId, const QString &modelName);
-    void deltaReceived(const QString &deltaText);
-    void turnCompleted(const QString &finalStatus, const QString &errorDetail);
-    void errorOccurred(const QString &message);
-    void processStopped();
-
-private slots:
-    void onStdoutReady();
-    void onStderrReady();
-    void onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
-    void onProcessError(QProcess::ProcessError error);
+    static bool resolveCodexInvocation(std::string &outProgram,
+                                       std::vector<std::string> &outPrefixArgs);
 
 private:
-    using ReplyHandler = std::function<void(const QJsonObject &result, const QJsonObject &error)>;
+    using ReplyHandler = std::function<void(std::string_view resultJson, std::string_view errorJson)>;
 
-    void sendInitialize();
-    void openOrResumeThread(const QString &workDir, const QString &resumeThreadId);
-    void dispatchPendingPrompt();
-    void recordStoppedTurn(const QString &turnId);
-    bool isIgnoredTurnId(const QString &turnId) const;
-    void sendTurnInterrupt(const QString &threadId, const QString &turnId);
-    int sendRequest(const QString &method, const QJsonObject &params, ReplyHandler onReply);
-    void sendNotification(const QString &method, const QJsonObject &params = QJsonObject());
-    void sendJsonLine(const QJsonObject &obj);
-    void handleIncomingLine(const QByteArray &line, QString &coalescedDelta, int &coalescedCount);
-    void flushCoalescedDelta(QString &coalescedDelta, int &coalescedCount);
+    struct OutboundBatch {
+        std::vector<std::string> lines;
+        std::vector<std::function<void()>> events;
+    };
 
-    QProcess m_proc;
-    QByteArray m_stdoutBuf;
-    QByteArray m_stderrTail;
-    QHash<int, ReplyHandler> m_pendingReplies;
+    bool isRunningLocked() const noexcept;
+    std::string elapsedMsLocked() const;
+    void queueTraceLocked(OutboundBatch &batch, std::string icon, std::string text);
+    void queueErrorLocked(OutboundBatch &batch, std::string message);
+    void flushOutbound(OutboundBatch &batch);
+
+    void resetSessionStateLocked(bool clearTurnTracking);
+    void sendInitializeLocked(OutboundBatch &batch);
+    void openOrResumeThreadLocked(const std::string &workDir,
+                                  const std::string &resumeThreadId,
+                                  OutboundBatch &batch);
+    void dispatchPendingPromptLocked(OutboundBatch &batch);
+    void recordStoppedTurnLocked(const std::string &turnId);
+    bool isIgnoredTurnIdLocked(const std::string &turnId) const;
+    void sendTurnInterruptLocked(const std::string &threadId,
+                                 const std::string &turnId,
+                                 OutboundBatch &batch);
+    void refreshPendingInterruptLocked();
+    int nextRequestIdLocked(ReplyHandler onReply);
+
+    void handleStdoutChunk(std::string_view chunk);
+    void handleStderrChunk(std::string_view chunk);
+    void handleProcessExit(int exitCode);
+    void handleParsedMessageLocked(const castor::codex::IncomingMessage &msg,
+                                   std::string &coalescedDelta,
+                                   int &coalescedCount,
+                                   OutboundBatch &batch);
+    void flushCoalescedDeltaLocked(std::string &coalescedDelta,
+                                   int &coalescedCount,
+                                   OutboundBatch &batch);
+
+    castor::platform::ChildProcess m_proc;
+    LineWriter m_customWriter;
+    bool m_useCustomWriter = false;
+    bool m_customRunning = false;
+    std::string m_customProgram;
+    std::vector<std::string> m_customArgs;
+
+    mutable std::mutex m_mutex;
+    std::string m_stdoutBuf;
+    std::string m_stderrTail;
+    std::unordered_map<int, ReplyHandler> m_pendingReplies;
     int m_nextId = 1;
 
     bool m_initialized = false;
     bool m_openingThread = false;
     bool m_stopping = false;
-    bool m_startingProcess = false;
     bool m_interruptPending = false;
     bool m_turnExpected = false;
     bool m_turnReceivedDelta = false;
     bool m_pendingThreadOpen = false;
-    quint64 m_turnEpoch = 0;
-    QList<quint64> m_unidentifiedTurnEpochs;
-    QString m_workingDir;
-    QString m_threadId;
-    QString m_resumeThreadId;
-    QString m_requestedWorkingDir;
-    QString m_requestedResumeThreadId;
-    QString m_pendingWorkingDir;
-    QString m_pendingResumeThreadId;
-    QString m_activeTurnId;
-    QSet<QString> m_stoppedTurnIds;
-    QStringList m_stoppedTurnOrder;
-    QString m_lastTurnError;
-    QString m_reportedModel;
-    QString m_pendingPrompt;
-    QElapsedTimer m_turnClock;
+    std::uint64_t m_turnEpoch = 0;
+    std::deque<std::uint64_t> m_unidentifiedTurnEpochs;
+    std::string m_workingDir;
+    std::string m_threadId;
+    std::string m_resumeThreadId;
+    std::string m_requestedWorkingDir;
+    std::string m_requestedResumeThreadId;
+    std::string m_pendingWorkingDir;
+    std::string m_pendingResumeThreadId;
+    std::string m_activeTurnId;
+    std::unordered_set<std::string> m_stoppedTurnIds;
+    std::deque<std::string> m_stoppedTurnOrder;
+    std::string m_lastTurnError;
+    std::string m_reportedModel;
+    std::string m_pendingPrompt;
+    std::chrono::steady_clock::time_point m_turnStartTime;
 };

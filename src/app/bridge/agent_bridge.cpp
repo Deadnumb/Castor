@@ -1,12 +1,12 @@
 #include "agent_bridge.h"
 
+#include "app/bridge/desktop_session_adapter.h"
 #include "core/protocol/protocol_v2.h"
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
 #include "core/text/markdown_renderer.h"
 #include "platform/ipc/win_pipe_client.h"
 #include "platform/process/process_tree.h"
-#include "runtime/agent_runtime.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -59,14 +59,14 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     , m_dataDir(dataDir)
     , m_projectStore(std::make_unique<ProjectStore>(dataDir))
     , m_sessionStore(std::make_unique<SessionStore>(dataDir))
-    , m_runtime(std::make_unique<AgentRuntime>(m_projectStore.get(), m_sessionStore.get()))
+    , m_runtime(std::make_unique<DesktopSessionAdapter>(m_projectStore.get(), m_sessionStore.get()))
 {
     connect(m_projectStore.get(), &ProjectStore::workspaceChanged, this, &AgentBridge::workspaceChanged);
     connect(m_projectStore.get(), &ProjectStore::projectsChanged, this, &AgentBridge::projectsChanged);
     connect(m_projectStore.get(), &ProjectStore::projectFilesChanged, this, &AgentBridge::projectFilesChanged);
     connect(m_projectStore.get(), &ProjectStore::gitChanged, this, &AgentBridge::gitChanged);
 
-    connect(m_runtime.get(), &AgentRuntime::modelChanged, this, [this]() {
+    connect(m_runtime.get(), &DesktopSessionAdapter::modelChanged, this, [this]() {
         const QString sid = m_runtime->activeSessionId();
         if (!sid.isEmpty()) {
             const QString hint = !m_runtime->activeModel().isEmpty()
@@ -76,8 +76,8 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         }
         emit modelChanged();
     });
-    connect(m_runtime.get(), &AgentRuntime::sessionChanged, this, &AgentBridge::sessionChanged);
-    connect(m_runtime.get(), &AgentRuntime::streamingChanged, this, [this]() {
+    connect(m_runtime.get(), &DesktopSessionAdapter::sessionChanged, this, &AgentBridge::sessionChanged);
+    connect(m_runtime.get(), &DesktopSessionAdapter::streamingChanged, this, [this]() {
         const bool nowStreaming = m_runtime->streaming();
         if (nowStreaming) {
             m_wasStreaming = true;
@@ -111,7 +111,7 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         }
         emit streamingChanged();
     });
-    connect(m_runtime.get(), &AgentRuntime::messagesChanged, this, &AgentBridge::messagesChanged);
+    connect(m_runtime.get(), &DesktopSessionAdapter::messagesChanged, this, &AgentBridge::messagesChanged);
 
     m_projectStore->load();
     m_runtime->restoreActiveSession();

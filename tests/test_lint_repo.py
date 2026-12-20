@@ -208,9 +208,13 @@ class TestLintRepo(unittest.TestCase):
         v = self._run_on_tree({
             "src/cli/main.cpp": '#include <QString>\nint main() { return 0; }\n',
             "src/core/storage/runtime_store.h": '#include <QtCore/QByteArray>\nstruct Store {};\n',
+            "src/runtime/foo.h": '#include <QObject>\nstruct Foo {};\n',
+            "src/runtime/drivers/bar.cpp": '#include <QProcess>\nvoid run() {}\n',
         })
         self.assertTrue(any("src/cli/main.cpp:1 [no-qt-in-core]" in x for x in v), v)
         self.assertTrue(any("src/core/storage/runtime_store.h:1 [no-qt-in-core]" in x for x in v), v)
+        self.assertTrue(any("src/runtime/foo.h:1 [no-qt-in-core]" in x for x in v), v)
+        self.assertTrue(any("src/runtime/drivers/bar.cpp:1 [no-qt-in-core]" in x for x in v), v)
 
     def test_allows_pure_cpp_in_zero_qt_modules_and_qt_in_ui_bridge(self) -> None:
         v = self._run_on_tree({
@@ -387,6 +391,50 @@ class TestLintRepo(unittest.TestCase):
             any(f"{ratchet_rel}:" in x and "[no-os-ifdef-outside-platform]" in x and "ratchet cap" in x for x in v_grow),
             v_grow,
         )
+
+    def test_catches_buf_lint_and_cached_codegen_drift(self) -> None:
+        bad_proto = (
+            'syntax = "proto3";\n'
+            "package badPkg;\n"
+            "message bad_msg { string BadField = 1; }\n"
+        )
+        v_lint = self._run_on_tree({
+            "buf.yaml": "version: v2\nmodules:\n  - path: contracts\nlint:\n  use:\n    - STANDARD\n",
+            "contracts/bad.proto": bad_proto,
+        })
+        self.assertTrue(any("[buf-lint]" in x for x in v_lint), v_lint)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "buf.yaml").write_text(
+                "version: v2\nmodules:\n  - path: contracts\nlint:\n  use:\n    - STANDARD\n",
+                encoding="utf-8",
+            )
+            (root / "buf.gen.yaml").write_text("version: v2\nplugins: []\n", encoding="utf-8")
+            proto_dir = root / "contracts" / "castor" / "v1"
+            proto_dir.mkdir(parents=True)
+            (proto_dir / "ping.proto").write_text(
+                'syntax = "proto3";\npackage castor.v1;\nmessage PingRequest {\n  string ping_id = 1;\n}\n',
+                encoding="utf-8",
+            )
+            gen_file = root / "gen" / "cpp" / "ping.pb.h"
+            gen_file.parent.mkdir(parents=True)
+            gen_file.write_text("// generated\n", encoding="utf-8")
+
+            digest = lint_repo._contracts_input_digest(root)
+            expected = lint_repo._normalized_hash_map(root / "gen")
+            manifest = root / "build" / "deps" / "buf" / "codegen_manifest.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                f'{{"input_digest": "{digest}", "files": {{"cpp/ping.pb.h": "{expected["cpp/ping.pb.h"]}"}}}}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(lint_repo.lint_repo(root), [])
+
+            # Manual edit in gen/ must immediately fail [buf-codegen-drift].
+            gen_file.write_text("// manually edited!\n", encoding="utf-8")
+            v_drift = lint_repo.lint_repo(root)
+            self.assertTrue(any("gen/cpp/ping.pb.h:1 [buf-codegen-drift]" in x for x in v_drift), v_drift)
 
 
 if __name__ == "__main__":

@@ -5,16 +5,18 @@
 #include "app/terminal/terminal_buffer.h"
 
 #include <QDir>
-#include <QEventLoop>
 #include <QFile>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QTextStream>
-#include <QTimer>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace castor::testing {
 
@@ -89,53 +91,65 @@ int runHeadlessTerminalSelfTest()
 
 int runCodexHandshakeSelfTest(const QString &workingDir)
 {
-    QString program;
-    QStringList prefixArgs;
+    std::string program;
+    std::vector<std::string> prefixArgs;
     if (!CodexDriver::resolveCodexInvocation(program, prefixArgs)) {
         std::fprintf(stderr, "FAIL: codex binary not found\n");
         return 1;
     }
 
     CodexDriver driver;
-    QEventLoop loop;
+    std::mutex mu;
+    std::condition_variable cv;
+    bool done = false;
     bool ok = false;
-    QString tid;
-    QString model;
-    QString errMsg;
+    std::string tid;
+    std::string model;
+    std::string errMsg;
 
-    QObject::connect(&driver, &CodexDriver::threadOpened, &loop, [&](const QString &t, const QString &m) {
-        ok = !t.isEmpty();
-        tid = t;
-        model = m;
-        loop.quit();
-    });
-    QObject::connect(&driver, &CodexDriver::errorOccurred, &loop, [&](const QString &e) {
-        errMsg = e;
-        loop.quit();
-    });
+    driver.onThreadOpened = [&](const std::string &t, const std::string &m) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (!done) {
+            ok = !t.empty();
+            tid = t;
+            model = m;
+            done = true;
+            cv.notify_one();
+        }
+    };
+    driver.onErrorOccurred = [&](const std::string &e) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (!done) {
+            errMsg = e;
+            done = true;
+            cv.notify_one();
+        }
+    };
 
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
-        errMsg = QStringLiteral("handshake timed out (12s)");
-        loop.quit();
-    });
-    timeout.start(12000);
-
-    if (driver.ensureStarted(workingDir)) {
-        loop.exec();
+    const QByteArray cwdUtf8 = workingDir.toUtf8();
+    if (driver.ensureStarted(std::string(cwdUtf8.constData(), static_cast<std::size_t>(cwdUtf8.size())))) {
+        std::unique_lock<std::mutex> lock(mu);
+        if (!cv.wait_for(lock, std::chrono::seconds(12), [&]() { return done; })) {
+            errMsg = "handshake timed out (12s)";
+        }
     }
     driver.stop();
+
+    QByteArray joinedPrefix;
+    for (std::size_t i = 0; i < prefixArgs.size(); ++i) {
+        if (i > 0) joinedPrefix += ' ';
+        joinedPrefix += QByteArray(prefixArgs[i].data(), static_cast<qsizetype>(prefixArgs[i].size()));
+    }
 
     QFile out(QDir::temp().filePath(QStringLiteral("castor_codex_handshake.txt")));
     if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         QByteArray report;
         report += "OK=" + QByteArray(ok ? "true" : "false") + "\n";
-        report += "PROGRAM=" + program.toUtf8() + "\n";
-        report += "PREFIX_ARGS=" + prefixArgs.join(QLatin1Char(' ')).toUtf8() + "\n";
-        report += "THREAD_ID=" + tid.toUtf8() + "\n";
-        report += "MODEL=" + model.toUtf8() + "\n";
-        report += "ERROR=" + errMsg.toUtf8() + "\n";
+        report += "PROGRAM=" + QByteArray(program.data(), static_cast<qsizetype>(program.size())) + "\n";
+        report += "PREFIX_ARGS=" + joinedPrefix + "\n";
+        report += "THREAD_ID=" + QByteArray(tid.data(), static_cast<qsizetype>(tid.size())) + "\n";
+        report += "MODEL=" + QByteArray(model.data(), static_cast<qsizetype>(model.size())) + "\n";
+        report += "ERROR=" + QByteArray(errMsg.data(), static_cast<qsizetype>(errMsg.size())) + "\n";
         out.write(report);
     }
 

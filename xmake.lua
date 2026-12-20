@@ -146,13 +146,14 @@ target_end()
 target("castor_json")
     set_kind("static")
     set_languages("c++23")
-    add_packages("glaze")
+    add_packages("glaze", "spdlog")
     add_includedirs("src", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/Zc:preprocessor", "/permissive-", {tools = "cl"})
     add_files(
         "src/core/json/storage_codec.cpp",
         "src/core/json/runtime_codec.cpp",
-        "src/core/json/agent_wire.cpp"
+        "src/core/json/agent_wire.cpp",
+        "src/runtime/drivers/codex_protocol.cpp"
     )
 target_end()
 
@@ -180,6 +181,7 @@ target("castor_core")
         "src/runtime/session_registry.cpp",
         "src/runtime/builtin_rpc.cpp",
         "src/runtime/ipc_server.cpp",
+        "src/runtime/drivers/codex_driver.cpp",
         "src/runtime/orchestration/child_worker_registry.cpp",
         "src/runtime/orchestration/orchestrator.cpp",
         "src/runtime/orchestration/orchestrator_rpc.cpp"
@@ -189,11 +191,13 @@ target("castor_core")
         add_files("src/platform/fs/win_atomic_file.cpp")
         add_files("src/platform/fs/win_mmap_file.cpp")
         add_files("src/platform/fs/win_dir_watcher.cpp")
+        add_files("src/platform/process/win_child_process.cpp")
         add_files("src/platform/process/win_process_info.cpp")
         add_defines("_WIN32_WINNT=0x0A00", {public = true})
         add_syslinks("bcrypt", "ws2_32", "mswsock", "advapi32", "kernel32", {public = true})
     else
         add_files("src/platform/fs/posix_atomic_file.cpp")
+        add_files("src/platform/process/posix_child_process.cpp")
         add_files("src/platform/process/posix_process_info.cpp")
     end
 target_end()
@@ -223,6 +227,7 @@ target("castor_tests")
     add_files(
         "tests/cpp/main_tests.cpp",
         "tests/cpp/test_contracts_arena.cpp",
+        "tests/cpp/test_codex_driver.cpp",
         "tests/cpp/test_runtime_core.cpp",
         "tests/cpp/test_orchestration.cpp",
         "tests/cpp/test_viewer_treesitter.cpp",
@@ -281,6 +286,7 @@ target("castor")
     add_files("src/app/main.cpp")
     add_files("src/app/app_bootstrap.h", "src/app/app_bootstrap.cpp")
     add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
+    add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
     add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")
@@ -297,8 +303,6 @@ target("castor")
     add_files("src/core/storage/session_store.h", "src/core/storage/session_store.cpp")
     add_files("src/core/storage/storage_qt_codec.h", "src/core/storage/storage_qt_codec.cpp")
     add_files("src/core/storage/workspace_layout.h", "src/core/storage/workspace_layout.cpp")
-    add_files("src/runtime/agent_runtime.h", "src/runtime/agent_runtime.cpp")
-    add_files("src/runtime/drivers/codex_driver.h", "src/runtime/drivers/codex_driver.cpp")
     add_files("src/platform/pty/pty_process.h")
     add_files("src/platform/desktop/window_backdrop.h")
     add_files("src/platform/desktop/system_tray.h")

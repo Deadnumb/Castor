@@ -11,6 +11,7 @@
 #include <string>
 
 int runContractsArenaTests();
+int runCodexDriverTests();
 int runOrchestrationTests();
 int runViewerTreeSitterTests();
 int runGlazeStorageTests();
@@ -75,11 +76,12 @@ int main()
     ts_parser_delete(parser);
 
     CASTOR_CHECK(runContractsArenaTests() == 0);
+    CASTOR_CHECK(runCodexDriverTests() == 0);
     CASTOR_CHECK(runRuntimeCoreTests() == 0);
     CASTOR_CHECK(runOrchestrationTests() == 0);
     CASTOR_CHECK(runViewerTreeSitterTests() == 0);
     CASTOR_CHECK(runGlazeStorageTests() == 0);
 
-    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + runtime_core + orchestration + viewer_treesitter + glaze_storage)\n");
+    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + codex_driver + runtime_core + orchestration + viewer_treesitter + glaze_storage)\n");
     return 0;
 }

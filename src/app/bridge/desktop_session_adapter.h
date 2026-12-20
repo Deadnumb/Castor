@@ -12,22 +12,18 @@ class ProjectStore;
 class SessionStore;
 
 /**
- * Headless agent session orchestrator built exclusively on QtCore.
- *
- * Owns the active `CodexDriver` process, thread/session bindings, streaming
- * lifecycle, and transcript event emission while delegating workspace storage
- * to `ProjectStore` and JSONL persistence to `SessionStore`. Its command and
- * signal surface is transport-agnostic so a JSON-RPC socket server can expose
- * it directly without coupling to QtGui or QML.
+ * Desktop view adapter bridging the pure C++20 `CodexDriver` background
+ * callbacks onto the Qt GUI thread while managing active session state,
+ * streaming turn generations, and transcript persistence.
  */
-class AgentRuntime : public QObject {
+class DesktopSessionAdapter : public QObject {
     Q_OBJECT
 
 public:
-    explicit AgentRuntime(ProjectStore *projectStore,
-                          SessionStore *sessionStore,
-                          QObject *parent = nullptr);
-    ~AgentRuntime() override;
+    explicit DesktopSessionAdapter(ProjectStore *projectStore,
+                                   SessionStore *sessionStore,
+                                   QObject *parent = nullptr);
+    ~DesktopSessionAdapter() override;
 
     QString activeModel() const { return m_activeModel; }
     QString activeProvider() const { return m_activeProvider; }
@@ -38,16 +34,7 @@ public:
     bool streaming() const { return m_streaming; }
     QVariantList messages() const { return m_messages; }
 
-    /**
-     * Returns a serializable runtime snapshot suitable for RPC status queries.
-     */
-    QVariantMap statusSnapshot() const;
-
-    /**
-     * Restores the active session recorded in `ProjectStore` after startup load.
-     */
     void restoreActiveSession();
-
     void setActiveModel(const QString &model);
     bool selectSession(const QString &sessionId);
     QString startNewTask(const QString &projectId = QString(), const QString &provider = QString());
@@ -59,14 +46,6 @@ signals:
     void sessionChanged();
     void streamingChanged();
     void messagesChanged();
-
-    // Fine-grained event stream for out-of-process RPC subscribers
-    void eventEmitted(const QString &sessionId, const QVariantMap &event);
-    void deltaEmitted(const QString &sessionId, const QString &delta);
-    void traceEmitted(const QString &sessionId,
-                      const QString &icon,
-                      const QString &text,
-                      const QString &elapsedMs);
 
 private:
     void wireCodexDriver();
