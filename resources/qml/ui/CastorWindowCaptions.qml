@@ -3,21 +3,10 @@ import QtQuick.Layouts
 import Castor 1.0
 
 // Reusable top-right LayoutControls and WindowControls cluster:
-// zoom reset pill (when scaled), single symmetric secondary-sidebar toggle, and native Win11 captions.
+// single symmetric secondary-sidebar toggle and native Win11 captions.
 RowLayout {
     id: captionsRoot
     spacing: 2
-
-    CastorButton {
-        visible: Math.abs(layoutStore.uiScale - 1.0) > 0.01
-        objectName: "btn_topbar_zoom"
-        accessibleName: "Reset Zoom"
-        text: Math.round(layoutStore.uiScale * 100) + "%"
-        variant: "ghost"
-        implicitHeight: Math.round(24 * Theme.uiScale)
-        implicitWidth: Math.round(44 * Theme.uiScale)
-        onClicked: layoutStore.resetZoom()
-    }
 
     CastorIconButton {
         objectName: "btn_toggle_right_sidebar"

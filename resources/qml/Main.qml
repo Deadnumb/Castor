@@ -77,6 +77,23 @@ Window {
         }
     }
 
+    function pickFontFamily(candidates, fallback) {
+        const installed = Qt.fontFamilies()
+        for (let i = 0; i < candidates.length; ++i) {
+            const want = candidates[i].toLowerCase()
+            for (let j = 0; j < installed.length; ++j) {
+                if (installed[j].toLowerCase() === want) return installed[j]
+            }
+        }
+        return fallback
+    }
+
+    function resolvedDefaultUiFont() {
+        return (layoutStore.uiFont && layoutStore.uiFont.length > 0)
+               ? layoutStore.resolvedUiFont
+               : pickFontFamily(Theme.defaultUiFontFamilies, layoutStore.resolvedUiFont)
+    }
+
     function syncSkinState() {
         Theme.skin = layoutStore.skin
         Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
@@ -87,9 +104,11 @@ Window {
         Theme.markdownScale = layoutStore.markdownScale
         Theme.codeScale = layoutStore.codeScale
         Theme.sidebarScale = layoutStore.sidebarScale
-        Theme.uiFont = layoutStore.resolvedUiFont
-        Theme.monoFont = terminalPrefs.fontFamily
-        Theme.codeFont = layoutStore.resolvedCodeFont
+        Theme.uiFont = resolvedDefaultUiFont()
+        // Keep UI monospace decoupled from terminalPrefs.fontFamily so personal terminal fonts never leak into chrome.
+        const defaultMono = pickFontFamily(Theme.defaultMonoFontFamilies, layoutStore.resolvedCodeFont)
+        Theme.monoFont = defaultMono
+        Theme.codeFont = defaultMono
         Theme.windowActive = windowHost.windowActive
         windowHost.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
@@ -484,7 +503,7 @@ Window {
         ignoreUnknownSignals: true
         function onSkinChanged() { mainWindow.syncSkinState() }
         function onTerminalThemeChanged() { mainWindow.syncSkinState() }
-        function onUiFontChanged() { Theme.uiFont = layoutStore.resolvedUiFont }
+        function onUiFontChanged() { Theme.uiFont = mainWindow.resolvedDefaultUiFont() }
         function onUiScaleChanged() {
             Theme.uiScale = layoutStore.uiScale
             mainWindow.schedulePaneSync()
@@ -493,12 +512,6 @@ Window {
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
-    }
-
-    Connections {
-        target: terminalPrefs
-        ignoreUnknownSignals: true
-        function onFontFamilyChanged() { Theme.monoFont = terminalPrefs.fontFamily }
     }
 
     Connections {
@@ -641,7 +654,7 @@ Window {
                 }
             }
 
-            // Pinned top-left cluster: [Logo Castor] tucks away on collapse, leaving [PanelLeft] pinned cleanly.
+            // Pinned top-left cluster: [Logo] tucks away on collapse, leaving [PanelLeft] pinned cleanly.
             CastorBrandChrome {
                 id: leftPinnedCluster
                 z: Theme.zPinnedChrome

@@ -39,8 +39,7 @@ IconAsset resolveAsset(const QString &name) {
     return {QStringLiteral(":/icons/ui/%1.svg").arg(name), true, true, 0.0};
 }
 
-bool renderBundledSvg(const IconAsset &asset, const QColor &tintColor, qreal strokeW,
-                      QImage &outImg) {
+bool renderBundledSvg(const IconAsset &asset, const QColor &tintColor, QImage &outImg) {
     QFile file(asset.qrcPath);
     if (!file.open(QIODevice::ReadOnly)) {
         return false;
@@ -51,9 +50,10 @@ bool renderBundledSvg(const IconAsset &asset, const QColor &tintColor, qreal str
         svgData.replace("currentColor", tintColor.name(QColor::HexRgb).toUtf8());
     }
     if (asset.scaleStroke) {
-        const QByteArray scaledStroke =
-            QStringLiteral("stroke-width=\"%1\"").arg(strokeW * 1.5, 0, 'f', 2).toUtf8();
-        svgData.replace("stroke-width=\"2\"", scaledStroke);
+        // Normalize Lucide default stroke width to 1.5px to pair cleanly with 1px hairlines.
+        const QByteArray normalizedStroke("stroke-width=\"1.5\"");
+        svgData.replace("stroke-width=\"2\"", normalizedStroke);
+        svgData.replace("stroke-width='2'", normalizedStroke);
     }
 
     QSvgRenderer renderer(svgData);
@@ -83,7 +83,7 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size,
                                         const QSize &requestedSize) {
     QString name = id;
     QColor color(0x37, 0x41, 0x51);
-    qreal strokeW = 1.65;
+    qreal strokeW = 1.5;
 
     const qsizetype qPos = id.indexOf(QLatin1Char('?'));
     if (qPos >= 0) {
@@ -131,7 +131,7 @@ QImage CastorIconProvider::requestImage(const QString &id, QSize *size,
     QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
 
-    if (renderBundledSvg(resolveAsset(name), color, strokeW, img)) {
+    if (renderBundledSvg(resolveAsset(name), color, img)) {
         QMutexLocker lock(&m_cacheMutex);
         m_cache.insert(cacheKey, new QImage(img));
     }

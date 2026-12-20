@@ -30,8 +30,11 @@ QtObject {
     readonly property bool terminalDark: terminalTheme !== "follow" || dark
     readonly property var activePalette: dark ? Palette.DARK : Palette.LIGHT
 
-    // Typography families (populated from layoutStore / terminalPrefs at startup)
-    property string uiFont: "Microsoft YaHei UI"
+    // Default sans-serif UI and monospace stacks (decoupled from terminalPrefs.fontFamily).
+    readonly property var defaultUiFontFamilies: ["Geist", "Inter", "Segoe UI", "Microsoft YaHei UI"]
+    readonly property var defaultMonoFontFamilies: ["Geist Mono", "Cascadia Mono", "Consolas"]
+    // Typography families (populated at startup; terminal font stays isolated to TerminalPane).
+    property string uiFont: "Segoe UI"
     property string monoFont: "Cascadia Mono"
     property string codeFont: "Cascadia Mono"
 

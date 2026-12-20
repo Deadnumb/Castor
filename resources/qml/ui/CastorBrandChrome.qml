@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import Castor 1.0
 
-// Pinned top-left brand + primary sidebar toggle cluster.
-// When collapsed, the brand mark and wordmark smoothly tuck away while the toggle stays pinned.
+// Pinned top-left brand mark + primary sidebar toggle cluster.
+// When collapsed, the brand mark smoothly tucks away while the toggle stays pinned.
 RowLayout {
     id: chrome
     property bool collapsed: false
@@ -54,15 +54,6 @@ RowLayout {
                 mipmap: true
                 Accessible.role: Accessible.Graphic
                 Accessible.name: "Castor Logo"
-            }
-
-            Text {
-                text: "Castor"
-                font.family: Theme.uiFont
-                font.pixelSize: Theme.fontMd
-                font.weight: Font.DemiBold
-                color: Theme.textPrimary
-                renderType: Text.NativeRendering
             }
         }
     }
