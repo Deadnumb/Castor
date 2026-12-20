@@ -41,6 +41,10 @@
         <file>qml/panels/CreateWorkspaceDialog.qml</file>
         <file>qml/panels/ModelPickerPopover.qml</file>
         <file>qml/panels/UnsavedChangesDialog.qml</file>
+        <file>qml/panels/ActivityPanelStrip.qml</file>
+        <file>qml/panels/SidebarSessionsPanel.qml</file>
+        <file>qml/panels/SidebarFilesPanel.qml</file>
+        <file>qml/panels/SidebarGitPanel.qml</file>
         <file>qml/panels/Sidebar.qml</file>
         <file>qml/panels/RightSidebar.qml</file>
         <file>qml/panels/TabDragMath.js</file>
