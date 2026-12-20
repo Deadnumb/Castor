@@ -6,7 +6,7 @@ import "../components"
 
 // Reusable cmdk/Raycast-style autocomplete dropdown primitive with non-focus-stealing input flow,
 // dual-direction spring pop-in (downward for form inputs, upward for bottom chat /skill triggers),
-// sliding active highlight pill, substring match emphasis, and keyboard navigation hints.
+// sliding active highlight pill, and substring match emphasis.
 CastorPopup {
     id: menu
     objectName: "castor_autocomplete_menu"
@@ -24,7 +24,6 @@ CastorPopup {
     property string emptyText: "无匹配项"
     property int highlightedIndex: 0
     property int maxVisibleRows: 6
-    property bool showFooterHints: true
     property bool preferAbove: false
     property real anchorGap: Math.round(6 * Theme.uiScale)
 
@@ -35,14 +34,13 @@ CastorPopup {
 
     readonly property int rowHeightPx: Math.round(36 * Theme.uiScale)
     readonly property int headerHeightPx: sectionTitle.length > 0 ? Math.round(28 * Theme.uiScale) : 0
-    readonly property int footerHeightPx: showFooterHints ? Math.round(28 * Theme.uiScale) : 0
     readonly property int listCount: items ? items.length : 0
     readonly property int visibleRowCount: Math.max(1, Math.min(maxVisibleRows, listCount))
     readonly property int listHeightPx: listCount > 0
         ? (visibleRowCount * rowHeightPx + Math.round(8 * Theme.uiScale))
         : Math.round(44 * Theme.uiScale)
-    readonly property int computedHeight: headerHeightPx + listHeightPx + footerHeightPx
-        + (headerHeightPx > 0 ? 1 : 0) + (footerHeightPx > 0 ? 1 : 0)
+    readonly property int computedHeight: headerHeightPx + listHeightPx
+        + (headerHeightPx > 0 ? 1 : 0)
 
     signal itemSelected(var item)
 
@@ -387,60 +385,6 @@ CastorPopup {
                         onEntered: menu.highlightedIndex = rowItem.index
                         onClicked: menu.itemSelected(rowItem.modelData)
                     }
-                }
-            }
-        }
-
-        CastorDivider {
-            visible: menu.showFooterHints
-            Layout.fillWidth: true
-            soft: true
-        }
-
-        // Crisp Raycast/Linear keyboard hint footer
-        Item {
-            visible: menu.showFooterHints
-            Layout.fillWidth: true
-            Layout.preferredHeight: menu.footerHeightPx
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                spacing: Math.round(10 * Theme.uiScale)
-
-                Text {
-                    text: "↑↓ 选择"
-                    font.family: Theme.uiFont
-                    font.pixelSize: Math.max(9, Theme.fontXs - 2)
-                    color: Theme.textMuted
-                    renderType: Text.NativeRendering
-                }
-
-                Text {
-                    text: "Tab 补全"
-                    font.family: Theme.uiFont
-                    font.pixelSize: Math.max(9, Theme.fontXs - 2)
-                    color: Theme.textMuted
-                    renderType: Text.NativeRendering
-                }
-
-                Text {
-                    text: "Enter 确认"
-                    font.family: Theme.uiFont
-                    font.pixelSize: Math.max(9, Theme.fontXs - 2)
-                    color: Theme.textMuted
-                    renderType: Text.NativeRendering
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: "Esc 收起"
-                    font.family: Theme.uiFont
-                    font.pixelSize: Math.max(9, Theme.fontXs - 2)
-                    color: Theme.textMuted
-                    renderType: Text.NativeRendering
                 }
             }
         }

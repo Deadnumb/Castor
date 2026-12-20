@@ -140,6 +140,14 @@ QML_RAW_TOOLTIP_RE = re.compile(r"(?<![A-Za-z0-9_])ToolTip\s*\{")
 QML_RAW_MENU_RE = re.compile(r"(?<![A-Za-z0-9_])Menu\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
 
+# Unsolicited UI helper fluff, onboarding tutorials, and keyboard hint bars in QML
+QML_UI_FLUFF_RE = re.compile(
+    r"(↑↓\s*选择|Tab\s*补全|Enter\s*确认|Esc\s*收起|Enter\s*发送|Shift\+Enter|Ctrl\+Enter\s*提交|"
+    r"聚焦或输入|下拉选择|留空使用|留空将使用|留空自动|按\s*Tab|按\s*Esc|按\s*Enter|点击以|双击以|"
+    r"showFooterHints|\bPress\s+(?:Enter|Esc|Tab)\b|\bClick\s+to\b|\bUse\s+arrows\s+to\b)",
+    re.IGNORECASE,
+)
+
 # Interactive QML click handler check (excluding frameless window move drag handlers)
 MOUSE_AREA_CLICK_RE = re.compile(r"\bonClicked\s*:")
 
@@ -1619,6 +1627,11 @@ def lint_repo(root: Path) -> list[str]:
                 if EMOJI_RE.search(code):
                     violations.append(
                         f"{rel}:{idx} [no-emoji-ui] Emoji glyphs are banned in UI; use monochrome VectorIcon."
+                    )
+                if QML_UI_FLUFF_RE.search(code):
+                    violations.append(
+                        f"{rel}:{idx} [no-ui-fluff] Unsolicited UI helper caption or keyboard tutorial hint is banned; "
+                        f"keep controls self-evident without instructional copy."
                     )
                 for pat, msg in BANNED_STACK_PATTERNS:
                     if pat.search(code):

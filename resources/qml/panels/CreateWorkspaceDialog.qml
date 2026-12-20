@@ -501,7 +501,7 @@ CastorPopup {
                 CastorTextField {
                     id: workspaceNameField; Layout.fillWidth: true
                     inputObjectName: "workspace_name_input"; leadingText: "Aa"
-                    placeholderText: "留空自动命名"; accessibleName: "Workspace Name"
+                    placeholderText: "工作区名称"; accessibleName: "Workspace Name"
                     onAccepted: dialog.submitDialog()
                 }
             }
@@ -541,7 +541,7 @@ CastorPopup {
                         Text {
                             visible: worktreeInput.text.length === 0
                             anchors.fill: parent; verticalAlignment: Text.AlignVCenter
-                            text: "留空使用主目录，输入已有前缀按 Tab 补全，或输入新名称创建"
+                            text: "Worktree"
                             font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; color: Theme.textMuted
                             elide: Text.ElideRight; renderType: Text.NativeRendering
                         }
@@ -638,36 +638,6 @@ CastorPopup {
                             else { worktreeInput.forceActiveFocus(); dialog.openWorktreeMenu() }
                         }
                     }
-                }
-            }
-
-            RowLayout {
-                objectName: "worktree_status_hint"
-                Layout.fillWidth: true; spacing: Math.round(6 * Theme.uiScale)
-
-                VectorIcon { visible: dialog.trimmedWorktree.length > 0; Layout.preferredWidth: Math.round(12 * Theme.uiScale); Layout.preferredHeight: Math.round(12 * Theme.uiScale); name: "branch"; color: dialog.exactWorktree ? Theme.statusGreen : (dialog.matchedWorktree ? Theme.textSecondary : Theme.calloutWarningAccent) }
-
-                Text {
-                    objectName: "worktree_status_text"
-                    Layout.fillWidth: true
-                    text: {
-                        if (dialog.trimmedWorktree.length === 0)
-                            return dialog.nonMainWorktrees.length > 0 ? ("已有 " + dialog.nonMainWorktrees.length + " 个本地 Worktree，聚焦或输入前缀下拉选择") : "留空将使用项目主目录"
-                        if (dialog.exactWorktree) return "将复用已有本地 Worktree: " + dialog.exactWorktree.name
-                        if (dialog.matchedWorktree) return "按 Tab 自动补全并复用: " + dialog.matchedWorktree.name
-                        return "本地不存在，将新建 Worktree: " + dialog.trimmedWorktree
-                    }
-                    font.family: Theme.uiFont; font.pixelSize: Theme.fontXs
-                    font.weight: (dialog.trimmedWorktree.length > 0 && !dialog.matchedWorktree) ? Font.Medium : Font.Normal
-                    color: dialog.exactWorktree ? Theme.statusGreen : (dialog.matchedWorktree ? Theme.textSecondary : (dialog.trimmedWorktree.length > 0 ? Theme.calloutWarningAccent : Theme.textMuted))
-                    elide: Text.ElideRight; renderType: Text.NativeRendering
-                }
-
-                Rectangle {
-                    visible: Boolean(dialog.matchedWorktree && !dialog.exactWorktree)
-                    implicitHeight: Math.round(18 * Theme.uiScale); implicitWidth: tabKeyLabel.implicitWidth + Math.round(10 * Theme.uiScale)
-                    radius: Theme.radiusSm; color: Theme.centerSubtleBg; border.width: 1; border.color: Theme.borderStrong
-                    Text { id: tabKeyLabel; anchors.centerIn: parent; text: "Tab"; font.family: Theme.monoFont; font.pixelSize: Math.max(9, Theme.fontXs - 1); color: Theme.textSecondary; renderType: Text.NativeRendering }
                 }
             }
 

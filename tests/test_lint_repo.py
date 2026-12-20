@@ -650,6 +650,23 @@ class TestLintRepo(unittest.TestCase):
             v_sub,
         )
 
+    def test_catches_qml_ui_fluff(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/panels/Fluffy.qml": (
+                'import QtQuick\n'
+                'Item {\n'
+                '    Text { text: "已有 2 个本地 Worktree，聚焦或输入前缀下拉选择" }\n'
+                '    Text { text: "↑↓ 选择 Tab 补全 Enter 确认 Esc 收起" }\n'
+                '    Text { text: "向 Agent 下达任务… Enter 发送 · Shift+Enter 换行" }\n'
+                '    Text { text: "Press Enter to submit" }\n'
+                '}\n'
+            ),
+        })
+        self.assertTrue(any("Fluffy.qml:3 [no-ui-fluff]" in x for x in v), v)
+        self.assertTrue(any("Fluffy.qml:4 [no-ui-fluff]" in x for x in v), v)
+        self.assertTrue(any("Fluffy.qml:5 [no-ui-fluff]" in x for x in v), v)
+        self.assertTrue(any("Fluffy.qml:6 [no-ui-fluff]" in x for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

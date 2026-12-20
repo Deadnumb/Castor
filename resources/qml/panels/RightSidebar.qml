@@ -328,7 +328,7 @@ Rectangle {
                             objectName: "git_commit_input"
                             Accessible.role: Accessible.EditableText
                             Accessible.name: "Commit Message"
-                            placeholderText: "消息（Ctrl+Enter 提交）"
+                            placeholderText: "提交说明"
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
                             font.family: Theme.uiFont

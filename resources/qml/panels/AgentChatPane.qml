@@ -215,7 +215,7 @@ Rectangle {
                             objectName: "chat_input"
                             Accessible.role: Accessible.EditableText
                             Accessible.name: "Chat Input"
-                            placeholderText: "向 Agent 下达任务…  Enter 发送 · Shift+Enter 换行"
+                            placeholderText: "向 Agent 下达任务…"
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
                             font.family: Theme.uiFont
