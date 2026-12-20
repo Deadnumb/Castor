@@ -15,6 +15,8 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -143,20 +145,167 @@ QString normalizeCursorShape(const QString &raw)
     return QStringLiteral("bar");
 }
 
+bool isUsableExecutableFile(const QString &path)
+{
+    if (path.isEmpty()) return false;
+    const QFileInfo fi(path);
+    return fi.exists() && !fi.isDir();
+}
+
+QString findPwshExecutable()
+{
+    const QString onPath = QStandardPaths::findExecutable(QStringLiteral("pwsh"));
+    if (!onPath.isEmpty()) {
+        return QDir::toNativeSeparators(onPath);
+    }
+    const QString programFiles = qEnvironmentVariable("ProgramFiles");
+    const QString programFilesX86 = qEnvironmentVariable("ProgramFiles(x86)");
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    const QStringList candidates = {
+        programFiles.isEmpty() ? QString() : QDir(programFiles).filePath(QStringLiteral("PowerShell/7/pwsh.exe")),
+        programFilesX86.isEmpty() ? QString() : QDir(programFilesX86).filePath(QStringLiteral("PowerShell/7/pwsh.exe")),
+        localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("Microsoft/WindowsApps/pwsh.exe")),
+    };
+    for (const QString &cand : candidates) {
+        if (isUsableExecutableFile(cand)) {
+            return QDir::toNativeSeparators(cand);
+        }
+    }
+    return QString();
+}
+
+std::vector<std::pair<int, int>> splitCommandSpans(const QString &cmd)
+{
+    std::vector<std::pair<int, int>> spans;
+    const int n = cmd.size();
+    int i = 0;
+    while (i < n) {
+        while (i < n && cmd[i].isSpace()) ++i;
+        if (i >= n) break;
+        const int start = i;
+        bool inQuotes = false;
+        while (i < n) {
+            if (cmd[i] == QLatin1Char('"')) {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && cmd[i].isSpace()) {
+                break;
+            }
+            ++i;
+        }
+        spans.emplace_back(start, i);
+    }
+    return spans;
+}
+
+QString commandExecutableBaseName(const QString &firstToken)
+{
+    QString clean = firstToken;
+    clean.remove(QLatin1Char('"'));
+    clean.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const int slash = clean.lastIndexOf(QLatin1Char('/'));
+    return (slash >= 0 ? clean.mid(slash + 1) : clean).toLower();
+}
+
+bool isPowerShellExeName(const QString &base)
+{
+    return base == QLatin1String("pwsh") || base == QLatin1String("pwsh.exe") ||
+           base == QLatin1String("powershell") || base == QLatin1String("powershell.exe");
+}
+
+bool isWindowsPowerShellExeName(const QString &base)
+{
+    return base == QLatin1String("powershell") || base == QLatin1String("powershell.exe");
+}
+
+bool isInteractivePowerShellCommand(const QString &cmd, const std::vector<std::pair<int, int>> &spans)
+{
+    if (spans.empty()) return false;
+    const QString exe = commandExecutableBaseName(cmd.mid(spans[0].first, spans[0].second - spans[0].first));
+    if (!isPowerShellExeName(exe)) return false;
+    for (std::size_t i = 1; i < spans.size(); ++i) {
+        const QString tok = cmd.mid(spans[i].first, spans[i].second - spans[i].first).toLower();
+        if (tok == QLatin1String("-command") || tok == QLatin1String("-c") ||
+            tok == QLatin1String("-file") || tok == QLatin1String("-f") ||
+            tok == QLatin1String("-encodedcommand") || tok == QLatin1String("-ec") ||
+            tok == QLatin1String("-e")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString stripNoProfileFlag(const QString &cmd)
+{
+    const auto spans = splitCommandSpans(cmd);
+    if (spans.size() < 2 || !isInteractivePowerShellCommand(cmd, spans)) {
+        return cmd;
+    }
+    bool hasNoProfile = false;
+    for (std::size_t i = 1; i < spans.size(); ++i) {
+        const QString tok = cmd.mid(spans[i].first, spans[i].second - spans[i].first).toLower();
+        if (tok == QLatin1String("-noprofile") || tok == QLatin1String("-nop")) {
+            hasNoProfile = true;
+            break;
+        }
+    }
+    if (!hasNoProfile) return cmd;
+
+    QStringList kept;
+    kept.reserve(static_cast<qsizetype>(spans.size()));
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const QString tok = cmd.mid(spans[i].first, spans[i].second - spans[i].first);
+        if (i > 0) {
+            const QString lower = tok.toLower();
+            if (lower == QLatin1String("-noprofile") || lower == QLatin1String("-nop")) {
+                continue;
+            }
+        }
+        kept.append(tok);
+    }
+    return kept.join(QLatin1Char(' '));
+}
+
 QString resolveShellFromProfileObj(const nlohmann::json &prof)
 {
     const QString source = jsonString(prof, "source");
     const QString cmd = jsonString(prof, "commandline").trimmed();
     const QString name = jsonString(prof, "name");
+    const QString pwshPath = findPwshExecutable();
 
     if (source.compare(QStringLiteral("Windows.Terminal.PowershellCore"), Qt::CaseInsensitive) == 0 ||
         name.contains(QStringLiteral("PowerShell 7"), Qt::CaseInsensitive)) {
-        const QString pwsh = QStandardPaths::findExecutable(QStringLiteral("pwsh"));
-        if (!pwsh.isEmpty()) {
-            return QStringLiteral("\"%1\" -NoLogo").arg(QDir::toNativeSeparators(pwsh));
+        if (!pwshPath.isEmpty()) {
+            return QStringLiteral("\"%1\" -NoLogo").arg(pwshPath);
         }
     }
     if (!cmd.isEmpty()) {
+        const auto spans = splitCommandSpans(cmd);
+        if (!spans.empty() && isInteractivePowerShellCommand(cmd, spans)) {
+            const QString firstTok = cmd.mid(spans[0].first, spans[0].second - spans[0].first);
+            const QString exe = commandExecutableBaseName(firstTok);
+            bool hasCustomArgs = false;
+            for (std::size_t i = 1; i < spans.size(); ++i) {
+                const QString lower = cmd.mid(spans[i].first, spans[i].second - spans[i].first).toLower();
+                if (lower != QLatin1String("-nologo") &&
+                    lower != QLatin1String("-noprofile") &&
+                    lower != QLatin1String("-nop")) {
+                    hasCustomArgs = true;
+                    break;
+                }
+            }
+            // Prefer PowerShell 7 over plain Windows PowerShell 5.1 when no custom arguments override it.
+            if (isWindowsPowerShellExeName(exe) && !hasCustomArgs && !pwshPath.isEmpty()) {
+                return QStringLiteral("\"%1\" -NoLogo").arg(pwshPath);
+            }
+            const QString cleaned = stripNoProfileFlag(cmd);
+            // Expand bare pwsh(.exe) to the discovered full path so CreateProcessW finds it even with stale parent PATH.
+            if ((exe == QLatin1String("pwsh") || exe == QLatin1String("pwsh.exe")) &&
+                !firstTok.contains(QLatin1Char('\\')) && !firstTok.contains(QLatin1Char('/')) &&
+                !pwshPath.isEmpty()) {
+                return QStringLiteral("\"%1\"%2").arg(pwshPath, cleaned.mid(firstTok.size()));
+            }
+            return cleaned;
+        }
         return cmd;
     }
     return QString();
@@ -350,6 +499,12 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
             break;
         }
     }
+    if (data.shellCommand.isEmpty()) {
+        const QString pwshPath = findPwshExecutable();
+        if (!pwshPath.isEmpty()) {
+            data.shellCommand = QStringLiteral("\"%1\" -NoLogo").arg(pwshPath);
+        }
+    }
 #endif
 
     data.fontFamily = resolveInstalledMonoFamily(data.fontFamily);
@@ -406,7 +561,7 @@ void TerminalProfile::loadOverrides()
         m_data.cursorShape = normalizeCursorShape(QString::fromStdString(*doc.cursorShape));
     }
     if (doc.shellCommand.has_value()) {
-        m_data.shellCommand = QString::fromStdString(*doc.shellCommand);
+        m_data.shellCommand = stripNoProfileFlag(QString::fromStdString(*doc.shellCommand));
     }
     m_data.source = QStringLiteral("user-override");
 }

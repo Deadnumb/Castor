@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <map>
 #include <random>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -109,15 +111,117 @@ std::wstring systemDirectoryPath()
     }
 }
 
-std::wstring findOnPath(const wchar_t *name)
-{
-    const DWORD pathLen = GetEnvironmentVariableW(L"PATH", nullptr, 0);
-    if (pathLen == 0) return {};
-    std::wstring pathEnv(pathLen, L'\0');
-    const DWORD written = GetEnvironmentVariableW(L"PATH", pathEnv.data(), pathLen);
-    if (written == 0) return {};
-    pathEnv.resize(written);
+using EnvMap = std::map<std::wstring, std::pair<std::wstring, std::wstring>>;
+using CreateEnvironmentBlockFn = BOOL(WINAPI *)(LPVOID *, HANDLE, BOOL);
+using DestroyEnvironmentBlockFn = BOOL(WINAPI *)(LPVOID);
 
+std::wstring trimWide(std::wstring_view s)
+{
+    while (!s.empty() && std::iswspace(s.front())) s.remove_prefix(1);
+    while (!s.empty() && std::iswspace(s.back())) s.remove_suffix(1);
+    return std::wstring(s);
+}
+
+std::wstring normalizePathSegmentKey(std::wstring_view segment)
+{
+    std::wstring s = trimWide(segment);
+    if (s.size() >= 2 && s.front() == L'"' && s.back() == L'"') {
+        s = trimWide(std::wstring_view(s).substr(1, s.size() - 2));
+    }
+    for (wchar_t &ch : s) if (ch == L'/') ch = L'\\';
+    while (s.size() > 1 && s.back() == L'\\') {
+        if (s.size() == 3 && std::iswalpha(s[0]) && s[1] == L':') break;
+        s.pop_back();
+    }
+    return toUpperInvariant(s);
+}
+
+std::wstring mergeSemicolonList(const std::wstring &primary, const std::wstring &secondary)
+{
+    std::unordered_set<std::wstring> seen;
+    std::wstring out;
+    auto appendAll = [&](std::wstring_view list) {
+        std::size_t start = 0;
+        while (start <= list.size()) {
+            const std::size_t semi = list.find(L';', start);
+            const std::size_t end = (semi == std::wstring_view::npos) ? list.size() : semi;
+            const std::wstring trimmed = trimWide(list.substr(start, end - start));
+            if (!trimmed.empty()) {
+                const std::wstring key = normalizePathSegmentKey(trimmed);
+                if (!key.empty() && seen.insert(key).second) {
+                    if (!out.empty()) out.push_back(L';');
+                    out.append(trimmed);
+                }
+            }
+            if (semi == std::wstring_view::npos) break;
+            start = semi + 1;
+        }
+    };
+    // Prepend fresh registry segments, then append unique process segments.
+    appendAll(primary);
+    appendAll(secondary);
+    return out;
+}
+
+void parseEnvBlock(const wchar_t *envStrings, EnvMap &out)
+{
+    if (!envStrings) return;
+    for (const wchar_t *p = envStrings; *p != L'\0';) {
+        std::wstring entry(p);
+        p += entry.size() + 1;
+        const std::size_t eq = entry.find(L'=');
+        if (eq == std::wstring::npos || eq == 0) continue;
+        std::wstring key = entry.substr(0, eq);
+        out[toUpperInvariant(key)] = {std::move(key), entry.substr(eq + 1)};
+    }
+}
+
+void loadFreshRegistryEnv(EnvMap &out)
+{
+    HANDLE hToken = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &hToken)) return;
+    if (HMODULE userenv = LoadLibraryW(L"userenv.dll")) {
+        auto createFn = reinterpret_cast<CreateEnvironmentBlockFn>(
+            GetProcAddress(userenv, "CreateEnvironmentBlock"));
+        auto destroyFn = reinterpret_cast<DestroyEnvironmentBlockFn>(
+            GetProcAddress(userenv, "DestroyEnvironmentBlock"));
+        if (createFn && destroyFn) {
+            LPVOID freshEnv = nullptr;
+            // bInherit=FALSE fetches the fresh registry-merged Machine + User block.
+            if (createFn(&freshEnv, hToken, FALSE) && freshEnv) {
+                parseEnvBlock(static_cast<const wchar_t *>(freshEnv), out);
+                destroyFn(freshEnv);
+            }
+        }
+        FreeLibrary(userenv);
+    }
+    CloseHandle(hToken);
+}
+
+std::wstring lookupEnvValue(const EnvMap &env, const wchar_t *upperName)
+{
+    if (const auto it = env.find(upperName); it != env.end() && !it->second.second.empty()) {
+        return it->second.second;
+    }
+    const DWORD needed = GetEnvironmentVariableW(upperName, nullptr, 0);
+    if (needed == 0) return {};
+    std::wstring buf(needed, L'\0');
+    const DWORD written = GetEnvironmentVariableW(upperName, buf.data(), needed);
+    if (written == 0) return {};
+    buf.resize(written);
+    return buf;
+}
+
+bool isExistingFile(const std::wstring &path)
+{
+    if (path.empty()) return false;
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+std::wstring findOnPath(const wchar_t *name, const std::wstring &pathEnv)
+{
+    if (pathEnv.empty()) return {};
     const DWORD needed = SearchPathW(pathEnv.c_str(), name, nullptr, 0, nullptr, nullptr);
     if (needed == 0) return {};
     std::wstring buf(needed, L'\0');
@@ -127,25 +231,91 @@ std::wstring findOnPath(const wchar_t *name)
     return buf;
 }
 
-std::wstring resolveDefaultShell(const std::string &requested)
+std::wstring findPwshExecutable(const EnvMap &env)
+{
+    if (const std::wstring onPath = findOnPath(L"pwsh.exe", lookupEnvValue(env, L"PATH")); !onPath.empty()) {
+        return onPath;
+    }
+    const std::pair<const wchar_t *, const wchar_t *> kCandidates[] = {
+        {L"PROGRAMFILES", L"PowerShell\\7\\pwsh.exe"},
+        {L"PROGRAMFILES(X86)", L"PowerShell\\7\\pwsh.exe"},
+        {L"LOCALAPPDATA", L"Microsoft\\WindowsApps\\pwsh.exe"},
+    };
+    for (const auto &entry : kCandidates) {
+        const std::wstring base = lookupEnvValue(env, entry.first);
+        if (base.empty()) continue;
+        const std::wstring cand = (std::filesystem::path(base) / entry.second).wstring();
+        if (isExistingFile(cand)) return cand;
+    }
+    return {};
+}
+
+std::wstring stripNoProfileForInteractivePowerShell(const std::wstring &cmd)
+{
+    std::vector<std::wstring_view> tokens;
+    for (std::size_t i = 0, n = cmd.size(); i < n;) {
+        while (i < n && std::iswspace(cmd[i])) ++i;
+        if (i >= n) break;
+        const std::size_t start = i;
+        bool inQuotes = false;
+        while (i < n && (inQuotes || !std::iswspace(cmd[i]))) {
+            if (cmd[i] == L'"') inQuotes = !inQuotes;
+            ++i;
+        }
+        tokens.emplace_back(cmd.data() + start, i - start);
+    }
+    if (tokens.size() < 2) return cmd;
+
+    std::wstring exeRaw;
+    for (wchar_t ch : tokens[0]) if (ch != L'"') exeRaw.push_back(ch);
+    const std::wstring exeName = toUpperInvariant(std::filesystem::path(exeRaw).filename().wstring());
+    if (exeName != L"PWSH" && exeName != L"PWSH.EXE" &&
+        exeName != L"POWERSHELL" && exeName != L"POWERSHELL.EXE") {
+        return cmd;
+    }
+
+    bool hasNoProfile = false;
+    for (std::size_t i = 1; i < tokens.size(); ++i) {
+        const std::wstring tok = toUpperInvariant(tokens[i]);
+        if (tok == L"-COMMAND" || tok == L"-C" || tok == L"-FILE" || tok == L"-F" ||
+            tok == L"-ENCODEDCOMMAND" || tok == L"-EC" || tok == L"-E") {
+            return cmd;
+        }
+        if (tok == L"-NOPROFILE" || tok == L"-NOP") hasNoProfile = true;
+    }
+    if (!hasNoProfile) return cmd;
+
+    std::wstring out;
+    out.reserve(cmd.size());
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (i > 0) {
+            const std::wstring upperTok = toUpperInvariant(tokens[i]);
+            if (upperTok == L"-NOPROFILE" || upperTok == L"-NOP") continue;
+        }
+        if (!out.empty()) out.push_back(L' ');
+        out.append(tokens[i]);
+    }
+    return out;
+}
+
+std::wstring resolveDefaultShell(const std::string &requested, const EnvMap &env)
 {
     if (requested.find_first_not_of(" \t\r\n") != std::string::npos) {
-        return utf8ToWide(requested);
+        return stripNoProfileForInteractivePowerShell(utf8ToWide(requested));
     }
-    const std::wstring pwsh = findOnPath(L"pwsh.exe");
+    const std::wstring pwsh = findPwshExecutable(env);
     if (!pwsh.empty()) {
         return L"\"" + pwsh + L"\" -NoLogo";
     }
-    const std::wstring powershell = findOnPath(L"powershell.exe");
+    const std::wstring powershell = findOnPath(L"powershell.exe", lookupEnvValue(env, L"PATH"));
     if (!powershell.empty()) {
         return L"\"" + powershell + L"\" -NoLogo";
     }
     const std::wstring sysDir = systemDirectoryPath();
     if (!sysDir.empty()) {
-        std::error_code ec;
         const std::filesystem::path sysPs =
             std::filesystem::path(sysDir) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
-        if (std::filesystem::exists(sysPs, ec) && !ec) {
+        if (isExistingFile(sysPs.wstring())) {
             return L"\"" + sysPs.wstring() + L"\" -NoLogo";
         }
         const std::filesystem::path sysCmd = std::filesystem::path(sysDir) / L"cmd.exe";
@@ -181,21 +351,30 @@ std::wstring generateUuidV4Wide()
     return out;
 }
 
-std::vector<wchar_t> buildChildEnvBlock(const WinConPtyRaw::EnvList &extraEnv)
+EnvMap buildMergedChildEnv(const WinConPtyRaw::EnvList &extraEnv)
 {
-    std::map<std::wstring, std::pair<std::wstring, std::wstring>> merged;
+    EnvMap merged;
     if (LPWCH envStrings = GetEnvironmentStringsW()) {
-        const wchar_t *p = envStrings;
-        while (*p != L'\0') {
-            std::wstring entry(p);
-            p += entry.size() + 1;
-            const std::size_t eq = entry.find(L'=');
-            if (eq == std::wstring::npos || eq == 0) continue;
-            std::wstring key = entry.substr(0, eq);
-            std::wstring val = entry.substr(eq + 1);
-            merged[toUpperInvariant(key)] = {std::move(key), std::move(val)};
-        }
+        parseEnvBlock(envStrings, merged);
         FreeEnvironmentStringsW(envStrings);
+    }
+
+    EnvMap fresh;
+    loadFreshRegistryEnv(fresh);
+    for (const auto &kv : fresh) {
+        const std::wstring &upperKey = kv.first;
+        if (upperKey == L"PATH" || upperKey == L"PSMODULEPATH") {
+            auto existing = merged.find(upperKey);
+            if (existing != merged.end()) {
+                std::wstring keyName = kv.second.first;
+                std::wstring combined = mergeSemicolonList(kv.second.second, existing->second.second);
+                existing->second = {std::move(keyName), std::move(combined)};
+            } else {
+                merged[upperKey] = kv.second;
+            }
+        } else {
+            merged[upperKey] = kv.second;
+        }
     }
 
     auto setVar = [&merged](const std::wstring &k, const std::wstring &v) {
@@ -215,7 +394,11 @@ std::vector<wchar_t> buildChildEnvBlock(const WinConPtyRaw::EnvList &extraEnv)
             setVar(utf8ToWide(kv.first), utf8ToWide(kv.second));
         }
     }
+    return merged;
+}
 
+std::vector<wchar_t> serializeEnvBlock(const EnvMap &merged)
+{
     std::vector<wchar_t> block;
     block.reserve(8192);
     for (const auto &kv : merged) {
@@ -325,7 +508,8 @@ bool WinConPtyRaw::start(const std::string &command,
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.lpAttributeList = attrList;
 
-    std::wstring cmdW = resolveDefaultShell(command);
+    const EnvMap mergedEnv = buildMergedChildEnv(extraEnv);
+    std::wstring cmdW = resolveDefaultShell(command, mergedEnv);
     std::wstring cwdW;
     if (!workingDir.empty()) {
         std::error_code ec;
@@ -335,7 +519,7 @@ bool WinConPtyRaw::start(const std::string &command,
             cwdW = p.wstring();
         }
     }
-    const auto envBlock = buildChildEnvBlock(extraEnv);
+    const auto envBlock = serializeEnvBlock(mergedEnv);
 
     PROCESS_INFORMATION pi{};
     const bool spawned = m_job.spawnProcess(
