@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package castor.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+// Attachment mode determining whether a child task cascades stop on parent exit.
+enum OrchestrationMode {
+  ORCHESTRATION_MODE_UNSPECIFIED = 0;
+  ORCHESTRATION_MODE_ATTACHED = 1;
+  ORCHESTRATION_MODE_STANDALONE = 2;
+}
+
+// Execution state of an orchestrated task.
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_QUEUED = 1;
+  TASK_STATE_RUNNING = 2;
+  TASK_STATE_WAITING_INPUT = 3;
+  TASK_STATE_COMPLETED = 4;
+  TASK_STATE_FAILED = 5;
+  TASK_STATE_STOPPED = 6;
+  TASK_STATE_KILLED = 7;
+}
+
+// Canonical error codes returned by orchestration operations.
+enum OrchestrationErrorCode {
+  ORCHESTRATION_ERROR_CODE_UNSPECIFIED = 0;
+  ORCHESTRATION_ERROR_CODE_UNAUTHORIZED = 1;
+  ORCHESTRATION_ERROR_CODE_MAX_DEPTH_EXCEEDED = 2;
+  ORCHESTRATION_ERROR_CODE_INVALID_PARAMS = 3;
+  ORCHESTRATION_ERROR_CODE_TASK_NOT_FOUND = 4;
+  ORCHESTRATION_ERROR_CODE_INVALID_STATE = 5;
+  ORCHESTRATION_ERROR_CODE_BACKEND_FAILURE = 6;
+}
+
+// Reason an orchestration wait request returned to its caller.
+enum WakeReason {
+  WAKE_REASON_UNSPECIFIED = 0;
+  WAKE_REASON_TERMINAL = 1;
+  WAKE_REASON_WAITING_INPUT = 2;
+  WAKE_REASON_TIMEOUT = 3;
+  WAKE_REASON_SHUTDOWN = 4;
+}
+
+// Public task record shared across clients. Capability tokens are intentionally omitted.
+message TaskRecord {
+  string task_id = 1;
+  string session_id = 2;
+  string parent_task_id = 3;
+  int32 depth = 4;
+  OrchestrationMode mode = 5;
+  string agent_type = 6;
+  string cwd = 7;
+  string prompt = 8;
+  TaskState state = 9;
+  string result_summary = 10;
+  string error_message = 11;
+  int64 created_at_ms = 12;
+  int64 updated_at_ms = 13;
+}
+
+message OrchSpawnRequest {
+  string prompt = 1;
+  OrchestrationMode mode = 2;
+  string agent_type = 3;
+  string cwd = 4;
+}
+
+message OrchSpawnResponse {
+  TaskRecord task = 1;
+  string scoped_token = 2;
+}
+
+message OrchSendRequest {
+  string task_id = 1;
+  string message = 2;
+}
+
+message OrchSendResponse {
+  TaskRecord task = 1;
+}
+
+message OrchWaitRequest {
+  repeated string task_ids = 1;
+  uint32 timeout_ms = 2;
+  bool wake_on_waiting_input = 3;
+}
+
+message OrchWaitResponse {
+  bool timed_out = 1;
+  WakeReason wake_reason = 2;
+  repeated TaskRecord tasks = 3;
+}
+
+message OrchStatusRequest {
+  string task_id = 1;
+}
+
+message OrchStatusResponse {
+  repeated TaskRecord tasks = 1;
+}
+
+message OrchStopRequest {
+  string task_id = 1;
+}
+
+message OrchStopResponse {
+  TaskRecord task = 1;
+}
+
+message OrchKillRequest {
+  string task_id = 1;
+}
+
+message OrchKillResponse {
+  TaskRecord task = 1;
+}

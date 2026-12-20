@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+package castor.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+enum SkinMode {
+  SKIN_MODE_UNSPECIFIED = 0;
+  SKIN_MODE_LIGHT = 1;
+  SKIN_MODE_DARK = 2;
+  SKIN_MODE_PURE = 3;
+}
+
+enum TerminalThemeMode {
+  TERMINAL_THEME_MODE_UNSPECIFIED = 0;
+  TERMINAL_THEME_MODE_DARK = 1;
+  TERMINAL_THEME_MODE_FOLLOW = 2;
+}
+
+enum SplitOrientation {
+  SPLIT_ORIENTATION_UNSPECIFIED = 0;
+  SPLIT_ORIENTATION_HORIZONTAL = 1;
+  SPLIT_ORIENTATION_VERTICAL = 2;
+}
+
+enum TabKind {
+  TAB_KIND_UNSPECIFIED = 0;
+  TAB_KIND_CHAT = 1;
+  TAB_KIND_TERMINAL = 2;
+  TAB_KIND_FILE = 3;
+  TAB_KIND_MARKDOWN = 4;
+  TAB_KIND_DIFF = 5;
+}
+
+message TabRecord {
+  string id = 1;
+  TabKind kind = 2;
+  string title = 3;
+  string icon = 4;
+  string file_path = 5;
+  string session_id = 6;
+  string project_path = 7;
+}
+
+message LayoutGroupNode {
+  string id = 1;
+  repeated string tab_ids = 2;
+  string active_tab_id = 3;
+}
+
+message LayoutSplitNode {
+  string id = 1;
+  SplitOrientation orientation = 2;
+  double ratio = 3;
+  LayoutNode first = 4;
+  LayoutNode second = 5;
+}
+
+message LayoutNode {
+  oneof node {
+    LayoutGroupNode group = 1;
+    LayoutSplitNode split = 2;
+  }
+}
+
+message CategoryScales {
+  double terminal = 1;
+  double chat = 2;
+  double markdown = 3;
+  double code = 4;
+  double sidebar = 5;
+}
+
+message WorkspaceLayout {
+  uint32 version = 1;
+  SkinMode skin = 2;
+  TerminalThemeMode terminal_theme = 3;
+  string ui_font = 4;
+  double ui_scale = 5;
+  CategoryScales category_scales = 6;
+  bool sidebar_collapsed = 7;
+  int32 sidebar_width = 8;
+  bool right_sidebar_open = 9;
+  int32 right_sidebar_width = 10;
+  bool worktrees_enabled = 11;
+  string active_group_id = 12;
+  uint32 next_id = 13;
+  LayoutNode root_node = 14;
+  repeated TabRecord all_tabs = 15;
+}
+
+message ProjectSessionSummary {
+  string id = 1;
+  string title = 2;
+  string worktree = 3;
+  bool live = 4;
+  string updated_at = 5;
+  string provider = 6;
+  string thread_id = 7;
+}
+
+message ProjectEntry {
+  string id = 1;
+  string name = 2;
+  string path = 3;
+  string badge_letter = 4;
+  string icon = 5;
+  string icon_name = 6;
+  int32 color_index = 7;
+  string branch = 8;
+  repeated string worktrees = 9;
+  repeated ProjectSessionSummary sessions = 10;
+}
+
+message ProjectRegistry {
+  uint32 version = 1;
+  string active_project_id = 2;
+  string active_session_id = 3;
+  uint32 next_session_num = 4;
+  repeated ProjectEntry projects = 5;
+}

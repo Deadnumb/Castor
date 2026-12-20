@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package castor.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+// Control-plane messages for terminal lifecycle, geometry, flow credit, and preferences.
+// Raw terminal byte streams (TerminalInput and TerminalOutput) travel strictly inside
+// Protocol v2 kFlagRawBinary frames and never inside Protobuf messages.
+
+enum TerminalFontWeight {
+  TERMINAL_FONT_WEIGHT_UNSPECIFIED = 0;
+  TERMINAL_FONT_WEIGHT_LIGHT = 1;
+  TERMINAL_FONT_WEIGHT_NORMAL = 2;
+  TERMINAL_FONT_WEIGHT_MEDIUM = 3;
+  TERMINAL_FONT_WEIGHT_DEMIBOLD = 4;
+  TERMINAL_FONT_WEIGHT_BOLD = 5;
+}
+
+enum TerminalCursorShape {
+  TERMINAL_CURSOR_SHAPE_UNSPECIFIED = 0;
+  TERMINAL_CURSOR_SHAPE_BAR = 1;
+  TERMINAL_CURSOR_SHAPE_BLOCK = 2;
+  TERMINAL_CURSOR_SHAPE_UNDERLINE = 3;
+}
+
+enum TerminalPrefsSource {
+  TERMINAL_PREFS_SOURCE_UNSPECIFIED = 0;
+  TERMINAL_PREFS_SOURCE_WINDOWS_TERMINAL = 1;
+  TERMINAL_PREFS_SOURCE_USER_OVERRIDE = 2;
+  TERMINAL_PREFS_SOURCE_DEFAULT = 3;
+}
+
+// Non-conflicting terminal preferences shared across clients (excludes color schemes and opacity).
+message TerminalPrefs {
+  uint32 version = 1;
+  TerminalPrefsSource source = 2;
+  string shell_command = 3;
+  string font_family = 4;
+  uint32 font_size_px = 5;
+  TerminalFontWeight font_weight = 6;
+  TerminalCursorShape cursor_shape = 7;
+}
+
+message TerminalCreateRequest {
+  string title = 1;
+  string cwd = 2;
+  int32 cols = 3;
+  int32 rows = 4;
+  string command = 5;
+  bool spawn_pty = 6;
+  string custom_id = 7;
+  TerminalPrefs prefs = 8;
+}
+
+message TerminalCreateResponse {
+  string session_id = 1;
+  uint32 stream_id = 2;
+  int32 cols = 3;
+  int32 rows = 4;
+}
+
+message TerminalResize {
+  uint32 stream_id = 1;
+  int32 cols = 2;
+  int32 rows = 3;
+}
+
+message TerminalFlowCredit {
+  uint32 stream_id = 1;
+  uint64 credit_bytes = 2;
+}
+
+message TerminalClose {
+  uint32 stream_id = 1;
+  string session_id = 2;
+  int32 exit_code = 3;
+  string reason = 4;
+}

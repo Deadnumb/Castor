@@ -1,0 +1,13 @@
+version: v2
+plugins:
+  - remote: buf.build/protocolbuffers/cpp:v36.2
+    out: gen/cpp
+  - remote: buf.build/apple/swift:v1.43.0
+    out: gen/swift
+    opt: Visibility=Public
+  - remote: buf.build/protocolbuffers/java:v36.2
+    out: gen/kotlin
+    opt: lite
+  - remote: buf.build/protocolbuffers/kotlin:v36.2
+    out: gen/kotlin
+    opt: lite

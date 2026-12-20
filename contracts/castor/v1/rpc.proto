@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package castor.v1;
+
+import "castor/v1/git.proto";
+import "castor/v1/orchestration.proto";
+import "castor/v1/session.proto";
+import "castor/v1/terminal_control.proto";
+import "castor/v1/workspace.proto";
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+// Structured error carried inside RpcResponse when an invocation fails.
+message RpcError {
+  int32 code = 1;
+  string message = 2;
+  string error_code = 3;
+  string detail_json = 4;
+}
+
+// Typed control-plane RPC request routed over Protocol v2.
+message RpcRequest {
+  uint64 request_id = 1;
+  string method = 2;
+  oneof params {
+    SessionListRequest session_list = 10;
+    SessionCreateRequest session_create = 11;
+    SessionReadRequest session_read = 12;
+    SessionStopRequest session_stop = 13;
+    SessionKillRequest session_kill = 14;
+    SessionSubscribeRequest session_subscribe = 15;
+    SessionUnsubscribeRequest session_unsubscribe = 16;
+    OrchSpawnRequest orch_spawn = 20;
+    OrchSendRequest orch_send = 21;
+    OrchWaitRequest orch_wait = 22;
+    OrchStatusRequest orch_status = 23;
+    OrchStopRequest orch_stop = 24;
+    OrchKillRequest orch_kill = 25;
+    TerminalCreateRequest terminal_create = 30;
+    GitStatusRequest git_status = 40;
+    GitLogRequest git_log = 41;
+    GitBranchesRequest git_branches = 42;
+    GitWorktreesRequest git_worktrees = 43;
+    GitWorktreeAddRequest git_worktree_add = 44;
+    GitWorktreeRemoveRequest git_worktree_remove = 45;
+    GitStageRequest git_stage = 46;
+    GitCommitRequest git_commit = 47;
+    GitDiffHeaderRequest git_diff_header = 48;
+    string params_json = 99;
+  }
+}
+
+// Typed control-plane RPC response paired with an RpcRequest.request_id.
+message RpcResponse {
+  uint64 request_id = 1;
+  oneof outcome {
+    RpcError error = 2;
+    SessionListResponse session_list = 10;
+    SessionCreateResponse session_create = 11;
+    SessionReadResponse session_read = 12;
+    SessionStopResponse session_stop = 13;
+    SessionKillResponse session_kill = 14;
+    SessionSubscribeResponse session_subscribe = 15;
+    SessionUnsubscribeResponse session_unsubscribe = 16;
+    OrchSpawnResponse orch_spawn = 20;
+    OrchSendResponse orch_send = 21;
+    OrchWaitResponse orch_wait = 22;
+    OrchStatusResponse orch_status = 23;
+    OrchStopResponse orch_stop = 24;
+    OrchKillResponse orch_kill = 25;
+    TerminalCreateResponse terminal_create = 30;
+    GitStatusResponse git_status = 40;
+    GitLogResponse git_log = 41;
+    GitBranchesResponse git_branches = 42;
+    GitWorktreesResponse git_worktrees = 43;
+    GitWorktreeAddResponse git_worktree_add = 44;
+    GitWorktreeRemoveResponse git_worktree_remove = 45;
+    GitStageResponse git_stage = 46;
+    GitCommitResponse git_commit = 47;
+    GitDiffHeaderResponse git_diff_header = 48;
+    string result_json = 99;
+  }
+}
+
+// Asynchronous server-to-client control-plane event push over Protocol v2.
+message EventPush {
+  string topic = 1;
+  string session_id = 2;
+  uint64 seq = 3;
+  int64 timestamp_ms = 4;
+  oneof event {
+    SessionEvent session_event = 10;
+    TaskRecord task_record = 11;
+    TerminalResize terminal_resize = 12;
+    TerminalFlowCredit terminal_flow_credit = 13;
+    TerminalClose terminal_close = 14;
+    WorkspaceLayout workspace_layout = 15;
+    ProjectRegistry project_registry = 16;
+    string payload_json = 99;
+  }
+}
+
+// Top-level control-plane envelope carried inside a Protocol v2 binary frame payload.
+// Raw terminal byte streams use kFlagRawBinary frames and bypass this envelope.
+message ControlEnvelope {
+  uint32 protocol_version = 1;
+  uint32 stream_id = 2;
+  oneof body {
+    RpcRequest request = 3;
+    RpcResponse response = 4;
+    EventPush event = 5;
+    TerminalResize terminal_resize = 6;
+    TerminalFlowCredit terminal_flow_credit = 7;
+    TerminalClose terminal_close = 8;
+  }
+}

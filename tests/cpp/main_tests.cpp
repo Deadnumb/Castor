@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 
+int runContractsArenaTests();
 int runOrchestrationTests();
 int runViewerTreeSitterTests();
 
@@ -72,10 +73,11 @@ int main()
     CASTOR_CHECK(parser != nullptr);
     ts_parser_delete(parser);
 
+    CASTOR_CHECK(runContractsArenaTests() == 0);
     CASTOR_CHECK(runRuntimeCoreTests() == 0);
     CASTOR_CHECK(runOrchestrationTests() == 0);
     CASTOR_CHECK(runViewerTreeSitterTests() == 0);
 
-    std::fprintf(stdout, "PASS castor_tests full suite (baseline + runtime_core + orchestration + viewer_treesitter)\n");
+    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + runtime_core + orchestration + viewer_treesitter)\n");
     return 0;
 }

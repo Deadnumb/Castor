@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+package castor.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+// Kind of session managed by the Castor runtime registry.
+enum SessionKind {
+  SESSION_KIND_UNSPECIFIED = 0;
+  SESSION_KIND_CHAT = 1;
+  SESSION_KIND_TERMINAL = 2;
+}
+
+// Canonical status reported for a session in the runtime registry.
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_IDLE = 1;
+  SESSION_STATUS_RUNNING = 2;
+  SESSION_STATUS_WAITING = 3;
+  SESSION_STATUS_COMPLETED = 4;
+  SESSION_STATUS_FAILED = 5;
+  SESSION_STATUS_STOPPED = 6;
+  SESSION_STATUS_KILLED = 7;
+}
+
+// Metadata describing a chat or terminal session owned by the runtime.
+message SessionRecord {
+  string id = 1;
+  SessionKind kind = 2;
+  string title = 3;
+  string project_path = 4;
+  string cwd = 5;
+  string vendor = 6;
+  SessionStatus status = 7;
+  uint32 stream_id = 8;
+  uint64 last_seq = 9;
+  int64 created_at_ms = 10;
+  int64 updated_at_ms = 11;
+  int32 cols = 12;
+  int32 rows = 13;
+}
+
+// Sequenced control-plane event persisted per session for replay and live fan-out.
+message SessionEvent {
+  string session_id = 1;
+  uint64 seq = 2;
+  string type = 3;
+  string payload_json = 4;
+  int64 timestamp_ms = 5;
+}
+
+message SessionListRequest {
+  string project_id = 1;
+}
+
+message SessionListResponse {
+  repeated SessionRecord sessions = 1;
+}
+
+message SessionCreateRequest {
+  SessionKind kind = 1;
+  string title = 2;
+  string project_path = 3;
+  string cwd = 4;
+  string vendor = 5;
+  string custom_id = 6;
+  int32 cols = 7;
+  int32 rows = 8;
+  string command = 9;
+  bool spawn_pty = 10;
+}
+
+message SessionCreateResponse {
+  SessionRecord session = 1;
+}
+
+message SessionReadRequest {
+  string session_id = 1;
+  uint64 after_seq = 2;
+}
+
+message SessionReadResponse {
+  SessionRecord session = 1;
+  repeated SessionEvent events = 2;
+}
+
+message SessionStopRequest {
+  string session_id = 1;
+}
+
+message SessionStopResponse {
+  bool ok = 1;
+  SessionRecord session = 2;
+}
+
+message SessionKillRequest {
+  string session_id = 1;
+}
+
+message SessionKillResponse {
+  bool ok = 1;
+  SessionRecord session = 2;
+}
+
+message SessionSubscribeRequest {
+  string session_id = 1;
+  uint64 after_seq = 2;
+}
+
+message SessionSubscribeResponse {
+  uint64 subscription_id = 1;
+  repeated SessionEvent replayed_events = 2;
+}
+
+message SessionUnsubscribeRequest {
+  uint64 subscription_id = 1;
+}
+
+message SessionUnsubscribeResponse {
+  bool ok = 1;
+}

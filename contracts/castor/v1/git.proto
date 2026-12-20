@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package castor.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorV1";
+
+// Control-plane messages for native in-process Git operations.
+// Large diff bodies stream outside Protobuf or via memory-mapped local views.
+
+message GitStatusEntry {
+  string path = 1;
+  string index_status = 2;
+  string worktree_status = 3;
+  bool staged = 4;
+  bool unstaged = 5;
+  bool untracked = 6;
+  bool conflicted = 7;
+}
+
+message GitCommitInfo {
+  string oid = 1;
+  string short_oid = 2;
+  string author = 3;
+  string email = 4;
+  int64 timestamp = 5;
+  string summary = 6;
+  repeated string parents = 7;
+}
+
+message GitBranchInfo {
+  string name = 1;
+  bool is_remote = 2;
+  bool is_head = 3;
+  string target_oid = 4;
+}
+
+message GitWorktreeInfo {
+  string name = 1;
+  string path = 2;
+  string branch = 3;
+  bool is_main = 4;
+  bool is_locked = 5;
+}
+
+message GitStatusRequest {
+  string repo_path = 1;
+}
+
+message GitStatusResponse {
+  string branch = 1;
+  repeated GitStatusEntry entries = 2;
+}
+
+message GitLogRequest {
+  string repo_path = 1;
+  uint32 max_count = 2;
+}
+
+message GitLogResponse {
+  repeated GitCommitInfo commits = 1;
+}
+
+message GitBranchesRequest {
+  string repo_path = 1;
+  bool include_remote = 2;
+}
+
+message GitBranchesResponse {
+  repeated GitBranchInfo branches = 1;
+}
+
+message GitWorktreesRequest {
+  string repo_path = 1;
+}
+
+message GitWorktreesResponse {
+  repeated GitWorktreeInfo worktrees = 1;
+}
+
+message GitWorktreeAddRequest {
+  string repo_path = 1;
+  string name = 2;
+  string worktree_path = 3;
+  string branch = 4;
+}
+
+message GitWorktreeAddResponse {
+  bool ok = 1;
+  string worktree_path = 2;
+}
+
+message GitWorktreeRemoveRequest {
+  string repo_path = 1;
+  string name = 2;
+  bool force = 3;
+}
+
+message GitWorktreeRemoveResponse {
+  bool ok = 1;
+}
+
+message GitStageRequest {
+  string repo_path = 1;
+  string rel_path = 2;
+  bool stage_all = 3;
+  bool unstage = 4;
+}
+
+message GitStageResponse {
+  bool ok = 1;
+}
+
+message GitCommitRequest {
+  string repo_path = 1;
+  string message = 2;
+  string author_name = 3;
+  string author_email = 4;
+  bool stage_all_changes = 5;
+}
+
+message GitCommitResponse {
+  string oid = 1;
+}
+
+message GitDiffHeaderRequest {
+  string repo_path = 1;
+  bool staged = 2;
+  string path_filter = 3;
+}
+
+message GitDiffHeaderResponse {
+  string repo_path = 1;
+  bool staged = 2;
+  string path_filter = 3;
+  uint64 byte_length = 4;
+  uint32 stream_id = 5;
+}

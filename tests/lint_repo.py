@@ -8,9 +8,13 @@ Run directly via `python tests/lint_repo.py` or `xmake lint`.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Iterable
 
@@ -23,6 +27,7 @@ SKIP_DIRS = {
     "build",
     "bin",
     "obj",
+    "gen",
     "__pycache__",
 }
 
@@ -143,6 +148,7 @@ INTERNAL_JARGON_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 # Qt headers are forbidden in headless core, IPC, platform, runtime, and CLI units.
 ZERO_QT_DIR_PREFIXES = (
+    "src/core/contracts/",
     "src/core/protocol/",
     "src/platform/ipc/",
     "src/platform/process/",
@@ -663,6 +669,116 @@ def check_platform_isolation(rel: str, text: str) -> list[str]:
     return violations
 
 
+def _resolve_buf_binary(root: Path) -> Path | None:
+    for candidate in (root / "scripts" / "fetch_buf.py", REPO_ROOT / "scripts" / "fetch_buf.py"):
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location("castor_fetch_buf", candidate)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod.ensure_buf()
+    on_path = shutil.which("buf")
+    return Path(on_path) if on_path else None
+
+
+def _normalized_file_map(directory: Path) -> dict[str, bytes]:
+    if not directory.is_dir():
+        return {}
+    result: dict[str, bytes] = {}
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(directory).as_posix()
+        raw = path.read_bytes()
+        result[rel] = raw.replace(b"\r\n", b"\n")
+    return result
+
+
+def check_buf_contracts(root: Path) -> list[str]:
+    if not (root / "buf.yaml").is_file():
+        return []
+
+    violations: list[str] = []
+    try:
+        buf_bin = _resolve_buf_binary(root)
+    except Exception as exc:
+        return [f"buf.yaml:1 [buf-lint] Failed to locate or fetch buf CLI: {exc}"]
+
+    if buf_bin is None:
+        return ["buf.yaml:1 [buf-lint] buf CLI not found and scripts/fetch_buf.py unavailable."]
+
+    lint_res = subprocess.run(
+        [str(buf_bin), "lint"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if lint_res.returncode != 0:
+        detail = (lint_res.stdout + "\n" + lint_res.stderr).strip()
+        for line in detail.splitlines() or ["buf lint failed"]:
+            violations.append(f"buf.yaml:1 [buf-lint] {line.strip()}")
+
+    has_git_contracts = False
+    if (root / ".git").exists():
+        probe = subprocess.run(
+            ["git", "cat-file", "-e", "HEAD:contracts"],
+            cwd=str(root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+        has_git_contracts = probe.returncode == 0
+
+    if has_git_contracts:
+        brk_res = subprocess.run(
+            [str(buf_bin), "breaking", "--against", ".git#subdir=contracts"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if brk_res.returncode != 0:
+            detail = (brk_res.stdout + "\n" + brk_res.stderr).strip()
+            for line in detail.splitlines() or ["buf breaking failed"]:
+                violations.append(f"buf.yaml:1 [buf-breaking] {line.strip()}")
+
+    gen_dir = root / "gen"
+    if (root / "buf.gen.yaml").is_file() and gen_dir.is_dir():
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            gen_res = subprocess.run(
+                [str(buf_bin), "generate", "-o", str(tmp_root)],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if gen_res.returncode != 0:
+                detail = (gen_res.stderr or gen_res.stdout).strip()
+                violations.append(f"buf.gen.yaml:1 [buf-codegen-drift] buf generate failed: {detail}")
+            else:
+                expected = _normalized_file_map(tmp_root / "gen")
+                actual = _normalized_file_map(gen_dir)
+                missing = sorted(set(expected) - set(actual))
+                extra = sorted(set(actual) - set(expected))
+                changed = sorted(k for k in set(expected) & set(actual) if expected[k] != actual[k])
+                for rel in missing:
+                    violations.append(
+                        f"gen/{rel}:1 [buf-codegen-drift] Missing generated file; run `buf generate`."
+                    )
+                for rel in extra:
+                    violations.append(
+                        f"gen/{rel}:1 [buf-codegen-drift] Unexpected stale generated file; run `buf generate`."
+                    )
+                for rel in changed:
+                    violations.append(
+                        f"gen/{rel}:1 [buf-codegen-drift] Generated file drifted from contracts/; run `buf generate`."
+                    )
+
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
@@ -765,6 +881,7 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_markdown_doc(rel, text))
             violations.extend(check_canonical_terms(rel, text, term_rules))
 
+    violations.extend(check_buf_contracts(root))
     return violations
 
 

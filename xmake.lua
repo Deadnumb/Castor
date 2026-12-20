@@ -50,6 +50,9 @@ add_requires("xmake::cli11 v2.5.0", {alias = "cli11", configs = {cmake = false}}
 add_requires("xmake::spdlog v1.15.3", {alias = "spdlog", configs = {header_only = true}})
 add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
+add_requireconfs("protobuf-cpp.abseil", {configs = {cxx_standard = "20"}})
+add_requires("xmake::abseil 20260107.1", {alias = "abseil", configs = {cxx_standard = "20"}})
+add_requires("xmake::protobuf-cpp 36.2", {alias = "protobuf-cpp"})
 add_requires("castor_libgit2 1.9.1")
 
 rule("castor.ghostty_vt")
@@ -117,16 +120,36 @@ target("castor_ts_grammars")
     end)
 target_end()
 
+-- Generated C++ Protobuf control-plane contracts (lite runtime with arena support).
+target("castor_contracts")
+    set_kind("static")
+    add_packages("protobuf-cpp", "abseil", {public = true})
+    add_includedirs("gen/cpp", {public = true})
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
+    add_files("gen/cpp/castor/v1/*.pb.cc")
+    on_config(function (target)
+        local pkg = target:pkg("protobuf-cpp")
+        if pkg then
+            if target:is_plat("windows") then
+                pkg:set("links", {"libprotobuf-lite", "libutf8_validity"})
+            else
+                pkg:set("links", {"protobuf-lite", "utf8_validity"})
+            end
+        end
+    end)
+target_end()
+
 -- Core static library shared by runtime, CLI, tests, and desktop app.
 target("castor_core")
     set_kind("static")
-    add_deps("castor_ts_grammars", {public = true})
+    add_deps("castor_ts_grammars", "castor_contracts", {public = true})
     add_packages("asio", "cli11", "spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
 
     add_files(
+        "src/core/contracts/proto_wire.cpp",
         "src/core/protocol/protocol_v2.cpp",
         "src/core/storage/async_writer.cpp",
         "src/core/storage/runtime_store.cpp",
@@ -182,6 +205,7 @@ target("castor_tests")
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
     add_files(
         "tests/cpp/main_tests.cpp",
+        "tests/cpp/test_contracts_arena.cpp",
         "tests/cpp/test_runtime_core.cpp",
         "tests/cpp/test_orchestration.cpp",
         "tests/cpp/test_viewer_treesitter.cpp"
