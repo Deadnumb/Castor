@@ -14,7 +14,9 @@ CastorPopup {
     focus: false
     z: 100
     padding: 0
-    closePolicy: Popup.CloseOnPressOutside
+    closePolicy: (menu.parent && menu.parent !== Overlay.overlay)
+        ? Popup.CloseOnPressOutsideParent
+        : Popup.CloseOnPressOutside
 
     // Expected item shape:
     // { id, label, subtitle?, icon?, iconColor?, preserveIconColor?, badge?, badgeTone?, isAction?, payload? }
@@ -31,6 +33,12 @@ CastorPopup {
     property real _targetY: 0
     property bool _openedAbove: false
     property Item _anchorItem: null
+    property bool _logicallyOpen: false
+    readonly property bool isLogicallyOpen: _logicallyOpen
+
+    onAboutToShow: _logicallyOpen = true
+    onAboutToHide: _logicallyOpen = false
+    onClosed: _logicallyOpen = false
 
     readonly property int rowHeightPx: Math.round(36 * Theme.uiScale)
     readonly property int headerHeightPx: sectionTitle.length > 0 ? Math.round(28 * Theme.uiScale) : 0
@@ -187,12 +195,18 @@ CastorPopup {
                                        : (spaceBelow < needH && spaceAbove > spaceBelow)
         _openedAbove = placeAbove
 
-        const rawX = Math.round(pt.x)
-        x = Math.max(pad, Math.min(overlay.width - width - pad, rawX))
-        const rawY = placeAbove
+        const overlayX = Math.max(pad, Math.min(overlay.width - width - pad, Math.round(pt.x)))
+        const overlayY = Math.max(pad, Math.min(overlay.height - needH - pad, placeAbove
             ? Math.round(pt.y - needH - anchorGap)
-            : Math.round(pt.y + _anchorItem.height + anchorGap)
-        _targetY = Math.max(pad, Math.min(overlay.height - needH - pad, rawY))
+            : Math.round(pt.y + _anchorItem.height + anchorGap)))
+        if (menu.parent && menu.parent !== overlay) {
+            const localPt = overlay.mapToItem(menu.parent, overlayX, overlayY)
+            x = Math.round(localPt.x)
+            _targetY = Math.round(localPt.y)
+        } else {
+            x = overlayX
+            _targetY = overlayY
+        }
         y = _targetY
     }
 
