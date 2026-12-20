@@ -36,6 +36,18 @@
     "sidebarWidth": { "type": "integer", "minimum": 180, "maximum": 480 },
     "rightSidebarOpen": { "type": "boolean" },
     "rightSidebarWidth": { "type": "integer", "minimum": 180, "maximum": 520 },
+    "leftPanels": {
+      "type": "array",
+      "items": { "enum": ["sessions", "files", "git"] },
+      "uniqueItems": true
+    },
+    "rightPanels": {
+      "type": "array",
+      "items": { "enum": ["sessions", "files", "git"] },
+      "uniqueItems": true
+    },
+    "activeLeftPanel": { "enum": ["", "sessions", "files", "git"] },
+    "activeRightPanel": { "enum": ["", "sessions", "files", "git"] },
     "worktreesEnabled": { "type": "boolean" },
     "activeGroupId": { "type": "string", "minLength": 1 },
     "activeWorkspaceId": { "type": "string", "minLength": 1 },

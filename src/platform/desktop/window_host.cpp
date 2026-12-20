@@ -23,7 +23,7 @@ namespace {
 constexpr int kWheelDeltaStep = 120;
 constexpr qint64 kZoomIdleResetMs = 300;
 constexpr int kOffscreenCoordThreshold = -2000;
-constexpr double kDefaultBackgroundOpacity = 0.35;
+constexpr double kDefaultBackgroundOpacity = 0.65;
 const char *kBgImageKey = "appearance/backgroundImagePath";
 const char *kBgOpacityKey = "appearance/backgroundOpacity";
 
@@ -160,7 +160,7 @@ void WindowHost::loadBackgroundPrefs() {
     bool ok = false;
     const double savedOpacity = settings.value(QLatin1String(kBgOpacityKey)).toDouble(&ok);
     if (ok && std::isfinite(savedOpacity)) {
-        m_backgroundOpacity = std::clamp(savedOpacity, 0.0, 1.0);
+        m_backgroundOpacity = std::clamp(savedOpacity, 0.05, 0.95);
     } else {
         m_backgroundOpacity = kDefaultBackgroundOpacity;
     }
@@ -192,7 +192,7 @@ void WindowHost::setBackgroundOpacity(double opacity) {
     if (!std::isfinite(opacity)) {
         return;
     }
-    const double clamped = std::clamp(opacity, 0.0, 1.0);
+    const double clamped = std::clamp(opacity, 0.05, 0.95);
     if (qAbs(m_backgroundOpacity - clamped) < 0.001) {
         return;
     }

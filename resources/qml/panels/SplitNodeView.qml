@@ -18,6 +18,15 @@ Item {
     property bool splitterHovered: false
     property bool splitterPressed: false
 
+    function containsGroup(node, targetId) {
+        if (!node || !targetId || targetId.length === 0) return false
+        if (node.type === "group") return node.id === targetId
+        if (node.type === "split") {
+            return containsGroup(node.first, targetId) || containsGroup(node.second, targetId)
+        }
+        return false
+    }
+
     onNodeDataChanged: {
         if (nodeData && nodeData.ratio > 0.12 && nodeData.ratio < 0.88) {
             liveRatio = nodeData.ratio
@@ -44,6 +53,9 @@ Item {
         id: splitComp
         Item {
             id: splitBox
+            readonly property bool zoomActive: Boolean(layoutStore && layoutStore.isGroupZoomed && layoutStore.zoomedGroupId.length > 0)
+            readonly property bool isolateFirst: zoomActive && nodeRoot.containsGroup(nodeRoot.nodeData.first, layoutStore.zoomedGroupId)
+            readonly property bool isolateSecond: zoomActive && !isolateFirst && nodeRoot.containsGroup(nodeRoot.nodeData.second, layoutStore.zoomedGroupId)
             readonly property int firstSize: {
                 const avail = Math.max(200, (nodeRoot.isHorizontal ? width : height) - 1)
                 const minSz = Math.min(180, Math.round(avail * 0.35))
@@ -69,10 +81,11 @@ Item {
             // First branch
             Item {
                 id: firstWrap
+                visible: !splitBox.isolateSecond
                 x: 0
                 y: 0
-                width: nodeRoot.isHorizontal ? splitBox.firstSize : splitBox.width
-                height: nodeRoot.isHorizontal ? splitBox.height : splitBox.firstSize
+                width: splitBox.isolateFirst ? splitBox.width : (splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? splitBox.firstSize : splitBox.width))
+                height: splitBox.isolateFirst ? splitBox.height : (splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? splitBox.height : splitBox.firstSize))
                 onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
                 onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
 
@@ -82,9 +95,9 @@ Item {
                     onLoaded: {
                         item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.first })
                         item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
-                        item.isTopEdge = Qt.binding(function() { return nodeRoot.isTopEdge })
-                        item.isLeftEdge = Qt.binding(function() { return nodeRoot.isLeftEdge })
-                        item.isRightEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? false : nodeRoot.isRightEdge })
+                        item.isTopEdge = Qt.binding(function() { return splitBox.isolateFirst ? true : nodeRoot.isTopEdge })
+                        item.isLeftEdge = Qt.binding(function() { return splitBox.isolateFirst ? true : nodeRoot.isLeftEdge })
+                        item.isRightEdge = Qt.binding(function() { return splitBox.isolateFirst ? true : (nodeRoot.isHorizontal ? false : nodeRoot.isRightEdge) })
                     }
                 }
             }
@@ -92,10 +105,11 @@ Item {
             // Second branch
             Item {
                 id: secondWrap
-                x: nodeRoot.isHorizontal ? (splitBox.firstSize + 1) : 0
-                y: nodeRoot.isHorizontal ? 0 : (splitBox.firstSize + 1)
-                width: nodeRoot.isHorizontal ? Math.max(1, splitBox.width - splitBox.firstSize - 1) : splitBox.width
-                height: nodeRoot.isHorizontal ? splitBox.height : Math.max(1, splitBox.height - splitBox.firstSize - 1)
+                visible: !splitBox.isolateFirst
+                x: splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? (splitBox.firstSize + 1) : 0)
+                y: splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? 0 : (splitBox.firstSize + 1))
+                width: splitBox.isolateSecond ? splitBox.width : (splitBox.isolateFirst ? 0 : (nodeRoot.isHorizontal ? Math.max(1, splitBox.width - splitBox.firstSize - 1) : splitBox.width))
+                height: splitBox.isolateSecond ? splitBox.height : (splitBox.isolateFirst ? 0 : (nodeRoot.isHorizontal ? splitBox.height : Math.max(1, splitBox.height - splitBox.firstSize - 1)))
                 onXChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
                 onYChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
                 onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
@@ -107,15 +121,16 @@ Item {
                     onLoaded: {
                         item.nodeData = Qt.binding(function() { return nodeRoot.nodeData.second })
                         item.dragHost = Qt.binding(function() { return nodeRoot.dragHost })
-                        item.isTopEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? nodeRoot.isTopEdge : false })
-                        item.isLeftEdge = Qt.binding(function() { return nodeRoot.isHorizontal ? false : nodeRoot.isLeftEdge })
-                        item.isRightEdge = Qt.binding(function() { return nodeRoot.isRightEdge })
+                        item.isTopEdge = Qt.binding(function() { return splitBox.isolateSecond ? true : (nodeRoot.isHorizontal ? nodeRoot.isTopEdge : false) })
+                        item.isLeftEdge = Qt.binding(function() { return splitBox.isolateSecond ? true : (nodeRoot.isHorizontal ? false : nodeRoot.isLeftEdge) })
+                        item.isRightEdge = Qt.binding(function() { return splitBox.isolateSecond ? true : nodeRoot.isRightEdge })
                     }
                 }
             }
 
             // Crisp 1px visible hairline; unobstructed 10px drag grab lives on Main.qml's splitterOverlay (z: 12).
             Rectangle {
+                visible: !splitBox.zoomActive
                 z: 20
                 x: nodeRoot.isHorizontal ? splitBox.firstSize : 0
                 y: nodeRoot.isHorizontal ? 0 : splitBox.firstSize

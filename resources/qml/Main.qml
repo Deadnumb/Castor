@@ -24,6 +24,7 @@ Window {
     // hidden while active panes reparent directly into their clipped TabGroupView contentSlot.
     property var groupRegistry: ({})
     property var livePanes: ({})
+    property var livePaneWs: ({})
     property var splitterRegistry: ({})
     property var liveSplitHandles: ({})
     property bool syncScheduled: false
@@ -43,6 +44,9 @@ Window {
     property string hoveredGroupId: ""
     property string hoveredZone: ""
     property rect dropPreviewRect: Qt.rect(0, 0, 0, 0)
+    property bool panelDragActive: false; property string panelDragId: ""; property string panelDragIcon: ""
+    property string panelDragLabel: ""; property real panelDragX: 0; property real panelDragY: 0
+    property string panelDragTargetSide: ""
     property alias overlayRoot: windowRoot
 
     // Dynamic top-bar insets so top-edge TabGroupViews yield smoothly to pinned corner chrome
@@ -286,6 +290,13 @@ Window {
         }
     }
 
+    function openOrFocusSession(sessionId, title) { const e = layoutStore.findOrFocusSessionTab(sessionId); if (!e || e.length === 0) layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath, layoutStore.activeGroupId) }
+    function openFileFromSidebar(title, filePath, preview) { layoutStore.openFileTab(filePath, title, layoutStore.activeGroupId, preview, agentBridge.workspacePath) }
+    function openGitGraphTab() { layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId) }
+    function beginPanelDrag(panelId, iconName, label, sceneX, sceneY) { panelDragId = panelId; panelDragIcon = iconName || "layers"; panelDragLabel = label || panelId; panelDragActive = true; updatePanelDrag(sceneX, sceneY) }
+    function updatePanelDrag(sceneX, sceneY) { panelDragX = sceneX; panelDragY = sceneY; panelDragTargetSide = (sceneX < windowRoot.width * 0.5) ? "left" : "right" }
+    function endPanelDrag(panelId, sceneX, sceneY) { const pid = (panelId && panelId.length > 0) ? panelId : panelDragId; const side = (sceneX < windowRoot.width * 0.5) ? "left" : "right"; cancelPanelDrag(); if (pid.length > 0) Qt.callLater(function() { layoutStore.movePanel(pid, side, -1) }) }
+    function cancelPanelDrag() { panelDragActive = false; panelDragId = ""; panelDragTargetSide = "" }
     function registerGroup(groupId, groupItem, slotItem) {
         groupRegistry[groupId] = { group: groupItem, slot: slotItem }
         for (const tid in livePanes) {
@@ -317,9 +328,11 @@ Window {
         Qt.callLater(runPaneSync)
     }
 
-    // Reconcile persistent live pane pool and reparent active panes directly into contentSlot.
+    // Reconcile persistent live pane pool across workspaces without destroying background workspace panes.
     function runPaneSync() {
         syncScheduled = false
+        const curWs = layoutStore.activeWorkspaceId || "default"
+        const knownWs = layoutStore.knownWorkspaceIds ? layoutStore.knownWorkspaceIds() : [curWs]
         const tabs = layoutStore.allTabs || []
         const validIds = ({})
         for (let i = 0; i < tabs.length; ++i) {
@@ -337,28 +350,30 @@ Window {
                 if (obj) {
                     if (meta.kind === "terminal") obj.titleUpdated.connect(function(t) { layoutStore.updateTabTitle(tid, t) })
                     if (obj.paneActivated !== undefined) obj.paneActivated.connect(function() { mainWindow.activateTabGroup(tid) })
-                    if (obj.activeFocusChanged !== undefined) {
-                        obj.activeFocusChanged.connect(function() { if (obj.activeFocus) mainWindow.activateTabGroup(tid) })
-                    }
-                    livePanes[tid] = obj
+                    if (obj.isDirtyChanged !== undefined) obj.isDirtyChanged.connect(function() { if (obj.isDirty === true) layoutStore.promotePreviewTab(tid) })
+                    if (obj.activeFocusChanged !== undefined) obj.activeFocusChanged.connect(function() { if (obj.activeFocus) mainWindow.activateTabGroup(tid) })
+                    livePanes[tid] = obj; livePaneWs[tid] = curWs
                 }
-            }
+            } else { livePaneWs[tid] = curWs }
             if (meta.kind === "chat" && meta.sessionId && meta.sessionId.length > 0) {
                 const gid = layoutStore.groupIdForTab(tid)
-                if (gid === layoutStore.activeGroupId && layoutStore.isTabActiveInItsGroup(tid)
-                    && meta.sessionId !== agentBridge.activeSessionId) {
+                if (gid === layoutStore.activeGroupId && layoutStore.isTabActiveInItsGroup(tid) && meta.sessionId !== agentBridge.activeSessionId) {
                     agentBridge.selectSession(meta.sessionId)
                 }
             }
         }
         for (const existingId in livePanes) {
-            if (!validIds[existingId]) {
-                const dead = livePanes[existingId]
-                delete livePanes[existingId]
+            if (validIds[existingId]) continue
+            const ownerWs = livePaneWs[existingId] || curWs
+            const dead = livePanes[existingId]
+            if (ownerWs !== curWs && knownWs.indexOf(ownerWs) >= 0) {
+                if (dead) { dead.visible = false; if (dead.parent !== paneStage) { dead.parent = paneStage; dead.x = 0; dead.y = 0 } }
+            } else {
+                delete livePanes[existingId]; delete livePaneWs[existingId]
                 if (dead) { dead.visible = false; dead.parent = paneStage; dead.destroy() }
             }
         }
-        for (const tid in livePanes) { if (livePanes[tid]) mountPane(livePanes[tid], tid) }
+        for (const tid in livePanes) { if (validIds[tid] && livePanes[tid]) mountPane(livePanes[tid], tid) }
         syncSplitHandles()
     }
 
@@ -378,7 +393,7 @@ Window {
                 if (handle) liveSplitHandles[sid] = handle
             }
             if (!handle) continue
-            if (entry && entry.box && entry.node && entry.box.visible && entry.box.width > 20 && entry.box.height > 20) {
+            if (!layoutStore.isGroupZoomed && entry && entry.box && entry.node && entry.box.visible && entry.box.width > 20 && entry.box.height > 20) {
                 handle.splitBox = entry.box
                 handle.nodeItem = entry.node
                 const pt = entry.box.mapToItem(splitterOverlay, 0, 0)
@@ -430,14 +445,17 @@ Window {
         }
         function onCategoryScalesChanged() { mainWindow.syncSkinState() }
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
+        function onZoomedGroupChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
     }
 
     Connections {
-        target: sidebar
+        target: agentBridge
         ignoreUnknownSignals: true
-        function onOpenSettingsRequested() { mainWindow.settingsOpen = true }
+        function onActiveWorkspaceChanged() {
+            if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
+        }
     }
 
     Connections {
@@ -450,6 +468,7 @@ Window {
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+B"]; onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+M"]; onActivated: layoutStore.toggleZoomGroup(layoutStore.activeGroupId) }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+0"]; onActivated: mainWindow.resetAllZoom() }
@@ -483,6 +502,7 @@ Window {
             const shift = (ev.modifiers & Qt.ShiftModifier) !== 0
             const alt = (ev.modifiers & Qt.AltModifier) !== 0
             if (ctrl && shift && !alt && ev.key === Qt.Key_Z) { mainWindow.toggleZenMode(); ev.accepted = true }
+            else if (ctrl && shift && !alt && ev.key === Qt.Key_M) { layoutStore.toggleZoomGroup(layoutStore.activeGroupId); ev.accepted = true }
             else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) { layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed; ev.accepted = true }
             else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) { layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen; ev.accepted = true }
             else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) { mainWindow.requestCycleSkin(windowRoot.width * 0.5, windowRoot.height * 0.5); ev.accepted = true }
@@ -495,7 +515,7 @@ Window {
             id: shellContent
             anchors.fill: parent
             // Unified glass base + optional custom wallpaper layer + readability scrim
-            Rectangle { anchors.fill: parent; visible: Theme.pure; color: Theme.pureGlassBg }
+            Rectangle { anchors.fill: parent; visible: Theme.pure; color: windowHost.backgroundImagePath.length === 0 ? Theme.pureGlassBgFor(windowHost.backgroundOpacity) : Theme.pureGlassBg }
             Image {
                 objectName: "window_wallpaper_image"
                 anchors.fill: parent
@@ -515,21 +535,28 @@ Window {
             RowLayout {
                 anchors.fill: parent
                 spacing: 0
+                visible: !mainWindow.settingsOpen
 
                 Sidebar {
                     id: sidebar
                     targetWidth: layoutStore.sidebarWidth
                     themeRevealHost: mainWindow
                     contextMenuHost: mainWindow
+                    panelDragHost: mainWindow
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
                     Layout.fillHeight: true
                     enabled: !layoutStore.sidebarCollapsed
                     onWidthChanged: mainWindow.syncSplitHandles()
                     onOpenFolderRequested: mainWindow.openFolderAction()
-                    onOpenSessionRequested: function(sessionId, title) { layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath, layoutStore.activeGroupId) }
+                    onOpenSessionRequested: function(sessionId, title) { mainWindow.openOrFocusSession(sessionId, title) }
                     onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
                     onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
+                    onOpenSettingsRequested: mainWindow.settingsOpen = true
+                    onWorkspaceSelected: function(wsId) { layoutStore.switchWorkspace(wsId) }
+                    onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
+                    onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
+                    onOpenGitGraphRequested: mainWindow.openGitGraphTab()
 
                     Behavior on Layout.preferredWidth {
                         enabled: !leftSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -574,13 +601,21 @@ Window {
                     id: rightSidebar
                     targetWidth: layoutStore.rightSidebarWidth
                     contextMenuHost: mainWindow
+                    panelDragHost: mainWindow
                     enabled: layoutStore.rightSidebarOpen
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
                     Layout.fillHeight: true
                     onWidthChanged: mainWindow.syncSplitHandles()
-                    onFileActivated: function(title, path) { layoutStore.openTab("file", title, path, "", agentBridge.workspacePath, layoutStore.activeGroupId) }
-                    onOpenGitGraphRequested: layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId)
+                    onOpenFolderRequested: mainWindow.openFolderAction()
+                    onOpenSessionRequested: function(sessionId, title) { mainWindow.openOrFocusSession(sessionId, title) }
+                    onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
+                    onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
+                    onOpenSettingsRequested: mainWindow.settingsOpen = true
+                    onWorkspaceSelected: function(wsId) { layoutStore.switchWorkspace(wsId) }
+                    onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
+                    onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
+                    onOpenGitGraphRequested: mainWindow.openGitGraphTab()
 
                     Behavior on Layout.preferredWidth {
                         enabled: !rightSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -627,6 +662,7 @@ Window {
             CastorWindowCaptions {
                 id: windowCaptions
                 z: Theme.zPinnedChrome
+                hideSidebarToggle: mainWindow.settingsOpen
                 anchors.top: parent.top
                 anchors.right: parent.right
                 height: Theme.topBarHeight
@@ -673,8 +709,8 @@ Window {
             id: newTabPopover
             onOpenTerminalRequested: function(gid) { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "") }
             onOpenAgentRequested: function(provider, gid) { mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "", "", "chat", "", "") }
-            onOpenGitViewRequested: { rightSidebar.activeView = "git"; layoutStore.rightSidebarOpen = true; agentBridge.refreshGitStatus() }
-            onOpenFilesViewRequested: { rightSidebar.activeView = "files"; layoutStore.rightSidebarOpen = true }
+            onOpenGitViewRequested: { layoutStore.focusPanel("git"); agentBridge.refreshGitStatus() }
+            onOpenFilesViewRequested: layoutStore.focusPanel("files")
             onOpenWorkspaceDialogRequested: function(gid) { mainWindow.openWorkspaceDialog(gid || "") }
             onOpenSettingsRequested: mainWindow.settingsOpen = true
         }
@@ -726,6 +762,15 @@ Window {
             dragY: mainWindow.dragY
             dragIcon: mainWindow.dragIcon
             dragTitle: mainWindow.dragTitle
+        }
+
+        Rectangle {
+            objectName: "panel_drag_pill"
+            visible: mainWindow.panelDragActive; z: Theme.zDragPill
+            x: Math.round(mainWindow.panelDragX + 12); y: Math.round(mainWindow.panelDragY - height * 0.5)
+            width: Math.round(dragPillLabel.implicitWidth + 20 * Theme.uiScale); height: Math.round(28 * Theme.uiScale)
+            radius: Theme.radiusControl; color: Theme.popoverBg; border.width: 1; border.color: Theme.borderStrong
+            Text { id: dragPillLabel; anchors.centerIn: parent; text: mainWindow.panelDragLabel; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; color: Theme.textPrimary; renderType: Text.NativeRendering }
         }
 
         ThemeRevealOverlay {

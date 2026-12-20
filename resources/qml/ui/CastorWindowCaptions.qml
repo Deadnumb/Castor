@@ -7,6 +7,7 @@ import Castor 1.0
 RowLayout {
     id: captionsRoot
     spacing: 2
+    property bool hideSidebarToggle: false
 
     CastorIconButton {
         objectName: "btn_toggle_right_sidebar"
@@ -17,12 +18,14 @@ RowLayout {
         iconSize: Math.round(15 * Theme.uiScale)
         implicitWidth: Math.round(28 * Theme.uiScale)
         implicitHeight: Math.round(28 * Theme.uiScale)
+        visible: !captionsRoot.hideSidebarToggle
         active: layoutStore.rightSidebarOpen
         onClicked: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
     }
 
     CastorDivider {
         vertical: true
+        visible: !captionsRoot.hideSidebarToggle
         Layout.preferredHeight: Math.round(16 * Theme.uiScale)
         Layout.alignment: Qt.AlignVCenter
         Layout.leftMargin: 3

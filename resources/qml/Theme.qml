@@ -133,7 +133,12 @@ QtObject {
     }
 
     // Unified single-pass glass canvas & wallpaper scrim tokens for Pure Acrylic mode.
-    readonly property color pureGlassBg: Qt.rgba(0.038, 0.045, 0.062, 0.68 + pureDimDelta)
+    function pureGlassBgFor(opacity) {
+        const val = (opacity === undefined || isNaN(Number(opacity))) ? 0.68 : Number(opacity)
+        const alpha = Math.max(0.08, Math.min(0.95, val + pureDimDelta))
+        return Qt.rgba(0.038, 0.045, 0.062, alpha)
+    }
+    readonly property color pureGlassBg: pureGlassBgFor(0.68)
     function wallpaperScrimFor(opacity) {
         const clamped = Math.max(0.0, Math.min(1.0, Number(opacity || 0)))
         return Qt.rgba(0.025, 0.032, 0.048, Math.min(0.68, 0.28 + clamped * 0.36))

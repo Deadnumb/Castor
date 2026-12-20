@@ -47,6 +47,7 @@ Rectangle {
         { label: "向右拆分", keys: ["Ctrl", "Shift", "D"] },
         { label: "向下拆分", keys: ["Alt", "Shift", "D"] },
         { label: "关闭标签", keys: ["Ctrl", "W"] },
+        { label: "放大/还原窗格", keys: ["Ctrl", "Shift", "M"] },
         { label: "缩放", keys: ["Ctrl", "± / 0"] }
     ]
 
@@ -427,11 +428,10 @@ Rectangle {
                                     }
                                 }
 
-                                CardDivider { visible: windowHost.backgroundImagePath.length > 0 }
+                                CardDivider {}
 
                                 SettingsRow {
-                                    label: "背景透明度"
-                                    visible: windowHost.backgroundImagePath.length > 0
+                                    label: "背景不透明度"
 
                                     Slider {
                                         id: wallpaperOpacitySlider
@@ -441,7 +441,7 @@ Rectangle {
                                         Layout.preferredWidth: Math.round(180 * Theme.uiScale)
                                         implicitHeight: Math.round(24 * Theme.uiScale)
                                         from: 0.05
-                                        to: 0.85
+                                        to: 0.95
                                         stepSize: 0.05
                                         value: windowHost.backgroundOpacity
                                         onMoved: windowHost.backgroundOpacity = value
