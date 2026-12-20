@@ -17,6 +17,7 @@ namespace castor::platform {
 class WindowHost : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     Q_PROPERTY(bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)
+    Q_PROPERTY(bool pureAcrylic READ pureAcrylic WRITE setPureAcrylic NOTIFY pureAcrylicChanged)
     Q_PROPERTY(bool maximized READ maximized NOTIFY maximizedChanged)
     Q_PROPERTY(bool windowActive READ windowActive NOTIFY windowActiveChanged)
     Q_PROPERTY(QString memoryText READ memoryText NOTIFY memoryTextChanged)
@@ -35,6 +36,9 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
 
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool dark);
+
+    bool pureAcrylic() const { return m_pureAcrylic; }
+    void setPureAcrylic(bool enabled);
 
     bool maximized() const { return m_maximized; }
     bool windowActive() const { return m_windowActive; }
@@ -63,6 +67,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
 
   signals:
     void darkModeChanged();
+    void pureAcrylicChanged();
     void maximizedChanged();
     void windowActiveChanged();
     void memoryTextChanged();
@@ -83,6 +88,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     QPointer<QQuickWindow> m_window;
     std::uintptr_t m_nativeHandle = 0;
     bool m_darkMode = false;
+    bool m_pureAcrylic = false;
     bool m_maximized = false;
     bool m_windowActive = true;
     bool m_wasMinimized = false;

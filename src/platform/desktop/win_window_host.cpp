@@ -50,7 +50,12 @@ void WindowHost::attachNativeWindow() {
     style &= ~WS_BORDER;
     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+    // Clear the Win32 class background brush so GDI never caches or paints white rectangles.
+    SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, 0);
+
+    const BackdropStyle backdropStyle =
+        m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+    applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive, backdropStyle);
 
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -89,7 +94,10 @@ void WindowHost::syncMaximizedState() {
     }
     if (m_maximized != isMax) {
         m_maximized = isMax;
-        refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        const BackdropStyle backdropStyle =
+            m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+        refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive,
+                                      backdropStyle, true);
         scheduleWindowRepaint();
         emit maximizedChanged();
     }
@@ -323,7 +331,10 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
         const bool active = LOWORD(msg->wParam) != WA_INACTIVE;
         setWindowActiveState(active);
         if (active && !IsIconic(msg->hwnd)) {
-            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            const BackdropStyle backdropStyle =
+                m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive,
+                                          backdropStyle, false);
             scheduleWindowRepaint();
         }
         break;
@@ -342,16 +353,15 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
         } else {
             syncMaximizedState();
         }
-        if (restoredFromMinimized) {
-            // Re-bind the DWM Acrylic surface and client frame margins after restore from taskbar.
-            applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
-            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
-            scheduleWindowRepaint();
-        } else if (m_maximized != prevMax) {
-            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        const bool maxChanged = (m_maximized != prevMax);
+        if (restoredFromMinimized || maxChanged) {
+            const BackdropStyle backdropStyle =
+                m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive,
+                                          backdropStyle, true);
             scheduleWindowRepaint();
         }
-        if (m_maximized != prevMax) {
+        if (maxChanged) {
             emit maximizedChanged();
         }
         break;
@@ -369,14 +379,19 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
 
     case WM_EXITSIZEMOVE: {
         if (!IsIconic(msg->hwnd)) {
-            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            const BackdropStyle backdropStyle =
+                m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive,
+                                          backdropStyle, true);
             scheduleWindowRepaint();
         }
         break;
     }
 
     case WM_DWMCOMPOSITIONCHANGED: {
-        applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        const BackdropStyle backdropStyle =
+            m_pureAcrylic ? BackdropStyle::Acrylic : BackdropStyle::None;
+        applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive, backdropStyle);
         scheduleWindowRepaint();
         break;
     }

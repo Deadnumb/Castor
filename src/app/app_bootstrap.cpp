@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -122,11 +123,35 @@ QString installLogHandler(const QString &dataDir) {
 }
 
 void applyAppUiFont(QGuiApplication &app, const QString &primary) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QFontDatabase::setApplicationFallbackFontFamilies(
+        QChar::Script_Han,
+        {QStringLiteral("Microsoft YaHei UI"),
+         QStringLiteral("Noto Sans SC"),
+         QStringLiteral("PingFang SC")});
+#endif
+    const QStringList cjkSubstitutions = {
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Noto Sans SC"),
+    };
+    const QStringList latinAndMonoFamilies = {
+        QStringLiteral("Segoe UI"),
+        QStringLiteral("Segoe UI Variable Text"),
+        QStringLiteral("Geist"),
+        QStringLiteral("Inter"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Consolas"),
+    };
+    for (const QString &fam : latinAndMonoFamilies) {
+        QFont::insertSubstitutions(fam, cjkSubstitutions);
+    }
+
     QFont uiFont(primary);
     QStringList families{primary};
 #ifdef Q_OS_WIN
     const QStringList fallbacks = {
         QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Noto Sans SC"),
         QStringLiteral("Segoe UI Variable Text"),
         QStringLiteral("Segoe UI"),
     };
@@ -138,7 +163,7 @@ void applyAppUiFont(QGuiApplication &app, const QString &primary) {
 #endif
     uiFont.setFamilies(families);
     uiFont.setPixelSize(14);
-    uiFont.setHintingPreference(QFont::PreferFullHinting);
+    uiFont.setHintingPreference(QFont::PreferVerticalHinting);
     app.setFont(uiFont);
 }
 

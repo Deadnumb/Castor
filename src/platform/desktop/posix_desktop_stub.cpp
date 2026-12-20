@@ -27,11 +27,13 @@ void updateWindowCornerRounding(std::uintptr_t nativeHandle, bool maximized) {
 }
 
 void refreshWindowBackdropAndFrame(std::uintptr_t nativeHandle, bool darkMode, bool maximized,
-                                   bool windowActive) {
+                                   bool windowActive, BackdropStyle style, bool rebuildBackdrop) {
     (void)nativeHandle;
     (void)darkMode;
     (void)maximized;
     (void)windowActive;
+    (void)style;
+    (void)rebuildBackdrop;
 }
 
 SystemTray::SystemTray(QObject *parent) : QObject(parent) {}
