@@ -190,6 +190,7 @@ Rectangle {
                                     readonly property string tabIcon: {
                                         if (tabKind === "chat") return vendorInfo.icon
                                         if (tabKind === "terminal") return "terminal"
+                                        if (tabKind === "git-graph") return "gitBrand"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
                                     readonly property color tabIconColor: {

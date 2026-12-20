@@ -23,6 +23,7 @@ Rectangle {
     readonly property real openProgress: targetWidth > 0 ? Math.max(0.0, Math.min(1.0, width / targetWidth)) : 0.0
 
     signal fileActivated(string title, string filePath)
+    signal openGitGraphRequested()
 
     function statusColorFor(code) {
         if (code === "A" || code === "?") return Theme.statusGreen
@@ -503,6 +504,17 @@ Rectangle {
                 expanded: rightBar.graphExpanded
                 title: "提交图"
                 onToggled: rightBar.graphExpanded = !rightBar.graphExpanded
+
+                CastorIconButton {
+                    objectName: "btn_open_git_graph"
+                    accessibleName: "Open Git Graph Tab"
+                    tooltipText: "打开提交图标签页"
+                    iconName: "gitBrand"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(24 * Theme.uiScale)
+                    implicitHeight: Math.round(24 * Theme.uiScale)
+                    onClicked: rightBar.openGitGraphRequested()
+                }
 
                 CastorIconButton {
                     objectName: "btn_git_refresh"

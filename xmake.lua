@@ -172,6 +172,7 @@ target("castor_core")
         "src/core/storage/async_writer.cpp",
         "src/core/storage/runtime_store.cpp",
         "src/core/git/libgit2_service.cpp",
+        "src/core/git/git_graph_layout.cpp",
         "src/core/text/treesitter_highlighter.cpp",
         "src/platform/ipc/win_named_pipe.cpp",
         "src/platform/ipc/win_pipe_client.cpp",
@@ -231,7 +232,8 @@ target("castor_tests")
         "tests/cpp/test_runtime_core.cpp",
         "tests/cpp/test_orchestration.cpp",
         "tests/cpp/test_viewer_treesitter.cpp",
-        "tests/cpp/test_glaze_storage.cpp"
+        "tests/cpp/test_glaze_storage.cpp",
+        "tests/cpp/test_git_graph.cpp"
     )
 target_end()
 
@@ -289,6 +291,7 @@ target("castor")
     add_files("src/app/bridge/agent_discovery.h", "src/app/bridge/agent_discovery.cpp")
     add_files("src/app/bridge/chat_message_model.h", "src/app/bridge/chat_message_model.cpp")
     add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
+    add_files("src/app/bridge/git_graph_model.h", "src/app/bridge/git_graph_model.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
     add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")

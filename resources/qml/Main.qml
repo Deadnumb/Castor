@@ -347,6 +347,9 @@ Window {
                 } else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) {
                     comp = filePaneComp
                     props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow }
+                } else if (meta.kind === "git-graph") {
+                    comp = gitGraphPaneComp
+                    props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, zoomCategory: "code", contextMenuHost: mainWindow }
                 } else if (meta.kind === "file") {
                     comp = codePaneComp
                     props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow }
@@ -532,6 +535,7 @@ Window {
     Component { id: chatPaneComp; AgentChatPane {} }
     Component { id: filePaneComp; MarkdownPane {} }
     Component { id: codePaneComp; CodeViewerPane {} }
+    Component { id: gitGraphPaneComp; GitGraphPane {} }
 
     Component {
         id: splitHandleComp
@@ -641,6 +645,9 @@ Window {
                     onWidthChanged: mainWindow.schedulePaneSync()
                     onFileActivated: function(title, path) {
                         layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
+                    }
+                    onOpenGitGraphRequested: {
+                        layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath)
                     }
 
                     Behavior on Layout.preferredWidth {

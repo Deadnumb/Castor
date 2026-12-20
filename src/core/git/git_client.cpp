@@ -1,5 +1,6 @@
 #include "git_client.h"
 
+#include "core/git/git_graph_layout.h"
 #include "core/git/libgit2_service.h"
 
 #include <QDir>
@@ -284,4 +285,153 @@ QString GitClient::commitAllChanges(const QString &repoPath, const QString &mess
         return QString::fromStdString(commitRes.error);
     }
     return QString();
+}
+
+QVariantMap GitClient::loadCommitGraph(const QString &repoPath, int maxCommits)
+{
+    QVariantMap out;
+    if (repoPath.isEmpty()) {
+        out.insert(QStringLiteral("ok"), false);
+        out.insert(QStringLiteral("error"), QStringLiteral("Repository path is empty"));
+        return out;
+    }
+
+    const int limit = qBound(1, maxCommits, 1000);
+    const auto snap = castor::core::git_graph::loadCommitGraph(
+        repoPath.toStdString(), static_cast<std::size_t>(limit));
+
+    out.insert(QStringLiteral("ok"), snap.ok);
+    out.insert(QStringLiteral("error"), QString::fromStdString(snap.error));
+    out.insert(QStringLiteral("maxColumns"), snap.maxColumns);
+    out.insert(QStringLiteral("headBranch"), QString::fromStdString(snap.headBranch));
+    out.insert(QStringLiteral("headHash"), QString::fromStdString(snap.headHash));
+
+    QVariantList rows;
+    rows.reserve(static_cast<qsizetype>(snap.rows.size()));
+    for (const auto &row : snap.rows) {
+        QVariantList parents;
+        parents.reserve(static_cast<qsizetype>(row.parentHashes.size()));
+        for (const auto &p : row.parentHashes) {
+            parents.append(QString::fromStdString(p));
+        }
+
+        QVariantList refs;
+        refs.reserve(static_cast<qsizetype>(row.refs.size()));
+        for (const auto &ref : row.refs) {
+            refs.append(QVariantMap{
+                {QStringLiteral("name"), QString::fromStdString(ref.name)},
+                {QStringLiteral("kind"), QString::fromStdString(ref.kind)},
+            });
+        }
+
+        QVariantList activeLanes;
+        activeLanes.reserve(static_cast<qsizetype>(row.activeLanes.size()));
+        for (int col : row.activeLanes) {
+            activeLanes.append(col);
+        }
+
+        QVariantList segments;
+        segments.reserve(static_cast<qsizetype>(row.segments.size()));
+        for (const auto &seg : row.segments) {
+            segments.append(QVariantMap{
+                {QStringLiteral("fromCol"), seg.fromCol},
+                {QStringLiteral("toCol"), seg.toCol},
+                {QStringLiteral("colorIndex"), seg.colorIndex},
+                {QStringLiteral("kind"), QString::fromStdString(seg.kind)},
+            });
+        }
+
+        rows.append(QVariantMap{
+            {QStringLiteral("commitHash"), QString::fromStdString(row.hash)},
+            {QStringLiteral("shortHash"), QString::fromStdString(row.shortHash)},
+            {QStringLiteral("parentHashes"), parents},
+            {QStringLiteral("subject"), QString::fromStdString(row.subject)},
+            {QStringLiteral("author"), QString::fromStdString(row.author)},
+            {QStringLiteral("email"), QString::fromStdString(row.email)},
+            {QStringLiteral("relativeDate"), QString::fromStdString(row.relativeDate)},
+            {QStringLiteral("refs"), refs},
+            {QStringLiteral("column"), row.column},
+            {QStringLiteral("colorIndex"), row.colorIndex},
+            {QStringLiteral("isHead"), row.isHead},
+            {QStringLiteral("isMerge"), row.isMerge},
+            {QStringLiteral("activeLanes"), activeLanes},
+            {QStringLiteral("segments"), segments},
+        });
+    }
+    out.insert(QStringLiteral("rows"), rows);
+    return out;
+}
+
+QVariantList GitClient::commitChangedFiles(const QString &repoPath, const QString &commitHash, QString *outError)
+{
+    QVariantList result;
+    if (outError) outError->clear();
+    if (repoPath.isEmpty() || commitHash.isEmpty()) return result;
+
+    std::vector<castor::core::git_graph::GitChangedFile> files;
+    std::string err;
+    if (!castor::core::git_graph::commitChangedFiles(repoPath.toStdString(), commitHash.toStdString(), files, err)) {
+        if (outError) *outError = QString::fromStdString(err);
+        return result;
+    }
+
+    result.reserve(static_cast<qsizetype>(files.size()));
+    for (const auto &f : files) {
+        const QString fullPath = QString::fromStdString(f.path);
+        const qsizetype slash = fullPath.lastIndexOf(QLatin1Char('/'));
+        const QString fileName = slash >= 0 ? fullPath.mid(slash + 1) : fullPath;
+        const QString dirName = slash >= 0 ? fullPath.left(slash) : QString();
+        result.append(QVariantMap{
+            {QStringLiteral("path"), fullPath},
+            {QStringLiteral("oldPath"), QString::fromStdString(f.oldPath)},
+            {QStringLiteral("name"), fileName},
+            {QStringLiteral("dir"), dirName},
+            {QStringLiteral("status"), QString::fromStdString(f.status)},
+            {QStringLiteral("additions"), f.additions},
+            {QStringLiteral("deletions"), f.deletions},
+        });
+    }
+    return result;
+}
+
+QVariantList GitClient::commitFileDiff(const QString &repoPath,
+                                       const QString &commitHash,
+                                       const QString &filePath,
+                                       QString *outError)
+{
+    QVariantList result;
+    if (outError) outError->clear();
+    if (repoPath.isEmpty() || commitHash.isEmpty() || filePath.isEmpty()) return result;
+
+    std::vector<castor::core::git_graph::GitDiffLine> lines;
+    std::string err;
+    if (!castor::core::git_graph::commitFileDiff(
+            repoPath.toStdString(), commitHash.toStdString(), filePath.toStdString(), lines, err)) {
+        if (outError) *outError = QString::fromStdString(err);
+        return result;
+    }
+
+    result.reserve(static_cast<qsizetype>(lines.size()));
+    for (const auto &line : lines) {
+        result.append(QVariantMap{
+            {QStringLiteral("origin"), QString::fromStdString(line.origin)},
+            {QStringLiteral("oldLineNo"), line.oldLineNo},
+            {QStringLiteral("newLineNo"), line.newLineNo},
+            {QStringLiteral("text"), QString::fromStdString(line.text)},
+        });
+    }
+    return result;
+}
+
+QString GitClient::checkoutRef(const QString &repoPath, const QString &refOrHash)
+{
+    const auto res = castor::core::git_graph::checkoutRef(repoPath.toStdString(), refOrHash.toStdString());
+    return res.ok ? QString() : QString::fromStdString(res.error);
+}
+
+QString GitClient::createBranch(const QString &repoPath, const QString &branchName, const QString &targetHash)
+{
+    const auto res = castor::core::git_graph::createBranch(
+        repoPath.toStdString(), branchName.toStdString(), targetHash.toStdString());
+    return res.ok ? QString() : QString::fromStdString(res.error);
 }

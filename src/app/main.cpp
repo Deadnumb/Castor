@@ -1,5 +1,6 @@
 #include "app/app_bootstrap.h"
 #include "app/bridge/agent_bridge.h"
+#include "app/bridge/git_graph_model.h"
 #include "app/terminal/terminal_item.h"
 #include "app/terminal/terminal_profile.h"
 #include "app/ui/icon_provider.h"
@@ -54,6 +55,7 @@ int main(int argc, char *argv[]) {
     castor::platform::WindowHost windowHost;
     castor::platform::SystemTray systemTray;
     AgentBridge agentBridge(opts.dataDir);
+    GitGraphModel gitGraphModel;
     TerminalProfile terminalPrefs(opts.dataDir);
     WorkspaceLayoutStore layoutStore(opts.dataDir);
 
@@ -89,6 +91,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider(QStringLiteral("castor-icon"), new CastorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHost"), &windowHost);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("gitGraphModel"), &gitGraphModel);
     engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);
     engine.rootContext()->setContextProperty(QStringLiteral("layoutStore"), &layoutStore);
     engine.rootContext()->setContextProperty(QStringLiteral("castorHeadlessCheck"),
