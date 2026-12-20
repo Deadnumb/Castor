@@ -22,6 +22,8 @@ RowLayout {
     CastorIconButton {
         objectName: "btn_toggle_right_sidebar"
         accessibleName: "Toggle Right Sidebar"
+        tooltipText: layoutStore.rightSidebarOpen ? "收起右侧栏" : "展开右侧栏"
+        tooltipShortcut: "Ctrl+Shift+E"
         iconName: "panelRight"
         iconSize: Math.round(15 * Theme.uiScale)
         implicitWidth: Math.round(28 * Theme.uiScale)

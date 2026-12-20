@@ -146,6 +146,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_act_sessions"
                     accessibleName: "Sessions View"
+                    tooltipText: "项目与会话"
                     iconName: "messageSquare"
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)
@@ -168,6 +169,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_act_search"
                     accessibleName: "Search Projects and Sessions"
+                    tooltipText: "搜索项目或会话"
                     iconName: "search"
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)
@@ -180,7 +182,7 @@ Rectangle {
                             searchInput.text = ""
                         } else {
                             sidebar.activeActivity = "search"
-                            searchInput.forceActiveFocus()
+                            searchInput.focusInput()
                         }
                     }
                 }
@@ -195,6 +197,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_new_task"
                     accessibleName: "New Task"
+                    tooltipText: "创建工作区"
                     iconName: "zap"
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)
@@ -214,7 +217,8 @@ Rectangle {
         }
 
         // Inline live search filter box toggled by btn_act_search
-        Rectangle {
+        CastorTextField {
+            id: searchInput
             visible: sidebar.searchOpen
             Layout.fillWidth: true
             Layout.leftMargin: Math.round(10 * Theme.uiScale)
@@ -222,59 +226,11 @@ Rectangle {
             Layout.topMargin: Math.round(6 * Theme.uiScale)
             Layout.bottomMargin: Math.round(4 * Theme.uiScale)
             implicitHeight: Math.round(28 * Theme.uiScale)
-            radius: Theme.radiusControl
-            color: Theme.inputBg
-            border.width: 1
-            border.color: searchInput.activeFocus ? Theme.borderStrong : Theme.border
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                spacing: Math.round(6 * Theme.uiScale)
-
-                VectorIcon {
-                    Layout.preferredWidth: Math.round(12 * Theme.uiScale)
-                    Layout.preferredHeight: Math.round(12 * Theme.uiScale)
-                    name: "search"
-                    color: Theme.textMuted
-                }
-
-                TextField {
-                    id: searchInput
-                    objectName: "sidebar_search_input"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    placeholderText: "筛选项目或会话..."
-                    placeholderTextColor: Theme.textMuted
-                    color: Theme.textPrimary
-                    font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontXs
-                    verticalAlignment: TextInput.AlignVCenter
-                    leftPadding: 0
-                    rightPadding: 0
-                    topPadding: 0
-                    bottomPadding: 0
-                    background: Item {}
-                    Accessible.role: Accessible.EditableText
-                    Accessible.name: "Filter Projects and Sessions"
-                    onTextChanged: sidebar.searchQuery = text
-                }
-
-                CastorIconButton {
-                    visible: sidebar.searchQuery.length > 0
-                    objectName: "btn_clear_search"
-                    accessibleName: "Clear Search"
-                    iconName: "close"
-                    iconSize: Math.round(10 * Theme.uiScale)
-                    implicitWidth: Math.round(20 * Theme.uiScale)
-                    implicitHeight: Math.round(20 * Theme.uiScale)
-                    onClicked: {
-                        searchInput.text = ""
-                        sidebar.searchQuery = ""
-                    }
-                }
-            }
+            inputObjectName: "sidebar_search_input"
+            leadingIcon: "search"
+            placeholderText: "筛选项目或会话..."
+            accessibleName: "Filter Projects and Sessions"
+            onTextChanged: sidebar.searchQuery = text
         }
 
         // Projects & Sessions TreeView (or minimal open-folder button when empty)
@@ -334,6 +290,7 @@ Rectangle {
                         CastorIconButton {
                             objectName: "btn_add_project"
                             accessibleName: "Add Project Folder"
+                            tooltipText: "添加本地项目文件夹"
                             iconName: "plus"
                             iconSize: Math.round(12 * Theme.uiScale)
                             implicitWidth: Math.round(22 * Theme.uiScale)
@@ -437,6 +394,7 @@ Rectangle {
                                         CastorIconButton {
                                             objectName: "btn_new_sess_" + projGroup.modelData.id
                                             accessibleName: "New Session in " + projGroup.modelData.name
+                                            tooltipText: "新建工作区 / 会话"
                                             iconName: "plus"
                                             iconSize: Math.round(12 * Theme.uiScale)
                                             implicitWidth: Math.round(20 * Theme.uiScale)
@@ -512,7 +470,7 @@ Rectangle {
                                                 Layout.fillWidth: true
                                                 leftIndent: sessWrap.isNonMainWt ? 30 : 22
                                                 iconName: vendor.icon
-                                                iconColor: active ? Theme.textPrimary : vendor.color
+                                                iconColor: vendor.color
                                                 statusKind: sidebar.sessionStatusKind(sessWrap.modelData)
                                                 label: sessWrap.modelData.title
                                                 meta: sessWrap.modelData.updatedAt || ""
@@ -555,6 +513,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_prefs"
                     accessibleName: "Preferences"
+                    tooltipText: "外观与偏好设置"
                     iconName: "settings"
                     active: sidebar.showPrefsPopup
                     onClicked: sidebar.showPrefsPopup = !sidebar.showPrefsPopup
@@ -564,6 +523,8 @@ Rectangle {
                     id: skinToggleBtn
                     objectName: "btn_toggle_skin"
                     accessibleName: "Toggle Skin"
+                    tooltipText: "切换深浅主题"
+                    tooltipShortcut: "Ctrl+T"
                     iconName: Theme.dark ? "sun" : "moon"
                     onClicked: {
                         if (sidebar.themeRevealHost && sidebar.themeRevealHost.overlayRoot) {

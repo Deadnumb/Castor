@@ -70,6 +70,8 @@ RowLayout {
     CastorIconButton {
         objectName: chrome.collapsed ? "btn_expand_sidebar" : "btn_collapse_sidebar"
         accessibleName: chrome.collapsed ? "Expand Sidebar" : "Collapse Sidebar"
+        tooltipText: chrome.collapsed ? "展开侧栏" : "收起侧栏"
+        tooltipShortcut: "Ctrl+B"
         iconName: "panelLeft"
         iconSize: Math.round(15 * Theme.uiScale)
         implicitWidth: Math.round(28 * Theme.uiScale)

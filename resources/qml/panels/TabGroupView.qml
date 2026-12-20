@@ -177,7 +177,10 @@ Rectangle {
                                         if (tabKind === "terminal") return "terminal"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
-                                    readonly property color tabIconColor: isActive ? Theme.textPrimary : Theme.textSecondary
+                                    readonly property color tabIconColor: {
+                                        if (tabKind === "chat" && vendorInfo) return vendorInfo.color
+                                        return isActive ? Theme.textPrimary : Theme.textSecondary
+                                    }
 
                                     height: Math.round(28 * Theme.uiScale)
                                     readonly property real perTabBudget: Math.max(
@@ -310,16 +313,25 @@ Rectangle {
                                 }
                             }
 
-                            // Adjacent '+' button right after the last tab
+                            // Adjacent '+' button opening the quick-new tab/agent dropdown menu
                             CastorIconButton {
+                                id: addTabBtn
                                 anchors.verticalCenter: parent.verticalCenter
                                 objectName: "btn_add_term_" + groupRoot.groupId
-                                accessibleName: "New Terminal Tab"
+                                accessibleName: "New Tab Menu"
+                                tooltipText: "新建标签页或代理"
+                                tooltipShortcut: "Ctrl+Shift+T"
                                 iconName: "plus"
                                 iconSize: Math.round(13 * Theme.uiScale)
                                 implicitWidth: Math.round(24 * Theme.uiScale)
                                 implicitHeight: Math.round(24 * Theme.uiScale)
-                                onClicked: layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                                onClicked: {
+                                    if (groupRoot.dragHost) {
+                                        groupRoot.dragHost.openNewTabMenu(addTabBtn, groupRoot.groupId)
+                                    } else {
+                                        layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                                    }
+                                }
                             }
                         }
                     }
@@ -334,6 +346,7 @@ Rectangle {
                     CastorIconButton {
                         objectName: "btn_add_chat_" + groupRoot.groupId
                         accessibleName: "New Chat Tab"
+                        tooltipText: "创建工作区 / 对话"
                         iconName: "messageSquare"
                         iconSize: Math.round(13 * Theme.uiScale)
                         implicitWidth: Math.round(24 * Theme.uiScale)
@@ -348,6 +361,7 @@ Rectangle {
                     CastorIconButton {
                         objectName: "btn_split_h_" + groupRoot.groupId
                         accessibleName: "Split Right"
+                        tooltipText: "向右分屏"
                         iconName: "splitV"
                         iconSize: Math.round(13 * Theme.uiScale)
                         implicitWidth: Math.round(24 * Theme.uiScale)
@@ -358,6 +372,7 @@ Rectangle {
                     CastorIconButton {
                         objectName: "btn_split_v_" + groupRoot.groupId
                         accessibleName: "Split Down"
+                        tooltipText: "向下分屏"
                         iconName: "splitH"
                         iconSize: Math.round(13 * Theme.uiScale)
                         implicitWidth: Math.round(24 * Theme.uiScale)

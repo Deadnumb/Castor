@@ -3,20 +3,23 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 
-// Standard accessible Castor button (scaled cleanly with Theme.uiScale)
+// Standard accessible Castor button with spring press physics and optional keycap tooltip.
 Rectangle {
     id: root
     property string text: ""
     property string iconName: ""
     property string accessibleName: text
+    property string tooltipText: ""
+    property string tooltipShortcut: ""
     property string variant: "surface" // "surface" | "ghost" | "accent"
     property bool active: false
+    property bool _dismissedByClick: false
     signal clicked()
 
-    implicitHeight: Math.round(28 * Theme.uiScale)
-    implicitWidth: row.implicitWidth + Math.round(18 * Theme.uiScale)
+    implicitHeight: Math.round(30 * Theme.uiScale)
+    implicitWidth: row.implicitWidth + Math.round(20 * Theme.uiScale)
     radius: Theme.radiusControl
-    scale: ma.pressed ? 0.97 : 1.0
+    scale: ma.pressed ? 0.96 : 1.0
     color: {
         if (variant === "accent") return ma.containsMouse ? Theme.accentHover : Theme.accent
         if (variant === "ghost") return (ma.containsMouse || active) ? Theme.btnHover : "transparent"
@@ -26,7 +29,13 @@ Rectangle {
     border.color: Theme.btnBorder
 
     Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-    Behavior on scale { NumberAnimation { duration: Theme.motionInstantMs; easing.type: Easing.OutCubic } }
+    Behavior on scale {
+        NumberAnimation {
+            duration: Theme.motionFastMs
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.easeSpringPopCurve
+        }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
@@ -55,11 +64,21 @@ Rectangle {
         }
     }
 
+    CastorTooltip {
+        visible: !root._dismissedByClick && root.tooltipText.length > 0 && ma.containsMouse && !ma.pressed
+        text: root.tooltipText
+        shortcut: root.tooltipShortcut
+    }
+
     MouseArea {
         id: ma
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.clicked()
+        onExited: root._dismissedByClick = false
+        onClicked: {
+            root._dismissedByClick = true
+            root.clicked()
+        }
     }
 }

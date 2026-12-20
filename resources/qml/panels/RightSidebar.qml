@@ -96,6 +96,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_right_act_files"
                     accessibleName: "Files View"
+                    tooltipText: "项目文件"
                     iconName: "projects"
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)
@@ -114,6 +115,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_right_act_git"
                     accessibleName: "Git View"
+                    tooltipText: "源代码管理"
                     iconName: "branch"
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)

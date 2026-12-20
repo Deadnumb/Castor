@@ -145,23 +145,35 @@ Window {
         }
     }
 
+    function openNewTabMenu(anchorItem, targetGroupId) {
+        newTabPopover.openAnchored(anchorItem, windowRoot, targetGroupId || "")
+    }
+
     function openAgentPicker(projectId, targetGroupId) {
+        agentPickerProjectId = projectId || ""
+        agentPickerGroupId = targetGroupId || ""
+        createWorkspaceDialog.openFor(agentPickerProjectId, agentPickerGroupId)
+    }
+
+    function confirmWorkspaceLaunch(pid, gid, agentId, modelId, openMode, wsTitle) {
+        if (openMode === "terminal" || agentId === "terminal") {
+            const title = (wsTitle && wsTitle.length > 0) ? wsTitle : "pwsh 7"
+            layoutStore.openTab("terminal", title, "", "", agentBridge.workspacePath, gid || "")
+            return
+        }
         if (agentBridge.projects.length === 0) {
             openFolderAction()
             if (agentBridge.projects.length === 0) return
         }
-        agentPickerProjectId = projectId || ""
-        agentPickerGroupId = targetGroupId || ""
-        agentPickerPopup.open()
-    }
-
-    function confirmAgentPick(provider) {
-        const pid = agentPickerProjectId
-        const gid = agentPickerGroupId
-        agentPickerPopup.close()
-        const sid = agentBridge.startNewTask(pid, provider)
+        if (modelId && modelId.length > 0) {
+            agentBridge.activeModel = modelId
+        }
+        const sid = agentBridge.startNewTask(pid || "", agentId || "codex")
         if (sid && sid.length > 0) {
-            layoutStore.openTab("chat", agentBridge.activeSessionTitle || provider, "", sid, agentBridge.workspacePath, gid)
+            const tabTitle = (wsTitle && wsTitle.length > 0)
+                             ? wsTitle
+                             : (agentBridge.activeSessionTitle || agentId || "chat")
+            layoutStore.openTab("chat", tabTitle, "", sid, agentBridge.workspacePath, gid || "")
         }
     }
 
@@ -678,9 +690,38 @@ Window {
             onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX) }
         }
 
-        NewSessionPopup {
-            id: agentPickerPopup
-            onAgentSelected: function(provider) { mainWindow.confirmAgentPick(provider) }
+        NewTabPopover {
+            id: newTabPopover
+            onOpenTerminalRequested: function(gid) {
+                layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "")
+            }
+            onOpenAgentRequested: function(provider, gid) {
+                mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "chat", "")
+            }
+            onOpenGitViewRequested: {
+                rightSidebar.activeView = "git"
+                layoutStore.rightSidebarOpen = true
+                agentBridge.refreshGitStatus()
+            }
+            onOpenFilesViewRequested: {
+                rightSidebar.activeView = "files"
+                layoutStore.rightSidebarOpen = true
+            }
+            onOpenWorkspaceDialogRequested: function(gid) {
+                mainWindow.openAgentPicker("", gid || "")
+            }
+            onOpenSettingsRequested: {
+                layoutStore.sidebarCollapsed = false
+                sidebar.showPrefsPopup = true
+            }
+        }
+
+        CreateWorkspaceDialog {
+            id: createWorkspaceDialog
+            onOpenFolderRequested: mainWindow.openFolderAction()
+            onLaunchRequested: function(pid, gid, agentId, modelId, openMode, wsTitle) {
+                mainWindow.confirmWorkspaceLaunch(pid, gid, agentId, modelId, openMode, wsTitle)
+            }
         }
 
         TabDragOverlay {

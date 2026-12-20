@@ -22,10 +22,13 @@ IconAsset resolveAsset(const QString &name) {
         return {QStringLiteral(":/icons/vendors/openai.svg"), true, false, 0.06};
     }
     if (name == QLatin1String("claude")) {
-        return {QStringLiteral(":/icons/vendors/claude.svg"), true, false, 0.06};
+        return {QStringLiteral(":/icons/vendors/claude.svg"), false, false, 0.06};
     }
     if (name == QLatin1String("gemini")) {
-        return {QStringLiteral(":/icons/vendors/gemini.svg"), true, false, 0.06};
+        return {QStringLiteral(":/icons/vendors/gemini.svg"), false, false, 0.06};
+    }
+    if (name == QLatin1String("powershell") || name == QLatin1String("gitBrand")) {
+        return {QStringLiteral(":/icons/ui/%1.svg").arg(name), false, false, 0.02};
     }
     return {QStringLiteral(":/icons/ui/%1.svg").arg(name), true, true, 0.0};
 }

@@ -88,6 +88,9 @@ QtObject {
     readonly property int motionInstantMs: 110
     readonly property int motionFastMs: 150
     readonly property int motionNormalMs: 220
+    readonly property int motionSpringPopMs: 240
+    readonly property int motionSegmentedMs: 220
+    readonly property int motionTooltipDelayMs: 320
     readonly property int motionSidebarOpenMs: 380
     readonly property int motionSidebarCloseMs: 300
     readonly property int motionThemeRevealMs: 320
@@ -97,6 +100,8 @@ QtObject {
     readonly property var easeOutExpoCurve: [0.16, 1.0, 0.3, 1.0, 1.0, 1.0]
     readonly property var easeSnappyCloseCurve: [0.32, 0.72, 0.0, 1.0, 1.0, 1.0]
     readonly property var easeStandardCurve: [0.2, 0.0, 0.0, 1.0, 1.0, 1.0]
+    readonly property var easeSpringPopCurve: [0.34, 1.38, 0.64, 1.0, 1.0, 1.0]
+    readonly property var easeEmphasizedCurve: [0.05, 0.7, 0.1, 1.0, 1.0, 1.0]
 
     // Elevation shadow metrics
     readonly property color shadowColor: pure
@@ -285,10 +290,28 @@ QtObject {
         ? Qt.rgba(0.0, 0.0, 0.0, 0.48)
         : Qt.rgba(0.0, 0.0, 0.0, 0.18)
 
-    // Monochrome Vendor Icons (zero color clutter in sidebars and tab bars)
-    readonly property color vendorOpenAI: textSecondary
-    readonly property color vendorClaude: textSecondary
-    readonly property color vendorGemini: textSecondary
+    // Tooltip, keycap, and sliding segmented-control surface tokens
+    readonly property color tooltipBg: dark ? "#262629" : "#141416"
+    readonly property color tooltipFg: "#FFFFFF"
+    readonly property color tooltipKeyBg: dark ? "#3A3A40" : "#2D2D32"
+    readonly property color tooltipKeyBorder: dark ? "#52525B" : "#44444B"
+    readonly property color tooltipKeyFg: "#E4E4E7"
+    readonly property color segmentedBg: pure
+        ? Qt.rgba(1, 1, 1, 0.08)
+        : (dark ? "#1B1B1F" : "#F0F0F2")
+    readonly property color segmentedThumbBg: pure
+        ? Qt.rgba(1, 1, 1, 0.18)
+        : (dark ? "#2E2E34" : "#FFFFFF")
+    readonly property color segmentedThumbBorder: pure
+        ? Qt.rgba(1, 1, 1, 0.16)
+        : (dark ? "#3F3F46" : "#E4E4E7")
+    readonly property color brandPowerShell: "#2563EB"
+    readonly property color brandGit: "#F05032"
+
+    // Authentic Vendor Brand Icon Colors (vivid brand identity on neutral Vercel chrome)
+    readonly property color vendorOpenAI: dark ? "#F4F4F5" : "#18181B"
+    readonly property color vendorClaude: "#D97757"
+    readonly property color vendorGemini: "#3186FF"
 
     function vendorMeta(agentType) {
         const v = String(agentType || "").toLowerCase()
