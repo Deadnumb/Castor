@@ -16,7 +16,6 @@ Rectangle {
     property int targetWidth: Theme.sidebarWidth
     property var themeRevealHost: null
     property var contextMenuHost: null
-    property bool showPrefsPopup: false
     property string activeActivity: "sessions" // "sessions" | "search" | "automations"
     property string searchQuery: ""
     property bool projectsExpanded: true
@@ -29,6 +28,7 @@ Rectangle {
     signal openSessionRequested(string sessionId, string title)
     signal requestCreateWorkspace()
     signal requestNewSession(string projectId)
+    signal openSettingsRequested()
 
     function isProjectCollapsed(projectId) {
         return Boolean(collapsedProjects[projectId])
@@ -538,13 +538,6 @@ Rectangle {
             }
         }
 
-        SidebarPrefsDrawer {
-            visible: sidebar.showPrefsPopup
-            themeRevealHost: sidebar.themeRevealHost
-            Layout.fillWidth: true
-            Layout.margins: Math.round(6 * Theme.uiScale)
-        }
-
         CastorDivider { Layout.fillWidth: true }
 
         // SidebarFooter: bottom-left aligned settings gear + circular-ripple theme toggle
@@ -561,10 +554,9 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_prefs"
                     accessibleName: "Preferences"
-                    tooltipText: "外观与偏好设置"
+                    tooltipText: "设置"
                     iconName: "settings"
-                    active: sidebar.showPrefsPopup
-                    onClicked: sidebar.showPrefsPopup = !sidebar.showPrefsPopup
+                    onClicked: sidebar.openSettingsRequested()
                 }
 
                 CastorIconButton {

@@ -13,6 +13,7 @@
         <file>qml/components/MarkdownCodeBlock.qml</file>
         <file>qml/components/MarkdownBlockView.qml</file>
         <file>qml/components/MarkdownBlockList.qml</file>
+        <file>qml/components/SearchableFontPicker.qml</file>
         <file>qml/ui/CastorAutocompleteMenu.qml</file>
         <file>qml/ui/CastorBrandChrome.qml</file>
         <file>qml/ui/CastorContextMenu.qml</file>
@@ -34,7 +35,7 @@
         <file>qml/ui/CastorWindowCaptions.qml</file>
         <file>qml/ui/SidebarResizeSash.qml</file>
         <file>qml/ui/ThemeRevealOverlay.qml</file>
-        <file>qml/panels/SidebarPrefsDrawer.qml</file>
+        <file>qml/panels/SettingsView.qml</file>
         <file>qml/panels/NewTabPopover.qml</file>
         <file>qml/panels/AgentModelMatrix.qml</file>
         <file>qml/panels/CreateWorkspaceDialog.qml</file>
