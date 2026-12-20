@@ -2,29 +2,31 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
-import "../components"
 import "../ui"
 
 // Collapsible SecondarySidebar hosting mutually exclusive Files and Git views.
+// Inner content keeps targetWidth fixed during width transitions so labels never wrap or jitter.
 Rectangle {
     id: rightBar
     objectName: "right_sidebar"
     color: Theme.rightSidebarBg
     clip: true
 
+    property int targetWidth: Theme.rightSidebarWidth
     property string activeView: "files" // "files" | "git"
     property bool filesExpanded: true
     property bool changesExpanded: true
     property bool graphExpanded: true
     property string gitFeedback: ""
 
+    readonly property real openProgress: targetWidth > 0 ? Math.max(0.0, Math.min(1.0, width / targetWidth)) : 0.0
+
     signal fileActivated(string title, string filePath)
-    signal closeRequested()
 
     function statusColorFor(code) {
         if (code === "A" || code === "?") return Theme.statusGreen
-        if (code === "D") return Theme.calloutDangerAccent
-        if (code === "R") return Theme.statusBlue
+        if (code === "D") return Theme.statusFailed
+        if (code === "R") return Theme.textSecondary
         return Theme.statusAmber
     }
 
@@ -51,11 +53,16 @@ Rectangle {
     }
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 1
+        id: innerRail
+        y: 0
+        x: 1 + Math.round(16 * (1.0 - rightBar.openProgress))
+        width: Math.max(rightBar.targetWidth, rightBar.width) - 1
+        height: rightBar.height
+        opacity: Math.max(0.0, Math.min(1.0, rightBar.openProgress * 1.35 - 0.15))
         spacing: 0
 
-        // Row 1: Right TitleBar aligned seamlessly with the top TabBar strip
+        // Row 1: Right TitleBar drag surface aligned at y = 40px with center TabBar.
+        // Pinned top-right layout/window captions float cleanly above this row in Main.qml.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
@@ -67,38 +74,21 @@ Rectangle {
                 onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                anchors.rightMargin: 0
-                spacing: 0
-
-                Item { Layout.fillWidth: true }
-
-                Loader {
-                    active: layoutStore.rightSidebarOpen
-                    visible: active
-                    Layout.fillHeight: true
-                    source: "qrc:/qml/ui/CastorWindowCaptions.qml"
-                }
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
             }
         }
 
-        // Row 2: Right ActivityBar with mutually exclusive [Files | Git] icon switcher
+        // Row 2: Enlarged 40px Right ActivityBar matching Left ActivityBar height + 1px divider
         Item {
             objectName: "right_activity_bar"
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.activityBarHeight
 
-            CastorDivider {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-            }
-
             RowLayout {
                 anchors.fill: parent
-                anchors.topMargin: 1
                 anchors.leftMargin: Math.round(8 * Theme.uiScale)
                 anchors.rightMargin: Math.round(8 * Theme.uiScale)
                 spacing: Math.round(4 * Theme.uiScale)
@@ -107,20 +97,27 @@ Rectangle {
                     objectName: "btn_right_act_files"
                     accessibleName: "Files View"
                     iconName: "projects"
-                    iconSize: Math.round(14 * Theme.uiScale)
-                    implicitWidth: Math.round(28 * Theme.uiScale)
-                    implicitHeight: Math.round(26 * Theme.uiScale)
+                    iconSize: Math.round(16 * Theme.uiScale)
+                    implicitWidth: Math.round(36 * Theme.uiScale)
+                    implicitHeight: Math.round(32 * Theme.uiScale)
                     active: rightBar.activeView === "files"
                     onClicked: rightBar.activeView = "files"
+                }
+
+                CastorDivider {
+                    vertical: true
+                    soft: true
+                    Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
                 }
 
                 CastorIconButton {
                     objectName: "btn_right_act_git"
                     accessibleName: "Git View"
                     iconName: "branch"
-                    iconSize: Math.round(14 * Theme.uiScale)
-                    implicitWidth: Math.round(28 * Theme.uiScale)
-                    implicitHeight: Math.round(26 * Theme.uiScale)
+                    iconSize: Math.round(16 * Theme.uiScale)
+                    implicitWidth: Math.round(36 * Theme.uiScale)
+                    implicitHeight: Math.round(32 * Theme.uiScale)
                     active: rightBar.activeView === "git"
                     onClicked: {
                         rightBar.activeView = "git"
@@ -132,8 +129,8 @@ Rectangle {
                         visible: agentBridge.gitDirtyCount > 0
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.rightMargin: 1
-                        anchors.bottomMargin: 1
+                        anchors.rightMargin: 2
+                        anchors.bottomMargin: 2
                         z: 2
                         height: Math.round(13 * Theme.uiScale)
                         width: Math.max(height, gitBadgeCountText.implicitWidth + Math.round(5 * Theme.uiScale))
@@ -155,6 +152,13 @@ Rectangle {
 
                 Item { Layout.fillWidth: true }
             }
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                soft: true
+            }
         }
 
         // View 1: Project Files ViewContainer
@@ -165,7 +169,6 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 0
 
-            // Collapsible project files section header
             CastorSectionHeader {
                 toggleObjectName: "btn_files_section_toggle"
                 accessibleName: "Toggle Project Files"
@@ -214,10 +217,7 @@ Rectangle {
                 boundsBehavior: Flickable.StopAtBounds
                 model: agentBridge.projectFiles
 
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                    width: 6
-                }
+                ScrollBar.vertical: CastorScrollBar {}
 
                 delegate: CastorTreeRow {
                     required property var modelData
@@ -250,7 +250,6 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 0
 
-            // CollapsibleSection 1: Changes
             CastorSectionHeader {
                 toggleObjectName: "btn_git_changes_toggle"
                 accessibleName: "Toggle Changes Section"
@@ -282,7 +281,7 @@ Rectangle {
                     radius: Theme.radiusControl
                     color: Theme.inputBg
                     border.width: 1
-                    border.color: gitCommitInput.activeFocus ? Theme.accent : Theme.borderStrong
+                    border.color: gitCommitInput.activeFocus ? Theme.borderStrong : Theme.border
 
                     ScrollView {
                         anchors.fill: parent
@@ -338,7 +337,7 @@ Rectangle {
                     text: rightBar.gitFeedback
                     font.family: Theme.uiFont
                     font.pixelSize: Theme.fontXs
-                    color: Theme.calloutDangerAccent
+                    color: Theme.statusFailed
                     wrapMode: Text.WordWrap
                     renderType: Text.NativeRendering
                 }
@@ -360,10 +359,7 @@ Rectangle {
                         boundsBehavior: Flickable.StopAtBounds
                         model: agentBridge.gitChangedFiles
 
-                        ScrollBar.vertical: ScrollBar {
-                            policy: ScrollBar.AsNeeded
-                            width: 6
-                        }
+                        ScrollBar.vertical: CastorScrollBar {}
 
                         delegate: Rectangle {
                             required property var modelData
@@ -410,7 +406,7 @@ Rectangle {
 
                                 Text {
                                     text: modelData.status
-                                    font.family: terminalPrefs.fontFamily
+                                    font.family: Theme.monoFont
                                     font.pixelSize: Theme.fontXs
                                     font.weight: Font.DemiBold
                                     color: rightBar.statusColorFor(modelData.status)
@@ -449,11 +445,8 @@ Rectangle {
                 }
             }
 
-            CastorDivider {
-                Layout.fillWidth: true
-            }
+            CastorDivider { Layout.fillWidth: true }
 
-            // CollapsibleSection 2: Commit Graph
             CastorSectionHeader {
                 toggleObjectName: "btn_git_graph_toggle"
                 accessibleName: "Toggle Commit Graph Section"
@@ -493,10 +486,7 @@ Rectangle {
                     boundsBehavior: Flickable.StopAtBounds
                     model: agentBridge.gitCommits
 
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                        width: 6
-                    }
+                    ScrollBar.vertical: CastorScrollBar {}
 
                     delegate: Item {
                         required property var modelData
@@ -511,7 +501,6 @@ Rectangle {
                             anchors.rightMargin: Math.round(10 * Theme.uiScale)
                             spacing: Math.round(6 * Theme.uiScale)
 
-                            // Vertical commit rail line + HEAD hollow ring / commit dot
                             Item {
                                 Layout.preferredWidth: Math.round(20 * Theme.uiScale)
                                 Layout.fillHeight: true
@@ -562,9 +551,10 @@ Rectangle {
 
                             Rectangle {
                                 visible: modelData.refName && modelData.refName.length > 0
-                                height: Math.round(17 * Theme.uiScale)
-                                width: Math.min(Math.round(82 * Theme.uiScale), refPillText.implicitWidth + Math.round(10 * Theme.uiScale))
-                                radius: height / 2
+                                readonly property int pillH: Math.round(17 * Theme.uiScale)
+                                Layout.preferredHeight: pillH
+                                Layout.preferredWidth: Math.min(Math.round(82 * Theme.uiScale), refPillText.implicitWidth + Math.round(10 * Theme.uiScale))
+                                radius: pillH / 2
                                 color: modelData.isHead ? Theme.accent : Theme.sidebarActiveBg
 
                                 Text {
@@ -587,7 +577,7 @@ Rectangle {
                             Text {
                                 visible: !(modelData.refName && modelData.refName.length > 0)
                                 text: modelData.hash
-                                font.family: terminalPrefs.fontFamily
+                                font.family: Theme.monoFont
                                 font.pixelSize: Theme.fontXs
                                 color: Theme.textMuted
                                 renderType: Text.NativeRendering
@@ -599,17 +589,12 @@ Rectangle {
                 Text {
                     visible: gitGraphList.count === 0
                     anchors.centerIn: parent
-                    text: "无提交记录"
+                    text: "暂无提交记录"
                     font.family: Theme.uiFont
                     font.pixelSize: Theme.fontXs
                     color: Theme.textMuted
                     renderType: Text.NativeRendering
                 }
-            }
-
-            Item {
-                visible: !rightBar.changesExpanded && !rightBar.graphExpanded
-                Layout.fillHeight: true
             }
         }
     }

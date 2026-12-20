@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import Castor 1.0
 
-// Reusable top-right LayoutControls and WindowControls cluster (zoom pill, left/right sidebar toggles, Win11 captions).
+// Reusable top-right LayoutControls and WindowControls cluster:
+// zoom reset pill (when scaled), single symmetric secondary-sidebar toggle, and native Win11 captions.
 RowLayout {
     id: captionsRoot
     spacing: 2
@@ -13,39 +14,28 @@ RowLayout {
         accessibleName: "Reset Zoom"
         text: Math.round(layoutStore.uiScale * 100) + "%"
         variant: "ghost"
-        implicitHeight: 24
-        implicitWidth: 44
+        implicitHeight: Math.round(24 * Theme.uiScale)
+        implicitWidth: Math.round(44 * Theme.uiScale)
         onClicked: layoutStore.resetZoom()
-    }
-
-    CastorIconButton {
-        objectName: "btn_toggle_left_sidebar"
-        accessibleName: "Toggle Left Sidebar"
-        iconName: "panelLeft"
-        iconSize: 14
-        implicitWidth: 26
-        implicitHeight: 26
-        active: !layoutStore.sidebarCollapsed
-        onClicked: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
     }
 
     CastorIconButton {
         objectName: "btn_toggle_right_sidebar"
         accessibleName: "Toggle Right Sidebar"
         iconName: "panelRight"
-        iconSize: 14
-        implicitWidth: 26
-        implicitHeight: 26
+        iconSize: Math.round(15 * Theme.uiScale)
+        implicitWidth: Math.round(28 * Theme.uiScale)
+        implicitHeight: Math.round(28 * Theme.uiScale)
         active: layoutStore.rightSidebarOpen
         onClicked: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
     }
 
     CastorDivider {
         vertical: true
-        Layout.preferredHeight: 16
+        Layout.preferredHeight: Math.round(16 * Theme.uiScale)
         Layout.alignment: Qt.AlignVCenter
-        Layout.leftMargin: 2
-        Layout.rightMargin: 2
+        Layout.leftMargin: 3
+        Layout.rightMargin: 3
     }
 
     Row {

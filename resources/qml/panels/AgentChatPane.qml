@@ -5,7 +5,8 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Agent chat pane with centered md4c Markdown rendering, collapsible tool trace strip, and floating rounded composer.
+// Agent chat pane with quiet collapsible reasoning section, md4c Markdown rendering,
+// minimal Copy-only message footer, and floating rounded composer.
 Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
@@ -35,14 +36,11 @@ Rectangle {
             clip: true
             topMargin: Math.round(18 * Theme.uiScale)
             bottomMargin: Math.round(18 * Theme.uiScale)
-            spacing: Math.round(16 * Theme.uiScale)
+            spacing: Math.round(18 * Theme.uiScale)
             boundsBehavior: Flickable.StopAtBounds
             model: agentBridge.messages
 
-            ScrollBar.vertical: ScrollBar {
-                policy: ScrollBar.AsNeeded
-                width: 6
-            }
+            ScrollBar.vertical: CastorScrollBar {}
 
             onCountChanged: Qt.callLater(positionViewAtEnd)
             onContentHeightChanged: if (agentBridge.streaming) Qt.callLater(positionViewAtEnd)
@@ -53,10 +51,18 @@ Rectangle {
                 required property int index
                 readonly property bool isUser: modelData.role === "user"
                 readonly property bool hasTrace: Boolean(modelData.traceText && modelData.traceText.length > 0)
+                readonly property bool isLatestStreaming: !isUser && agentBridge.streaming && (index === msgList.count - 1)
                 property bool traceExpanded: false
+                property bool copied: false
 
                 width: msgList.width
                 implicitHeight: msgCol.implicitHeight
+
+                Timer {
+                    id: copyResetTimer
+                    interval: 1400
+                    onTriggered: msgDelegate.copied = false
+                }
 
                 ColumnLayout {
                     id: msgCol
@@ -64,73 +70,91 @@ Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: Math.round(8 * Theme.uiScale)
 
-                    // Clickable collapsible tool trace strip
-                    Rectangle {
-                        id: traceStrip
+                    // Borderless quiet reasoning disclosure (neutral brain icon + shimmer while active, zero rail)
+                    ColumnLayout {
                         visible: msgDelegate.hasTrace
                         Layout.fillWidth: true
-                        implicitHeight: traceCol.implicitHeight
-                        radius: Theme.radiusControl
-                        color: Theme.centerSubtleBg
-                        border.width: 1
-                        border.color: Theme.borderSoft
-                        clip: true
+                        spacing: Math.round(4 * Theme.uiScale)
 
-                        ColumnLayout {
-                            id: traceCol
-                            width: parent.width
-                            spacing: 0
+                        Rectangle {
+                            objectName: "chat_trace_toggle_" + msgDelegate.index
+                            Accessible.role: Accessible.Button
+                            Accessible.name: msgDelegate.traceExpanded ? "Collapse reasoning" : "Expand reasoning"
+                            implicitWidth: reasonHeaderRow.implicitWidth + Math.round(12 * Theme.uiScale)
+                            implicitHeight: Math.round(24 * Theme.uiScale)
+                            radius: Theme.radiusControl
+                            color: reasonMa.containsMouse ? Theme.sidebarHover : "transparent"
 
-                            CastorSectionHeader {
-                                toggleObjectName: "chat_trace_toggle_" + msgDelegate.index
-                                accessibleName: msgDelegate.traceExpanded ? "Collapse tool trace" : "Expand tool trace"
-                                Layout.fillWidth: true
-                                implicitHeight: Math.round(28 * Theme.uiScale)
-                                expanded: msgDelegate.traceExpanded
-                                leadingIcon: msgDelegate.modelData.traceIcon || "zap"
-                                title: msgDelegate.modelData.traceText || ""
-                                titleFontFamily: terminalPrefs.fontFamily
-                                titlePixelSize: Theme.fontXs
-                                titleWeight: Font.Normal
-                                titleColor: Theme.textSecondary
-                                trailingMeta: msgDelegate.modelData.traceMs || ""
-                                hoverColor: Theme.btnHover
-                                radius: 0
-                                leftMargin: 0
-                                rightMargin: 0
-                                innerPadding: Math.round(10 * Theme.uiScale)
-                                onToggled: msgDelegate.traceExpanded = !msgDelegate.traceExpanded
+                            Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                            RowLayout {
+                                id: reasonHeaderRow
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: Math.round(4 * Theme.uiScale)
+                                spacing: Math.round(6 * Theme.uiScale)
+
+                                VectorIcon {
+                                    Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(14 * Theme.uiScale)
+                                    name: "brain"
+                                    color: Theme.textMuted
+                                }
+
+                                CastorThinkingShimmer {
+                                    text: "推理"
+                                    active: msgDelegate.isLatestStreaming
+                                    pixelSize: Theme.fontSm
+                                    baseColor: Theme.textMuted
+                                    shimmerColor: Theme.textPrimary
+                                }
+
+                                Text {
+                                    visible: Boolean(msgDelegate.modelData.traceMs && msgDelegate.modelData.traceMs.length > 0)
+                                    text: msgDelegate.modelData.traceMs || ""
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: Theme.fontXs
+                                    color: Theme.textReasoning
+                                    renderType: Text.NativeRendering
+                                }
+
+                                VectorIcon {
+                                    Layout.preferredWidth: Math.round(11 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(11 * Theme.uiScale)
+                                    name: msgDelegate.traceExpanded ? "chevronDown" : "chevronRight"
+                                    color: Theme.textMuted
+                                }
                             }
 
-                            Rectangle {
-                                visible: msgDelegate.traceExpanded
-                                Layout.fillWidth: true
-                                implicitHeight: 1
-                                color: Theme.borderSoft
+                            MouseArea {
+                                id: reasonMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: msgDelegate.traceExpanded = !msgDelegate.traceExpanded
                             }
+                        }
 
-                            TextEdit {
-                                visible: msgDelegate.traceExpanded
-                                Layout.fillWidth: true
-                                Layout.leftMargin: Math.round(12 * Theme.uiScale)
-                                Layout.rightMargin: Math.round(12 * Theme.uiScale)
-                                Layout.topMargin: Math.round(8 * Theme.uiScale)
-                                Layout.bottomMargin: Math.round(8 * Theme.uiScale)
-                                readOnly: true
-                                selectByMouse: true
-                                wrapMode: TextEdit.Wrap
-                                text: msgDelegate.modelData.traceText || ""
-                                font.family: terminalPrefs.fontFamily
-                                font.pixelSize: Theme.fontXs
-                                color: Theme.textSecondary
-                                selectionColor: Theme.accentSelection
-                                selectedTextColor: Theme.textPrimary
-                                renderType: Text.NativeRendering
-                            }
+                        TextEdit {
+                            visible: msgDelegate.traceExpanded
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Math.round(24 * Theme.uiScale)
+                            Layout.rightMargin: Math.round(8 * Theme.uiScale)
+                            Layout.bottomMargin: Math.round(4 * Theme.uiScale)
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            text: msgDelegate.modelData.traceText || ""
+                            font.family: Theme.uiFont
+                            font.pixelSize: Theme.fontXs
+                            color: Theme.textReasoning
+                            selectionColor: Theme.accentSelection
+                            selectedTextColor: Theme.textPrimary
+                            renderType: Text.NativeRendering
                         }
                     }
 
-                    // Soft modern user prompt block
+                    // Soft user prompt block
                     Rectangle {
                         visible: msgDelegate.isUser
                         Layout.fillWidth: true
@@ -166,10 +190,42 @@ Rectangle {
                         Layout.fillWidth: true
                         compact: true
                         blocks: {
-                            // Re-evaluate automatically when darkMode flips so code highlight palette updates
                             const _themeTrigger = agentBridge.darkMode
                             return agentBridge.renderMarkdownBlocks(msgDelegate.modelData.text || "")
                         }
+                    }
+
+                    // Minimal assistant message footer (Copy + optional duration only)
+                    RowLayout {
+                        visible: !msgDelegate.isUser && !msgDelegate.isLatestStreaming
+                                 && Boolean(msgDelegate.modelData.text && msgDelegate.modelData.text.length > 0)
+                        Layout.fillWidth: true
+                        spacing: Math.round(8 * Theme.uiScale)
+
+                        CastorIconButton {
+                            objectName: "btn_copy_msg_" + msgDelegate.index
+                            accessibleName: "Copy Message"
+                            iconName: msgDelegate.copied ? "check" : "copy"
+                            iconSize: Math.round(12 * Theme.uiScale)
+                            implicitWidth: Math.round(24 * Theme.uiScale)
+                            implicitHeight: Math.round(24 * Theme.uiScale)
+                            onClicked: {
+                                agentBridge.copyToClipboard(msgDelegate.modelData.text || "")
+                                msgDelegate.copied = true
+                                copyResetTimer.restart()
+                            }
+                        }
+
+                        Text {
+                            visible: Boolean(msgDelegate.modelData.traceMs && msgDelegate.modelData.traceMs.length > 0)
+                            text: msgDelegate.modelData.traceMs || ""
+                            font.family: Theme.monoFont
+                            font.pixelSize: Theme.fontXs
+                            color: Theme.textMuted
+                            renderType: Text.NativeRendering
+                        }
+
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }
@@ -192,7 +248,9 @@ Rectangle {
                 radius: Theme.radiusComposer
                 color: Theme.inputBg
                 border.width: 1
-                border.color: promptInput.activeFocus ? Theme.accent : Theme.borderStrong
+                border.color: promptInput.activeFocus ? Theme.borderStrong : Theme.border
+
+                Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -244,7 +302,6 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: Math.round(8 * Theme.uiScale)
 
-                        // Compact model chip
                         Rectangle {
                             Layout.maximumWidth: Math.max(80, composerCard.width - Math.round(76 * Theme.uiScale))
                             implicitWidth: modelChipRow.implicitWidth + Math.round(14 * Theme.uiScale)
@@ -264,17 +321,18 @@ Rectangle {
                                 VectorIcon {
                                     readonly property var vendor: Theme.vendorMeta(agentBridge.activeProvider)
                                     objectName: "chat_provider_icon"
-                                    width: Math.round(13 * Theme.uiScale)
-                                    height: Math.round(13 * Theme.uiScale)
+                                    Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(13 * Theme.uiScale)
                                     name: vendor.icon
                                     color: vendor.color
                                 }
 
                                 Rectangle {
                                     visible: agentBridge.sessionLive
-                                    width: Math.round(6 * Theme.uiScale)
-                                    height: Math.round(6 * Theme.uiScale)
-                                    radius: width / 2
+                                    readonly property int liveDotSz: Math.round(6 * Theme.uiScale)
+                                    Layout.preferredWidth: liveDotSz
+                                    Layout.preferredHeight: liveDotSz
+                                    radius: liveDotSz / 2
                                     color: Theme.statusGreen
                                 }
 
@@ -282,7 +340,7 @@ Rectangle {
                                     objectName: "chat_provider_label"
                                     Layout.fillWidth: true
                                     text: agentBridge.activeModel
-                                    font.family: terminalPrefs.fontFamily
+                                    font.family: Theme.monoFont
                                     font.pixelSize: Theme.fontXs
                                     color: Theme.textSecondary
                                     elide: Text.ElideRight

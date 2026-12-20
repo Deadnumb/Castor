@@ -16,7 +16,7 @@ Rectangle {
 
     readonly property int codePixelSize: Theme.codeFontSize
     readonly property int lineHeightPx: Math.max(15, Math.round(codePixelSize * 1.55))
-    readonly property string monoFont: "Cascadia Mono"
+    readonly property string monoFont: Theme.monoFont
     readonly property int gutterWidth: Math.ceil(gutterMetrics.width) + Math.round(22 * Theme.uiScale)
 
     color: Theme.centerBg
@@ -261,8 +261,8 @@ Rectangle {
 
                     VectorIcon {
                         Layout.alignment: Qt.AlignHCenter
-                        width: Math.round(28 * Theme.uiScale)
-                        height: Math.round(28 * Theme.uiScale)
+                        Layout.preferredWidth: Math.round(28 * Theme.uiScale)
+                        Layout.preferredHeight: Math.round(28 * Theme.uiScale)
                         name: "doc"
                         color: Theme.textMuted
                     }
@@ -290,15 +290,9 @@ Rectangle {
                 flickDeceleration: 3600
                 maximumFlickVelocity: 3200
 
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                    width: 6
-                }
+                ScrollBar.vertical: CastorScrollBar {}
 
-                ScrollBar.horizontal: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                    height: 6
-                }
+                ScrollBar.horizontal: CastorScrollBar {}
 
                 delegate: Rectangle {
                     id: codeRow

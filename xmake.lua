@@ -338,7 +338,7 @@ target("castor")
         local qsb = path.join(qt_dir, "bin", "qsb" .. exe_ext)
         local outdir = path.join(os.projectdir(), "build", "shaders")
         os.mkdir(outdir)
-        local shaders = {"glyph.vert", "glyph.frag"}
+        local shaders = {"glyph.vert", "glyph.frag", "ring_spinner.frag", "text_shimmer.frag", "theme_reveal.frag"}
         for _, sh in ipairs(shaders) do
             local src = path.join(os.projectdir(), "resources", "shaders", sh)
             local dst = path.join(outdir, sh .. ".qsb")
@@ -358,7 +358,8 @@ target("castor")
 
         if is_plat("windows") then
             local windeployqt = path.join(qt_dir, "bin", "windeployqt6.exe")
-            if os.isfile(windeployqt) and not os.isfile(path.join(targetdir, "Qt6Quick.dll")) then
+            local effects_deployed = os.isdir(path.join(targetdir, "qml", "QtQuick", "Effects"))
+            if os.isfile(windeployqt) and (not os.isfile(path.join(targetdir, "Qt6Quick.dll")) or not effects_deployed) then
                 os.execv(windeployqt, {
                     "--qmldir", path.join(proj_dir, "resources", "qml"),
                     "--no-translations",

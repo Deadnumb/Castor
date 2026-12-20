@@ -6,25 +6,27 @@ import "../components"
 import "../ui"
 
 // Primary Sidebar hosting project/session navigation, inline search filtering, and compact preferences.
+// Inner content keeps a fixed targetWidth while the outer box animates width for zero text-reflow glide.
 Rectangle {
     id: sidebar
     objectName: "sidebar"
     color: Theme.sidebarBg
     clip: true
 
+    property int targetWidth: Theme.sidebarWidth
+    property var themeRevealHost: null
     property bool showPrefsPopup: false
-    property bool searchOpen: false
+    property string activeActivity: "sessions" // "sessions" | "search" | "automations"
     property string searchQuery: ""
     property bool projectsExpanded: true
     property var collapsedProjects: ({})
-    property string editingIconProjectId: ""
 
-    signal toggleCollapseRequested()
+    readonly property bool searchOpen: activeActivity === "search"
+    readonly property real openProgress: targetWidth > 0 ? Math.max(0.0, Math.min(1.0, width / targetWidth)) : 0.0
+
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
     signal requestNewSession(string projectId)
-
-    readonly property var iconChoices: ["", "code", "terminal", "layers", "cpu", "globe", "box", "spark"]
 
     function isProjectCollapsed(projectId) {
         return Boolean(collapsedProjects[projectId])
@@ -101,18 +103,17 @@ Rectangle {
         return ""
     }
 
-    function setTerminalThemeMode(mode) {
-        if (layoutStore.terminalTheme !== undefined) {
-            layoutStore.terminalTheme = mode
-        }
-        Theme.terminalTheme = mode
-    }
-
     ColumnLayout {
-        anchors.fill: parent
+        id: innerRail
+        y: 0
+        x: Math.round(-16 * (1.0 - sidebar.openProgress))
+        width: Math.max(sidebar.targetWidth, sidebar.width)
+        height: sidebar.height
+        opacity: Math.max(0.0, Math.min(1.0, sidebar.openProgress * 1.35 - 0.15))
         spacing: 0
 
-        // Row 1: Left Title Bar (brand beaver mark + collapse primary sidebar toggle)
+        // Row 1: Top drag strip aligned at y = 40px with center TabBar and right TitleBar.
+        // Brand logo + sidebar toggle float pinned above this row in Main.qml for zero-jump collapse.
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
@@ -123,39 +124,16 @@ Rectangle {
                 onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Math.round(12 * Theme.uiScale)
-                anchors.rightMargin: Math.round(8 * Theme.uiScale)
-                spacing: Math.round(6 * Theme.uiScale)
-
-                Image {
-                    objectName: "brand_logo_icon"
-                    Layout.preferredWidth: Math.round(20 * Theme.uiScale)
-                    Layout.preferredHeight: Math.round(20 * Theme.uiScale)
-                    source: "qrc:/icons/castor.png"
-                    sourceSize.width: 64
-                    sourceSize.height: 64
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                    Accessible.role: Accessible.Graphic
-                    Accessible.name: "Castor Logo"
-                }
-
-                Item { Layout.fillWidth: true }
-
-                CastorIconButton {
-                    objectName: "btn_collapse_sidebar"
-                    accessibleName: "Collapse Sidebar"
-                    iconName: "panelLeftClose"
-                    onClicked: sidebar.toggleCollapseRequested()
-                }
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
             }
         }
 
-        // Row 2: Left Activity Bar (view switchers on left, open folder & new task on right)
+        // Row 2: Enlarged 40px Left ActivityBar with 1px vertical button dividers.
         Item {
+            objectName: "left_activity_bar"
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.activityBarHeight
 
@@ -169,38 +147,69 @@ Rectangle {
                     objectName: "btn_act_sessions"
                     accessibleName: "Sessions View"
                     iconName: "messageSquare"
-                    active: !sidebar.searchOpen
+                    iconSize: Math.round(16 * Theme.uiScale)
+                    implicitWidth: Math.round(36 * Theme.uiScale)
+                    implicitHeight: Math.round(32 * Theme.uiScale)
+                    active: sidebar.activeActivity === "sessions"
                     onClicked: {
-                        sidebar.searchOpen = false
+                        sidebar.activeActivity = "sessions"
                         sidebar.searchQuery = ""
                         searchInput.text = ""
                     }
+                }
+
+                CastorDivider {
+                    vertical: true
+                    soft: true
+                    Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
                 }
 
                 CastorIconButton {
                     objectName: "btn_act_search"
                     accessibleName: "Search Projects and Sessions"
                     iconName: "search"
-                    active: sidebar.searchOpen
+                    iconSize: Math.round(16 * Theme.uiScale)
+                    implicitWidth: Math.round(36 * Theme.uiScale)
+                    implicitHeight: Math.round(32 * Theme.uiScale)
+                    active: sidebar.activeActivity === "search"
                     onClicked: {
-                        sidebar.searchOpen = !sidebar.searchOpen
-                        if (sidebar.searchOpen) {
-                            searchInput.forceActiveFocus()
-                        } else {
+                        if (sidebar.activeActivity === "search") {
+                            sidebar.activeActivity = "sessions"
                             sidebar.searchQuery = ""
                             searchInput.text = ""
+                        } else {
+                            sidebar.activeActivity = "search"
+                            searchInput.forceActiveFocus()
                         }
                     }
                 }
 
-                Item { Layout.fillWidth: true }
+                CastorDivider {
+                    vertical: true
+                    soft: true
+                    Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
+                }
 
                 CastorIconButton {
                     objectName: "btn_new_task"
                     accessibleName: "New Task"
-                    iconName: "plus"
+                    iconName: "zap"
+                    iconSize: Math.round(16 * Theme.uiScale)
+                    implicitWidth: Math.round(36 * Theme.uiScale)
+                    implicitHeight: Math.round(32 * Theme.uiScale)
                     onClicked: sidebar.requestNewSession("")
                 }
+
+                Item { Layout.fillWidth: true }
+            }
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                soft: true
             }
         }
 
@@ -210,13 +219,13 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: Math.round(10 * Theme.uiScale)
             Layout.rightMargin: Math.round(10 * Theme.uiScale)
-            Layout.topMargin: Math.round(2 * Theme.uiScale)
-            Layout.bottomMargin: Math.round(6 * Theme.uiScale)
+            Layout.topMargin: Math.round(6 * Theme.uiScale)
+            Layout.bottomMargin: Math.round(4 * Theme.uiScale)
             implicitHeight: Math.round(28 * Theme.uiScale)
             radius: Theme.radiusControl
             color: Theme.inputBg
             border.width: 1
-            border.color: searchInput.activeFocus ? Theme.accent : Theme.borderStrong
+            border.color: searchInput.activeFocus ? Theme.borderStrong : Theme.border
 
             RowLayout {
                 anchors.fill: parent
@@ -225,8 +234,8 @@ Rectangle {
                 spacing: Math.round(6 * Theme.uiScale)
 
                 VectorIcon {
-                    width: Math.round(12 * Theme.uiScale)
-                    height: Math.round(12 * Theme.uiScale)
+                    Layout.preferredWidth: Math.round(12 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(12 * Theme.uiScale)
                     name: "search"
                     color: Theme.textMuted
                 }
@@ -268,7 +277,7 @@ Rectangle {
             }
         }
 
-        // Projects & Sessions TreeView (or minimal action button when empty)
+        // Projects & Sessions TreeView (or minimal open-folder button when empty)
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -297,6 +306,8 @@ Rectangle {
                 contentHeight: treeContainer.implicitHeight + Math.round(18 * Theme.uiScale)
                 boundsBehavior: Flickable.StopAtBounds
 
+                ScrollBar.vertical: CastorScrollBar {}
+
                 ColumnLayout {
                     id: treeContainer
                     x: Math.round(6 * Theme.uiScale)
@@ -304,7 +315,7 @@ Rectangle {
                     width: parent.width - Math.round(12 * Theme.uiScale)
                     spacing: Math.round(6 * Theme.uiScale)
 
-                    // Collapsible "项目" section header with permanent '+' add-project action on right
+                    // Collapsible "项目" section header with '+' to open a project folder
                     CastorSectionHeader {
                         toggleObjectName: "section_projects"
                         accessibleName: "Toggle Projects Section"
@@ -331,12 +342,10 @@ Rectangle {
                         }
                     }
 
-                    // Project groups separated by clean vertical breathing room (no horizontal rules)
                     ColumnLayout {
-                        id: treeCol
                         visible: sidebar.projectsExpanded
                         Layout.fillWidth: true
-                        spacing: Math.round(10 * Theme.uiScale)
+                        spacing: Math.round(8 * Theme.uiScale)
 
                         Repeater {
                             model: agentBridge.projects
@@ -345,20 +354,21 @@ Rectangle {
                                 required property var modelData
                                 readonly property bool isCurrentProj: agentBridge.activeProjectId === modelData.id
                                 readonly property bool isCollapsed: sidebar.isProjectCollapsed(modelData.id)
-                                readonly property bool isEditingBadge: sidebar.editingIconProjectId === modelData.id
                                 readonly property var visibleSessions: sidebar.orderedFilteredSessions(modelData)
 
                                 visible: sidebar.projectMatchesFilter(modelData)
                                 Layout.fillWidth: true
                                 spacing: 2
 
-                                // Project row: chevron, colored monogram/icon badge, name, hover-revealed '+' button
+                                // Clean transparent project row with monochrome monogram badge and '+' new-session action
                                 Rectangle {
                                     objectName: "proj_" + projGroup.modelData.id
                                     Layout.fillWidth: true
                                     implicitHeight: Theme.rowHeight
                                     radius: Theme.radiusControl
                                     color: projHover.hovered ? Theme.sidebarHover : "transparent"
+
+                                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
                                     Accessible.role: Accessible.ListItem
                                     Accessible.name: projGroup.modelData.name
@@ -383,17 +393,13 @@ Rectangle {
                                             onClicked: sidebar.toggleProjectCollapsed(projGroup.modelData.id)
                                         }
 
-                                        // Clickable project monogram / icon badge
                                         Rectangle {
-                                            id: badgeBox
                                             objectName: "badge_" + projGroup.modelData.id
-                                            width: Math.round(20 * Theme.uiScale)
-                                            height: Math.round(20 * Theme.uiScale)
-                                            radius: Math.round(5 * Theme.uiScale)
-                                            color: Theme.projectBadgeColor(projGroup.modelData.colorIndex)
-
-                                            Accessible.role: Accessible.Button
-                                            Accessible.name: "Customize Project Icon " + projGroup.modelData.name
+                                            readonly property int badgeSz: Math.round(20 * Theme.uiScale)
+                                            Layout.preferredWidth: badgeSz
+                                            Layout.preferredHeight: badgeSz
+                                            radius: Theme.radiusSm
+                                            color: Theme.projectBadgeBg
 
                                             Text {
                                                 visible: !(projGroup.modelData.iconName && projGroup.modelData.iconName.length > 0)
@@ -401,8 +407,8 @@ Rectangle {
                                                 text: projGroup.modelData.badgeLetter || "?"
                                                 font.family: Theme.uiFont
                                                 font.pixelSize: Theme.fontXs
-                                                font.weight: Font.Bold
-                                                color: Theme.accentForeground
+                                                font.weight: Font.DemiBold
+                                                color: Theme.projectBadgeFg
                                                 renderType: Text.NativeRendering
                                             }
 
@@ -412,18 +418,8 @@ Rectangle {
                                                 width: Math.round(12 * Theme.uiScale)
                                                 height: Math.round(12 * Theme.uiScale)
                                                 name: projGroup.modelData.iconName || ""
-                                                color: Theme.accentForeground
+                                                color: Theme.projectBadgeFg
                                                 strokeWidth: 1.8
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    sidebar.editingIconProjectId =
-                                                        (sidebar.editingIconProjectId === projGroup.modelData.id)
-                                                        ? "" : projGroup.modelData.id
-                                                }
                                             }
                                         }
 
@@ -442,17 +438,16 @@ Rectangle {
                                             objectName: "btn_new_sess_" + projGroup.modelData.id
                                             accessibleName: "New Session in " + projGroup.modelData.name
                                             iconName: "plus"
-                                            iconSize: Math.round(11 * Theme.uiScale)
+                                            iconSize: Math.round(12 * Theme.uiScale)
                                             implicitWidth: Math.round(20 * Theme.uiScale)
                                             implicitHeight: Math.round(20 * Theme.uiScale)
-                                            opacity: projHover.hovered ? 1.0 : 0.0
-                                            Behavior on opacity { NumberAnimation { duration: 130 } }
+                                            opacity: projHover.hovered ? 1.0 : 0.45
+                                            Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
                                             onClicked: sidebar.requestNewSession(projGroup.modelData.id)
                                         }
                                     }
 
                                     MouseArea {
-                                        id: projMa
                                         anchors.fill: parent
                                         z: -1
                                         cursorShape: Qt.PointingHandCursor
@@ -461,102 +456,7 @@ Rectangle {
                                     }
                                 }
 
-                                // Inline badge icon and color customizer (shown when clicking the project badge)
-                                Rectangle {
-                                    visible: projGroup.isEditingBadge
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: Math.round(6 * Theme.uiScale)
-                                    Layout.rightMargin: Math.round(4 * Theme.uiScale)
-                                    implicitHeight: badgePickerCol.implicitHeight + Math.round(14 * Theme.uiScale)
-                                    radius: Theme.radiusCard
-                                    color: Theme.popoverBg
-                                    border.width: 1
-                                    border.color: Theme.borderStrong
-
-                                    ColumnLayout {
-                                        id: badgePickerCol
-                                        anchors.fill: parent
-                                        anchors.margins: Math.round(7 * Theme.uiScale)
-                                        spacing: Math.round(6 * Theme.uiScale)
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 3
-                                            Repeater {
-                                                model: sidebar.iconChoices
-                                                delegate: Rectangle {
-                                                    required property string modelData
-                                                    readonly property bool selected: (projGroup.modelData.iconName || "") === modelData
-                                                    objectName: "pick_icon_" + (modelData.length > 0 ? modelData : "letter")
-                                                    width: Math.round(22 * Theme.uiScale)
-                                                    height: Math.round(22 * Theme.uiScale)
-                                                    radius: Theme.radiusControl
-                                                    color: selected ? Theme.sidebarActiveBg : (icMa.containsMouse ? Theme.btnHover : "transparent")
-                                                    border.width: selected ? 1 : 0
-                                                    border.color: Theme.accent
-
-                                                    Accessible.role: Accessible.Button
-                                                    Accessible.name: "Icon " + (modelData.length > 0 ? modelData : "Initial")
-
-                                                    Text {
-                                                        visible: modelData.length === 0
-                                                        anchors.centerIn: parent
-                                                        text: projGroup.modelData.badgeLetter || "A"
-                                                        font.family: Theme.uiFont
-                                                        font.pixelSize: Theme.fontXs
-                                                        font.weight: Font.Bold
-                                                        color: Theme.textPrimary
-                                                        renderType: Text.NativeRendering
-                                                    }
-                                                    VectorIcon {
-                                                        visible: modelData.length > 0
-                                                        anchors.centerIn: parent
-                                                        width: Math.round(12 * Theme.uiScale)
-                                                        height: Math.round(12 * Theme.uiScale)
-                                                        name: modelData
-                                                        color: Theme.textPrimary
-                                                    }
-                                                    MouseArea {
-                                                        id: icMa
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: agentBridge.setProjectAppearance(projGroup.modelData.id, modelData, -1)
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 5
-                                            Repeater {
-                                                model: 8
-                                                delegate: Rectangle {
-                                                    required property int index
-                                                    objectName: "pick_color_" + index
-                                                    width: Math.round(16 * Theme.uiScale)
-                                                    height: Math.round(16 * Theme.uiScale)
-                                                    radius: width / 2
-                                                    color: Theme.projectBadgeColor(index)
-                                                    border.width: (projGroup.modelData.colorIndex === index) ? 2 : 0
-                                                    border.color: Theme.textPrimary
-
-                                                    Accessible.role: Accessible.Button
-                                                    Accessible.name: "Color " + index
-
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: agentBridge.setProjectAppearance(projGroup.modelData.id, projGroup.modelData.iconName || "", index)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Sessions under this project: MainWorkspace sessions list directly; non-main worktrees show an on-demand sub-header.
+                                // Sessions under this project
                                 ColumnLayout {
                                     visible: !projGroup.isCollapsed
                                     Layout.fillWidth: true
@@ -589,8 +489,8 @@ Rectangle {
                                                 spacing: 5
 
                                                 VectorIcon {
-                                                    width: Math.round(11 * Theme.uiScale)
-                                                    height: Math.round(11 * Theme.uiScale)
+                                                    Layout.preferredWidth: Math.round(11 * Theme.uiScale)
+                                                    Layout.preferredHeight: Math.round(11 * Theme.uiScale)
                                                     name: "branch"
                                                     color: Theme.textMuted
                                                 }
@@ -598,7 +498,7 @@ Rectangle {
                                                 Text {
                                                     Layout.fillWidth: true
                                                     text: sessWrap.wtName
-                                                    font.family: terminalPrefs.fontFamily
+                                                    font.family: Theme.monoFont
                                                     font.pixelSize: Theme.fontXs
                                                     color: Theme.textSecondary
                                                     elide: Text.ElideRight
@@ -612,7 +512,7 @@ Rectangle {
                                                 Layout.fillWidth: true
                                                 leftIndent: sessWrap.isNonMainWt ? 30 : 22
                                                 iconName: vendor.icon
-                                                iconColor: vendor.color
+                                                iconColor: active ? Theme.textPrimary : vendor.color
                                                 statusKind: sidebar.sessionStatusKind(sessWrap.modelData)
                                                 label: sessWrap.modelData.title
                                                 meta: sessWrap.modelData.updatedAt || ""
@@ -632,155 +532,16 @@ Rectangle {
             }
         }
 
-        component PrefRow: RowLayout {
-            id: prefRow
-            property string label: ""
-            default property alias controls: controlRow.data
-            Layout.fillWidth: true
-
-            Text {
-                text: prefRow.label
-                font.family: Theme.uiFont
-                font.pixelSize: Theme.fontXs
-                color: Theme.textSecondary
-                renderType: Text.NativeRendering
-            }
-            Item { Layout.fillWidth: true }
-            RowLayout {
-                id: controlRow
-                spacing: Math.round(4 * Theme.uiScale)
-            }
-        }
-
-        // Inline compact settings drawer
-        Rectangle {
+        SidebarPrefsDrawer {
             visible: sidebar.showPrefsPopup
+            themeRevealHost: sidebar.themeRevealHost
             Layout.fillWidth: true
             Layout.margins: Math.round(6 * Theme.uiScale)
-            implicitHeight: prefsCol.implicitHeight + Math.round(16 * Theme.uiScale)
-            radius: Theme.radiusCard
-            color: Theme.popoverBg
-            border.width: 1
-            border.color: Theme.borderStrong
-
-            ColumnLayout {
-                id: prefsCol
-                anchors.fill: parent
-                anchors.margins: Math.round(8 * Theme.uiScale)
-                spacing: Math.round(8 * Theme.uiScale)
-
-                PrefRow {
-                    label: "皮肤"
-                    Repeater {
-                        model: [{ id: "light", label: "浅" }, { id: "dark", label: "深" }, { id: "pure", label: "透" }]
-                        delegate: CastorButton {
-                            required property var modelData
-                            objectName: "btn_skin_" + modelData.id
-                            text: modelData.label
-                            variant: Theme.skin === modelData.id ? "accent" : "ghost"
-                            implicitHeight: Math.round(24 * Theme.uiScale)
-                            implicitWidth: Math.round(30 * Theme.uiScale)
-                            onClicked: layoutStore.skin = modelData.id
-                        }
-                    }
-                }
-
-                PrefRow {
-                    label: "缩放"
-                    CastorButton {
-                        objectName: "btn_zoom_out"
-                        text: "-"
-                        variant: "surface"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(26 * Theme.uiScale)
-                        onClicked: layoutStore.zoomOut()
-                    }
-                    CastorButton {
-                        objectName: "btn_zoom_reset"
-                        text: Math.round(layoutStore.uiScale * 100) + "%"
-                        variant: "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: layoutStore.resetZoom()
-                    }
-                    CastorButton {
-                        objectName: "btn_zoom_in"
-                        text: "+"
-                        variant: "surface"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(26 * Theme.uiScale)
-                        onClicked: layoutStore.zoomIn()
-                    }
-                }
-
-                PrefRow {
-                    label: "界面字体"
-                    CastorButton {
-                        objectName: "btn_cycle_ui_font"
-                        accessibleName: "Cycle UI Font"
-                        text: layoutStore.uiFont.length === 0
-                              ? "默认"
-                              : (layoutStore.uiFont.length > 14 ? layoutStore.uiFont.slice(0, 13) + "…" : layoutStore.uiFont)
-                        variant: "surface"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: {
-                            const list = layoutStore.availableUiFonts
-                            if (list.length > 0) layoutStore.uiFont = list[(list.indexOf(layoutStore.uiFont) + 1) % list.length]
-                        }
-                    }
-                }
-
-                PrefRow {
-                    label: "终端字体"
-                    CastorButton {
-                        objectName: "btn_cycle_font"
-                        accessibleName: "Cycle Terminal Font"
-                        text: terminalPrefs.fontFamily.slice(0, 14)
-                        variant: "surface"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: {
-                            const list = terminalPrefs.availableMonoFonts
-                            if (list.length > 0) terminalPrefs.fontFamily = list[(list.indexOf(terminalPrefs.fontFamily) + 1) % list.length]
-                        }
-                    }
-                }
-
-                PrefRow {
-                    label: "终端"
-                    CastorButton {
-                        objectName: "btn_term_theme_dark"
-                        text: "深色"
-                        variant: Theme.terminalTheme !== "follow" ? "accent" : "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(42 * Theme.uiScale)
-                        onClicked: sidebar.setTerminalThemeMode("dark")
-                    }
-                    CastorButton {
-                        objectName: "btn_term_theme_follow"
-                        text: "跟随"
-                        variant: Theme.terminalTheme === "follow" ? "accent" : "ghost"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(42 * Theme.uiScale)
-                        onClicked: sidebar.setTerminalThemeMode("follow")
-                    }
-                }
-
-                PrefRow {
-                    label: "Worktree"
-                    CastorButton {
-                        objectName: "btn_toggle_worktree"
-                        text: layoutStore.worktreesEnabled ? "开" : "关"
-                        variant: layoutStore.worktreesEnabled ? "accent" : "surface"
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        implicitWidth: Math.round(38 * Theme.uiScale)
-                        onClicked: layoutStore.worktreesEnabled = !layoutStore.worktreesEnabled
-                    }
-                }
-            }
         }
 
         CastorDivider { Layout.fillWidth: true }
 
-        // SidebarFooter: bottom-left aligned settings gear + theme toggle
+        // SidebarFooter: bottom-left aligned settings gear + circular-ripple theme toggle
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(38 * Theme.uiScale)
@@ -800,10 +561,18 @@ Rectangle {
                 }
 
                 CastorIconButton {
-                    objectName: "btn_toggle_theme"
-                    accessibleName: "Toggle Theme"
+                    id: skinToggleBtn
+                    objectName: "btn_toggle_skin"
+                    accessibleName: "Toggle Skin"
                     iconName: Theme.dark ? "sun" : "moon"
-                    onClicked: layoutStore.cycleSkin()
+                    onClicked: {
+                        if (sidebar.themeRevealHost && sidebar.themeRevealHost.overlayRoot) {
+                            const pt = skinToggleBtn.mapToItem(sidebar.themeRevealHost.overlayRoot, skinToggleBtn.width * 0.5, skinToggleBtn.height * 0.5)
+                            sidebar.themeRevealHost.requestCycleSkin(pt.x, pt.y)
+                        } else {
+                            layoutStore.cycleSkin()
+                        }
+                    }
                 }
 
                 Item { Layout.fillWidth: true }

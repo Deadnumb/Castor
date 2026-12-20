@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Castor 1.0
 import "../components"
+import "../ui"
 
 // Virtualized local Markdown and syntax-highlighted source file viewer backed by md4c.
 Rectangle {
@@ -57,10 +58,7 @@ Rectangle {
             height: Math.round(40 * Theme.uiScale)
         }
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-            width: 6
-        }
+        ScrollBar.vertical: CastorScrollBar {}
 
         delegate: Item {
             id: blockRow

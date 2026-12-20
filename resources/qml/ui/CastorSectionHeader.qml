@@ -47,6 +47,8 @@ Item {
             radius: root.radius
             color: headerMa.containsMouse ? root.hoverColor : "transparent"
 
+            Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: root.innerPadding
@@ -54,16 +56,16 @@ Item {
                 spacing: Math.round(6 * Theme.uiScale)
 
                 VectorIcon {
-                    width: root.chevronSize
-                    height: root.chevronSize
+                    Layout.preferredWidth: root.chevronSize
+                    Layout.preferredHeight: root.chevronSize
                     name: root.expanded ? "chevronDown" : "chevronRight"
                     color: Theme.textMuted
                 }
 
                 VectorIcon {
                     visible: root.leadingIcon.length > 0
-                    width: Math.round(13 * Theme.uiScale)
-                    height: Math.round(13 * Theme.uiScale)
+                    Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(13 * Theme.uiScale)
                     name: root.leadingIcon
                     color: Theme.textMuted
                 }
@@ -82,9 +84,10 @@ Item {
 
                 Rectangle {
                     visible: root.badgeCount > 0
-                    height: Math.round(16 * Theme.uiScale)
-                    width: Math.max(height, countText.implicitWidth + Math.round(10 * Theme.uiScale))
-                    radius: height / 2
+                    readonly property int pillH: Math.round(16 * Theme.uiScale)
+                    Layout.preferredHeight: pillH
+                    Layout.preferredWidth: Math.max(pillH, countText.implicitWidth + Math.round(10 * Theme.uiScale))
+                    radius: pillH / 2
                     color: Theme.sidebarActiveBg
 
                     Text {
@@ -108,7 +111,7 @@ Item {
                     visible: root.trailingMeta.length > 0
                     Layout.maximumWidth: Math.round(96 * Theme.uiScale)
                     text: root.trailingMeta
-                    font.family: terminalPrefs.fontFamily
+                    font.family: Theme.monoFont
                     font.pixelSize: Theme.fontXs
                     color: Theme.textMuted
                     elide: Text.ElideRight

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
@@ -33,220 +32,6 @@ Item {
         }
     }
 
-    function textAlignFor(alignments, colIdx) {
-        if (!alignments || colIdx < 0 || colIdx >= alignments.length) return Text.AlignLeft
-        const a = String(alignments[colIdx] || "left")
-        if (a === "center") return Text.AlignHCenter
-        if (a === "right") return Text.AlignRight
-        return Text.AlignLeft
-    }
-
-    // Estimates visual character units (CJK wide glyphs weighted higher) once per block.
-    function estimateCellChars(html) {
-        if (!html) return 0
-        const plain = String(html)
-            .replace(/<[^>]+>/g, "")
-            .replace(/&nbsp;/g, " ")
-            .replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, "\"")
-            .trim()
-        let units = 0
-        for (let i = 0; i < plain.length; ++i) {
-            units += plain.charCodeAt(i) > 127 ? 1.85 : 1.0
-        }
-        return units
-    }
-
-    function computeTableCharUnits(headers, rows) {
-        let colCount = headers ? headers.length : 0
-        if (rows) {
-            for (let r = 0; r < rows.length; ++r) {
-                const row = rows[r]
-                if (row && row.length > colCount) colCount = row.length
-            }
-        }
-        if (colCount <= 0) return []
-
-        const units = []
-        for (let c = 0; c < colCount; ++c) {
-            let maxUnits = 4
-            if (headers && c < headers.length) {
-                maxUnits = Math.max(maxUnits, estimateCellChars(headers[c]))
-            }
-            if (rows) {
-                for (let r = 0; r < rows.length; ++r) {
-                    const row = rows[r]
-                    if (row && c < row.length) {
-                        maxUnits = Math.max(maxUnits, estimateCellChars(row[c]))
-                    }
-                }
-            }
-            units.push(maxUnits)
-        }
-        return units
-    }
-
-    function scaleTableColumns(colUnits, availableW) {
-        const colCount = colUnits ? colUnits.length : 0
-        if (colCount <= 0) return []
-
-        const charPx = root.sf(Theme.fontSm) * 0.62
-        const cellPad = Math.round(24 * Theme.uiScale)
-        const minColW = Math.round(76 * Theme.uiScale)
-        const maxColW = Math.round(320 * Theme.uiScale)
-        const desired = []
-        let total = 0
-
-        for (let c = 0; c < colCount; ++c) {
-            const w = Math.max(minColW, Math.min(maxColW, Math.round(colUnits[c] * charPx + cellPad)))
-            desired.push(w)
-            total += w
-        }
-
-        const safeAvail = Math.max(120, Math.round(availableW))
-        if (total <= 0) return desired
-
-        // Fill card width cleanly when table fits, or compress gently up to 1.25x before horizontal scroll.
-        if (total <= safeAvail || (colCount * minColW <= safeAvail && total <= safeAvail * 1.25)) {
-            const scale = safeAvail / total
-            const out = []
-            let sum = 0
-            for (let i = 0; i < colCount; ++i) {
-                const w = (i === colCount - 1)
-                    ? Math.max(minColW, safeAvail - sum)
-                    : Math.max(minColW, Math.round(desired[i] * scale))
-                out.push(w)
-                sum += w
-            }
-            return out
-        }
-        return desired
-    }
-
-    function computeMaxDiffUnits(lines) {
-        if (!lines || lines.length === 0) return 0
-        let maxUnits = 0
-        for (let i = 0; i < lines.length; ++i) {
-            const txt = (lines[i] && lines[i].text !== undefined) ? String(lines[i].text) : ""
-            let units = 0
-            for (let j = 0; j < txt.length; ++j) {
-                units += txt.charCodeAt(j) > 127 ? 2.0 : 1.0
-            }
-            if (units > maxUnits) maxUnits = units
-        }
-        return maxUnits
-    }
-
-    component TableCell: Item {
-        id: cell
-        property string html: ""
-        property int cellAlign: Text.AlignLeft
-        property int fontWeight: Font.Normal
-        property int padH: 12
-        property int padV: 8
-        property int minHeight: Math.round(32 * Theme.uiScale)
-
-        height: Math.max(minHeight, cellText.implicitHeight + padV * 2)
-
-        Text {
-            id: cellText
-            x: cell.padH
-            y: cell.padV
-            width: Math.max(20, parent.width - cell.padH * 2)
-            wrapMode: Text.Wrap
-            textFormat: Text.RichText
-            horizontalAlignment: cell.cellAlign
-            text: cell.html
-            font.family: Theme.uiFont
-            font.pixelSize: root.sf(Theme.fontSm)
-            font.weight: cell.fontWeight
-            color: Theme.textPrimary
-            renderType: Text.NativeRendering
-            onLinkActivated: function(link) { root.openSafeLink(link) }
-        }
-    }
-
-    component CardHeaderBar: Rectangle {
-        id: hdr
-        property string title: ""
-        property int addedCount: 0
-        property int removedCount: 0
-        property string copyObjectName: "btn_copy_code"
-        property string copyAccessibleName: "Copy Code"
-        property string copyText: ""
-        property bool copied: false
-
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.round(28 * Theme.uiScale)
-        color: Theme.codeHeaderBg
-
-        Timer {
-            id: resetTimer
-            interval: 1400
-            onTriggered: hdr.copied = false
-        }
-
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: Math.round(12 * Theme.uiScale)
-            anchors.rightMargin: Math.round(6 * Theme.uiScale)
-            spacing: Math.round(8 * Theme.uiScale)
-
-            Text {
-                text: hdr.title
-                font.family: terminalPrefs.fontFamily
-                font.pixelSize: root.sf(Theme.fontXs)
-                font.weight: Font.Medium
-                color: Theme.textSecondary
-                renderType: Text.NativeRendering
-            }
-
-            Text {
-                visible: hdr.addedCount > 0
-                text: "+" + hdr.addedCount
-                font.family: terminalPrefs.fontFamily
-                font.pixelSize: root.sf(Theme.fontXs)
-                font.weight: Font.Medium
-                color: Theme.diffAddFg
-                renderType: Text.NativeRendering
-            }
-
-            Text {
-                visible: hdr.removedCount > 0
-                text: "-" + hdr.removedCount
-                font.family: terminalPrefs.fontFamily
-                font.pixelSize: root.sf(Theme.fontXs)
-                font.weight: Font.Medium
-                color: Theme.diffDelFg
-                renderType: Text.NativeRendering
-            }
-
-            Item { Layout.fillWidth: true }
-
-            CastorIconButton {
-                objectName: hdr.copyObjectName
-                accessibleName: hdr.copyAccessibleName
-                iconName: hdr.copied ? "check" : "copy"
-                iconSize: Math.round(12 * Theme.uiScale)
-                implicitWidth: Math.round(22 * Theme.uiScale)
-                implicitHeight: Math.round(22 * Theme.uiScale)
-                onClicked: {
-                    agentBridge.copyToClipboard(hdr.copyText)
-                    hdr.copied = true
-                    resetTimer.restart()
-                }
-            }
-        }
-
-        CastorDivider {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-        }
-    }
-
     Loader {
         id: blockLoader
         width: root.width
@@ -262,7 +47,6 @@ Item {
         }
     }
 
-    // Horizontal rule
     Component {
         id: ruleComp
         Item {
@@ -277,7 +61,7 @@ Item {
         }
     }
 
-    // Heading (H1-H4 with top breathing space and H1/H2 bottom hairline divider)
+    // Restrained heading scale (calm compact hierarchy in chat; subtle bottom rule in long docs).
     Component {
         id: headingComp
         Item {
@@ -288,10 +72,10 @@ Item {
             readonly property int level: (root.block && root.block.level) ? root.block.level : 2
             readonly property int topGap: {
                 if (root.blockIndex <= 0) return 0
-                if (level === 1) return Math.round((root.compact ? 8 : 14) * Theme.uiScale)
-                if (level === 2) return Math.round((root.compact ? 6 : 12) * Theme.uiScale)
-                if (level === 3) return Math.round((root.compact ? 4 : 8) * Theme.uiScale)
-                return Math.round((root.compact ? 2 : 4) * Theme.uiScale)
+                if (level === 1) return Math.round((root.compact ? 10 : 14) * Theme.uiScale)
+                if (level === 2) return Math.round((root.compact ? 8 : 12) * Theme.uiScale)
+                if (level === 3) return Math.round((root.compact ? 5 : 8) * Theme.uiScale)
+                return Math.round((root.compact ? 3 : 4) * Theme.uiScale)
             }
 
             ColumnLayout {
@@ -300,7 +84,6 @@ Item {
                 spacing: 0
 
                 TextEdit {
-                    id: headingText
                     Layout.fillWidth: true
                     Layout.topMargin: headingBlock.topGap
                     readOnly: true
@@ -313,25 +96,27 @@ Item {
                     selectedTextColor: Theme.textPrimary
                     font.family: Theme.uiFont
                     font.pixelSize: {
+                        if (root.compact) {
+                            if (headingBlock.level === 1) return root.sf(Theme.chatFontH1)
+                            if (headingBlock.level === 2) return root.sf(Theme.chatFontH2)
+                            if (headingBlock.level === 3) return root.sf(Theme.chatFontH3)
+                            return root.sf(Theme.chatFontH4)
+                        }
                         if (headingBlock.level === 1) return root.sf(Theme.fontH1)
                         if (headingBlock.level === 2) return root.sf(Theme.fontH2)
                         if (headingBlock.level === 3) return root.sf(Theme.fontH3)
                         return root.sf(Theme.fontH4)
                     }
-                    font.weight: {
-                        if (headingBlock.level === 1) return Font.Bold
-                        if (headingBlock.level <= 3) return Font.DemiBold
-                        return Font.Medium
-                    }
+                    font.weight: headingBlock.level <= 2 ? Font.DemiBold : Font.Medium
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
                 }
 
                 Rectangle {
-                    visible: headingBlock.level <= 2
+                    visible: !root.compact && headingBlock.level <= 2
                     Layout.fillWidth: true
                     Layout.topMargin: Math.round(5 * Theme.uiScale)
-                    implicitHeight: 1
+                    Layout.preferredHeight: 1
                     color: Theme.borderSoft
                 }
             }
@@ -392,7 +177,6 @@ Item {
                 spacing: Math.round(6 * Theme.uiScale)
 
                 Rectangle {
-                    id: imageFrame
                     objectName: "markdown_image_card"
                     Accessible.role: Accessible.Graphic
                     Accessible.name: imageBlock.imgAlt.length > 0
@@ -451,7 +235,6 @@ Item {
                 }
 
                 Text {
-                    id: altCaption
                     objectName: "markdown_image_caption"
                     visible: imageBlock.imgAlt.length > 0
                     Layout.fillWidth: true
@@ -467,20 +250,21 @@ Item {
         }
     }
 
-    // Blockquote & GitHub Alert Callout
+    // Non-italic Blockquote & GitHub Alert Callout
     Component {
         id: quoteComp
         Rectangle {
             id: quoteCard
             objectName: "markdown_callout_card"
             width: root.width
-            implicitHeight: quoteCol.implicitHeight + Math.round(20 * Theme.uiScale)
-            radius: Theme.radiusControl
-            color: Theme.calloutBg
+            implicitHeight: quoteCol.implicitHeight + Math.round((isCallout ? 20 : 8) * Theme.uiScale)
+            radius: isCallout ? Theme.radiusControl : 0
+            color: isCallout ? Theme.calloutBg : "transparent"
             clip: true
 
             readonly property string calloutType: (root.block && root.block.calloutType) ? String(root.block.calloutType) : ""
             readonly property string calloutTitle: (root.block && root.block.calloutTitle) ? String(root.block.calloutTitle) : ""
+            readonly property bool isCallout: calloutType.length > 0
             readonly property color accentColor: {
                 if (calloutType === "note") return Theme.calloutNoteAccent
                 if (calloutType === "tip") return Theme.calloutTipAccent
@@ -494,15 +278,15 @@ Item {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: 3
+                width: quoteCard.isCallout ? 3 : 2
                 color: quoteCard.accentColor
             }
 
             ColumnLayout {
                 id: quoteCol
                 x: Math.round(14 * Theme.uiScale)
-                y: Math.round(10 * Theme.uiScale)
-                width: Math.max(40, quoteCard.width - Math.round(26 * Theme.uiScale))
+                y: Math.round((quoteCard.isCallout ? 10 : 4) * Theme.uiScale)
+                width: Math.max(40, quoteCard.width - Math.round(24 * Theme.uiScale))
                 spacing: Math.round(4 * Theme.uiScale)
 
                 Text {
@@ -517,7 +301,6 @@ Item {
                 }
 
                 TextEdit {
-                    id: quoteText
                     readonly property string bodyHtml: (root.block && root.block.html) || ""
                     visible: bodyHtml.length > 0
                     Layout.fillWidth: true
@@ -538,301 +321,31 @@ Item {
         }
     }
 
-    // Native GFM Table Card with precomputed column character units
     Component {
         id: tableComp
-        Rectangle {
-            id: tableCard
-            objectName: "markdown_table_card"
+        MarkdownTableBlock {
             width: root.width
-            implicitHeight: tableFlick.implicitHeight + 2
-            radius: Theme.radiusCard
-            color: Theme.tableRowBg
-            border.width: 1
-            border.color: Theme.border
-            clip: true
-
-            readonly property var headers: (root.block && root.block.headers) || []
-            readonly property var rows: (root.block && root.block.rows) || []
-            readonly property var alignments: (root.block && root.block.alignments) || []
-            // Cached once per block so live uiScale zoom skips HTML stripping regexes.
-            readonly property var colUnits: root.computeTableCharUnits(headers, rows)
-            readonly property int innerAvailableW: Math.max(120, width - 2)
-            readonly property var colWidths: root.scaleTableColumns(colUnits, innerAvailableW)
-            readonly property int totalTableW: {
-                let sum = 0
-                for (let i = 0; i < colWidths.length; ++i) sum += colWidths[i]
-                return Math.max(innerAvailableW, sum)
-            }
-            readonly property int cellPadH: 12
-            readonly property int cellPadV: 8
-            readonly property int minRowH: Math.round(32 * Theme.uiScale)
-
-            function colWidthAt(idx) {
-                if (idx >= 0 && idx < colWidths.length) return colWidths[idx]
-                return Math.round(100 * Theme.uiScale)
-            }
-
-            Flickable {
-                id: tableFlick
-                anchors.fill: parent
-                anchors.margins: 1
-                implicitHeight: tableInnerCol.implicitHeight
-                contentWidth: Math.max(width, tableInnerCol.width)
-                contentHeight: height
-                clip: true
-                flickableDirection: Flickable.HorizontalFlick
-                boundsBehavior: Flickable.StopAtBounds
-
-                ScrollBar.horizontal: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                    height: 5
-                }
-
-                Column {
-                    id: tableInnerCol
-                    width: tableCard.totalTableW
-                    spacing: 0
-
-                    // Header row
-                    Rectangle {
-                        id: headerRowBox
-                        visible: tableCard.headers.length > 0
-                        width: tableInnerCol.width
-                        height: headerCellsRow.implicitHeight + (tableCard.rows.length > 0 ? 1 : 0)
-                        color: Theme.tableHeaderBg
-
-                        Row {
-                            id: headerCellsRow
-                            spacing: 0
-                            Repeater {
-                                model: tableCard.headers
-                                delegate: TableCell {
-                                    required property var modelData
-                                    required property int index
-                                    width: tableCard.colWidthAt(index)
-                                    padH: tableCard.cellPadH
-                                    padV: tableCard.cellPadV
-                                    minHeight: tableCard.minRowH
-                                    cellAlign: root.textAlignFor(tableCard.alignments, index)
-                                    html: String(modelData || "")
-                                    fontWeight: Font.DemiBold
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            visible: tableCard.rows.length > 0
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: Theme.border
-                        }
-                    }
-
-                    // Zebra-striped body rows
-                    Repeater {
-                        model: tableCard.rows
-                        delegate: Rectangle {
-                            id: bodyRowBox
-                            required property var modelData
-                            required property int index
-                            readonly property bool isLastRow: index === tableCard.rows.length - 1
-                            width: tableInnerCol.width
-                            height: bodyCellsRow.implicitHeight + (isLastRow ? 0 : 1)
-                            color: (index % 2 === 0) ? Theme.tableRowBg : Theme.tableRowAltBg
-
-                            Row {
-                                id: bodyCellsRow
-                                spacing: 0
-                                Repeater {
-                                    model: bodyRowBox.modelData || []
-                                    delegate: TableCell {
-                                        required property var modelData
-                                        required property int index
-                                        width: tableCard.colWidthAt(index)
-                                        padH: tableCard.cellPadH
-                                        padV: tableCard.cellPadV
-                                        minHeight: tableCard.minRowH
-                                        cellAlign: root.textAlignFor(tableCard.alignments, index)
-                                        html: String(modelData || "")
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                visible: !bodyRowBox.isLastRow
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 1
-                                color: Theme.borderSoft
-                            }
-                        }
-                    }
-                }
-            }
+            block: root.block
+            categoryScale: root.categoryScale
+            onLinkActivated: function(url) { root.openSafeLink(url) }
         }
     }
 
-    // Full-width unified diff card with O(1) width estimation
     Component {
         id: diffComp
-        Rectangle {
-            id: diffCard
-            objectName: "markdown_diff_card"
+        MarkdownDiffBlock {
             width: root.width
-            implicitHeight: diffCol.implicitHeight
-            radius: Theme.radiusCard
-            color: Theme.codeCardBg
-            border.width: 1
-            border.color: Theme.border
-            clip: true
-
-            readonly property var diffLines: (root.block && root.block.diffLines) || []
-            readonly property int addedCount: (root.block && root.block.addedCount) ? root.block.addedCount : 0
-            readonly property int removedCount: (root.block && root.block.removedCount) ? root.block.removedCount : 0
-            readonly property real maxDiffUnits: root.computeMaxDiffUnits(diffLines)
-
-            FontMetrics {
-                id: diffFontMetrics
-                font.family: terminalPrefs.fontFamily
-                font.pixelSize: root.sf(Theme.fontCode)
-            }
-
-            ColumnLayout {
-                id: diffCol
-                width: parent.width
-                spacing: 0
-
-                CardHeaderBar {
-                    title: (root.block && root.block.language) || "diff"
-                    addedCount: diffCard.addedCount
-                    removedCount: diffCard.removedCount
-                    copyObjectName: "btn_copy_diff"
-                    copyAccessibleName: "Copy Diff"
-                    copyText: (root.block && root.block.rawCode) || ""
-                }
-
-                Flickable {
-                    id: diffFlick
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: diffLinesCol.implicitHeight + Math.round(12 * Theme.uiScale)
-                    contentWidth: Math.max(width, diffLinesCol.width)
-                    contentHeight: height
-                    clip: true
-                    flickableDirection: Flickable.HorizontalFlick
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    ScrollBar.horizontal: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                        height: 5
-                    }
-
-                    Column {
-                        id: diffLinesCol
-                        y: Math.round(6 * Theme.uiScale)
-                        readonly property real estimatedW: Math.ceil(diffCard.maxDiffUnits * Math.max(6, diffFontMetrics.advanceWidth("0"))) + Math.round(28 * Theme.uiScale)
-                        width: Math.max(diffFlick.width, estimatedW)
-                        spacing: 0
-
-                        Repeater {
-                            model: diffCard.diffLines
-                            delegate: Rectangle {
-                                id: diffRow
-                                required property var modelData
-                                readonly property string rowType: (modelData && modelData.type) ? String(modelData.type) : "ctx"
-
-                                width: diffLinesCol.width
-                                height: Math.max(Math.round(20 * Theme.uiScale), diffLineText.implicitHeight + Math.round(4 * Theme.uiScale))
-                                color: {
-                                    if (rowType === "add") return Theme.diffAddBg
-                                    if (rowType === "del") return Theme.diffDelBg
-                                    if (rowType === "hunk") return Theme.diffHunkBg
-                                    return "transparent"
-                                }
-
-                                Text {
-                                    id: diffLineText
-                                    x: 12
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    textFormat: Text.PlainText
-                                    text: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
-                                    font.family: terminalPrefs.fontFamily
-                                    font.pixelSize: root.sf(Theme.fontCode)
-                                    color: {
-                                        if (diffRow.rowType === "add") return Theme.diffAddFg
-                                        if (diffRow.rowType === "del") return Theme.diffDelFg
-                                        if (diffRow.rowType === "hunk") return Theme.diffHunkFg
-                                        return Theme.codeText
-                                    }
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            block: root.block
+            categoryScale: root.categoryScale
         }
     }
 
-    // Syntax-highlighted code block card with language tag and Copy button
     Component {
         id: codeComp
-        Rectangle {
-            id: codeCard
+        MarkdownCodeBlock {
             width: root.width
-            implicitHeight: codeCol.implicitHeight
-            radius: Theme.radiusCard
-            color: Theme.codeCardBg
-            border.width: 1
-            border.color: Theme.border
-            clip: true
-
-            ColumnLayout {
-                id: codeCol
-                width: parent.width
-                spacing: 0
-
-                CardHeaderBar {
-                    title: (root.block && root.block.language) || "text"
-                    copyObjectName: "btn_copy_code"
-                    copyAccessibleName: "Copy Code"
-                    copyText: (root.block && root.block.rawCode) || ""
-                }
-
-                Flickable {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: codeText.implicitHeight + Math.round(20 * Theme.uiScale)
-                    contentWidth: Math.max(width, codeText.implicitWidth + Math.round(24 * Theme.uiScale))
-                    contentHeight: height
-                    clip: true
-                    flickableDirection: Flickable.HorizontalFlick
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    ScrollBar.horizontal: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                        height: 5
-                    }
-
-                    TextEdit {
-                        id: codeText
-                        x: Math.round(12 * Theme.uiScale)
-                        y: Math.round(10 * Theme.uiScale)
-                        readOnly: true
-                        selectByMouse: true
-                        textFormat: TextEdit.RichText
-                        text: "<pre style=\"margin:0;white-space:pre;line-height:150%;\">" + ((root.block && root.block.html) || "") + "</pre>"
-                        font.family: terminalPrefs.fontFamily
-                        font.pixelSize: root.sf(Theme.fontCode)
-                        color: Theme.codeText
-                        selectionColor: Theme.accentSelection
-                        selectedTextColor: Theme.textPrimary
-                        renderType: Text.NativeRendering
-                    }
-                }
-            }
+            block: root.block
+            categoryScale: root.categoryScale
         }
     }
 }

@@ -1,8 +1,6 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
-import "components"
 import "ui"
 import "panels"
 
@@ -28,14 +26,9 @@ Window {
     property var liveSplitHandles: ({})
     property bool syncScheduled: false
 
-    // New-session Agent picker modal state
+    // New-session Agent picker target metadata
     property string agentPickerProjectId: ""
     property string agentPickerGroupId: ""
-    readonly property var agentCatalog: [
-        { id: "codex", name: "OpenAI Codex", subtitle: "codex app-server" },
-        { id: "claude", name: "Claude Code", subtitle: "claude code" },
-        { id: "gemini", name: "Gemini CLI", subtitle: "gemini cli" }
-    ]
 
     // Tab drag-to-split overlay state
     property bool dragActive: false
@@ -48,6 +41,14 @@ Window {
     property string hoveredZone: ""
     property rect dropPreviewRect: Qt.rect(0, 0, 0, 0)
     property alias overlayRoot: windowRoot
+
+    // Dynamic top-bar insets so top-edge TabGroupViews yield smoothly to pinned corner chrome
+    readonly property int topLeftTabInset: Math.max(
+        0, Math.round(leftPinnedCluster.x + leftPinnedCluster.width + Math.round(6 * Theme.uiScale) - sidebar.width)
+    )
+    readonly property int topRightTabInset: Math.max(
+        0, Math.round(windowCaptions.width + Math.round(4 * Theme.uiScale) - rightSidebar.width)
+    )
 
     // ZenMode restore snapshot
     property bool zenMode: false
@@ -65,9 +66,27 @@ Window {
         Theme.codeScale = layoutStore.codeScale
         Theme.sidebarScale = layoutStore.sidebarScale
         Theme.uiFont = layoutStore.resolvedUiFont
+        Theme.monoFont = terminalPrefs.fontFamily
         Theme.windowActive = windowHost.windowActive
         windowHost.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
+    }
+
+    function requestSkinChange(skinId, px, py) {
+        if (layoutStore.skin === skinId) return
+        if (castorHeadlessCheck || castorVerifyOffscreen) {
+            layoutStore.skin = skinId
+            return
+        }
+        themeReveal.startReveal(px, py, function() { layoutStore.skin = skinId })
+    }
+
+    function requestCycleSkin(px, py) {
+        if (castorHeadlessCheck || castorVerifyOffscreen) {
+            layoutStore.cycleSkin()
+            return
+        }
+        themeReveal.startReveal(px, py, function() { layoutStore.cycleSkin() })
     }
 
     function isMarkdownFilePath(filePath) {
@@ -176,7 +195,6 @@ Window {
         const tabs = layoutStore.allTabs || []
         const validIds = ({})
 
-        // 1. Instantiate newly opened tabs on persistent paneStage (with initial slot dimensions when ready).
         for (let i = 0; i < tabs.length; ++i) {
             const meta = tabs[i]
             const tid = meta.id
@@ -219,7 +237,6 @@ Window {
             }
         }
 
-        // 2. Destroy only tabs that were explicitly closed
         for (const existingId in livePanes) {
             if (!validIds[existingId]) {
                 const dead = livePanes[existingId]
@@ -228,7 +245,6 @@ Window {
             }
         }
 
-        // 3. Position active panes strictly onto their TabGroupView contentSlot bounds
         for (const tid in livePanes) {
             const pane = livePanes[tid]
             if (!pane) continue
@@ -251,7 +267,6 @@ Window {
             }
         }
 
-        // 4. Reconcile unobstructed 10px split-divider drag handles above paneStage (z: 12)
         for (const sid in liveSplitHandles) {
             if (!splitterRegistry[sid]) {
                 const deadHandle = liveSplitHandles[sid]
@@ -268,9 +283,7 @@ Window {
                     splitBox: entry.box,
                     nodeItem: entry.node
                 })
-                if (handle) {
-                    liveSplitHandles[sid] = handle
-                }
+                if (handle) liveSplitHandles[sid] = handle
             }
             if (!handle) continue
             if (entry && entry.box && entry.node && entry.box.visible &&
@@ -351,7 +364,6 @@ Window {
         const zone = hoveredZone
         cancelTabDrag()
         if (tid.length > 0 && gid.length > 0 && zone.length > 0) {
-            // Defer tree mutation until MouseArea::onReleased unwinds so the active MouseArea is not destroyed mid-handler.
             Qt.callLater(function() { layoutStore.moveOrSplitTab(tid, gid, zone) })
         }
     }
@@ -364,7 +376,6 @@ Window {
     }
 
     Component.onCompleted: {
-        // WindowHost::attachWindow centers normal windows on the single primary monitor.
         if (!castorHeadlessCheck && castorVerifyOffscreen) {
             width = 1440
             height = 880
@@ -395,13 +406,18 @@ Window {
     }
 
     Connections {
+        target: terminalPrefs
+        ignoreUnknownSignals: true
+        function onFontFamilyChanged() { Theme.monoFont = terminalPrefs.fontFamily }
+    }
+
+    Connections {
         target: windowHost
         function onWindowActiveChanged() { Theme.windowActive = windowHost.windowActive }
         function onScopedWheelZoomRequested(steps, x, y) { mainWindow.handleScopedWheelZoom(steps, x, y) }
     }
 
-    // Global keyboard shortcuts (skin, left/right sidebars, ZenMode, Ctrl +/-/0 zoom)
-    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+T"]; onActivated: layoutStore.cycleSkin() }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+T"]; onActivated: mainWindow.requestCycleSkin(windowRoot.width * 0.5, windowRoot.height * 0.5) }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+B"]; onActivated: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
@@ -478,83 +494,142 @@ Window {
             if (ctrl && shift && !alt && ev.key === Qt.Key_Z) { mainWindow.toggleZenMode(); ev.accepted = true }
             else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) { layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed; ev.accepted = true }
             else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) { layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen; ev.accepted = true }
-            else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) { layoutStore.cycleSkin(); ev.accepted = true }
+            else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) { mainWindow.requestCycleSkin(windowRoot.width * 0.5, windowRoot.height * 0.5); ev.accepted = true }
             else if (ctrl && (ev.key === Qt.Key_Equal || ev.key === Qt.Key_Plus)) { layoutStore.zoomIn(); ev.accepted = true }
             else if (ctrl && ev.key === Qt.Key_Minus) { layoutStore.zoomOut(); ev.accepted = true }
             else if (ctrl && ev.key === Qt.Key_0) { mainWindow.resetAllZoom(); ev.accepted = true }
         }
 
-        // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Collapsible Right Sidebar
-        RowLayout {
+        // Capturable desktop shell content layer (snapshot source for ThemeRevealOverlay)
+        Item {
+            id: shellContent
             anchors.fill: parent
-            spacing: 0
 
-            Sidebar {
-                id: sidebar
-                Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
-                Layout.fillHeight: true
-                visible: !layoutStore.sidebarCollapsed
-                onToggleCollapseRequested: layoutStore.sidebarCollapsed = true
-                onOpenFolderRequested: mainWindow.openFolderAction()
-                onOpenSessionRequested: function(sessionId, title) {
-                    layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath)
+            // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Secondary Sidebar
+            RowLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                Sidebar {
+                    id: sidebar
+                    targetWidth: layoutStore.sidebarWidth
+                    themeRevealHost: mainWindow
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
+                    Layout.fillHeight: true
+                    enabled: !layoutStore.sidebarCollapsed
+                    onWidthChanged: mainWindow.schedulePaneSync()
+                    onOpenFolderRequested: mainWindow.openFolderAction()
+                    onOpenSessionRequested: function(sessionId, title) {
+                        layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath)
+                    }
+                    onRequestNewSession: function(projectId) {
+                        mainWindow.openAgentPicker(projectId, "")
+                    }
+
+                    Behavior on Layout.preferredWidth {
+                        enabled: !leftSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
+                        NumberAnimation {
+                            duration: layoutStore.sidebarCollapsed ? Theme.motionSidebarCloseMs : Theme.motionSidebarOpenMs
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: layoutStore.sidebarCollapsed ? Theme.easeSnappyCloseCurve : Theme.easeOutExpoCurve
+                        }
+                    }
                 }
-                onRequestNewSession: function(projectId) {
-                    mainWindow.openAgentPicker(projectId, "")
+
+                // Center recursive tab-group split area starting flush at y = 0
+                Item {
+                    id: workbenchHost
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    onXChanged: mainWindow.schedulePaneSync()
+                    onWidthChanged: mainWindow.schedulePaneSync()
+                    onHeightChanged: mainWindow.schedulePaneSync()
+
+                    SplitNodeView {
+                        anchors.fill: parent
+                        z: 1
+                        nodeData: layoutStore.rootNode
+                        dragHost: mainWindow
+                        isTopEdge: true
+                        isLeftEdge: true
+                        isRightEdge: true
+                    }
+
+                    Item {
+                        id: paneStage
+                        anchors.fill: parent
+                        z: Theme.zPanes
+                    }
+
+                    Item {
+                        id: splitterOverlay
+                        anchors.fill: parent
+                        z: Theme.zSplitters
+                    }
+                }
+
+                RightSidebar {
+                    id: rightSidebar
+                    targetWidth: layoutStore.rightSidebarWidth
+                    enabled: layoutStore.rightSidebarOpen
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
+                    Layout.fillHeight: true
+                    onWidthChanged: mainWindow.schedulePaneSync()
+                    onFileActivated: function(title, path) {
+                        layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
+                    }
+
+                    Behavior on Layout.preferredWidth {
+                        enabled: !rightSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
+                        NumberAnimation {
+                            duration: layoutStore.rightSidebarOpen ? Theme.motionSidebarOpenMs : Theme.motionSidebarCloseMs
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: layoutStore.rightSidebarOpen ? Theme.easeOutExpoCurve : Theme.easeSnappyCloseCurve
+                        }
+                    }
                 }
             }
 
-            // Center recursive tab-group split area starting flush at y = 0 (single unified top tab strip)
-            Item {
-                id: workbenchHost
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                onWidthChanged: mainWindow.schedulePaneSync()
-                onHeightChanged: mainWindow.schedulePaneSync()
+            // Pinned top-left cluster: [Logo Castor] tucks away on collapse, leaving [PanelLeft] pinned cleanly.
+            CastorBrandChrome {
+                id: leftPinnedCluster
+                z: Theme.zPinnedChrome
+                x: layoutStore.sidebarCollapsed ? Math.round(6 * Theme.uiScale) : Math.round(12 * Theme.uiScale)
+                y: 0
+                collapsed: layoutStore.sidebarCollapsed
+                showTrailingDivider: mainWindow.topLeftTabInset > 4
+                animate: !castorHeadlessCheck && !castorVerifyOffscreen
+                onToggleRequested: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
 
-                SplitNodeView {
-                    anchors.fill: parent
-                    z: 1
-                    nodeData: layoutStore.rootNode
-                    dragHost: mainWindow
-                    isTopEdge: true
-                    isLeftEdge: true
-                    isRightEdge: true
-                }
-
-                // Persistent stage owning ALL live Terminal/Chat/Markdown panes cleanly above slots
-                Item {
-                    id: paneStage
-                    anchors.fill: parent
-                    z: 5
-                }
-
-                // Unobstructed 10px split-divider drag handles stacked above live panes
-                Item {
-                    id: splitterOverlay
-                    anchors.fill: parent
-                    z: 12
+                Behavior on x {
+                    enabled: !castorHeadlessCheck && !castorVerifyOffscreen
+                    NumberAnimation {
+                        duration: layoutStore.sidebarCollapsed ? Theme.motionSidebarCloseMs : Theme.motionSidebarOpenMs
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: layoutStore.sidebarCollapsed ? Theme.easeSnappyCloseCurve : Theme.easeOutExpoCurve
+                    }
                 }
             }
 
-            RightSidebar {
-                id: rightSidebar
-                visible: layoutStore.rightSidebarOpen
-                Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
-                Layout.fillHeight: true
-                onFileActivated: function(title, path) {
-                    layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
-                }
-                onCloseRequested: layoutStore.rightSidebarOpen = false
+            // Single persistent top-right cluster (single symmetric PanelRight toggle + native Win11 captions).
+            CastorWindowCaptions {
+                id: windowCaptions
+                z: Theme.zPinnedChrome
+                anchors.top: parent.top
+                anchors.right: parent.right
+                height: Theme.topBarHeight
             }
         }
 
         component SidebarResizeSash: Item {
             id: sashRoot
             property string accessibleLabel: ""
+            readonly property bool dragging: sashMa.pressed
             signal draggedTo(real rootX)
 
-            z: 30
+            z: Theme.zSashes
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: 8
@@ -585,196 +660,46 @@ Window {
             }
         }
 
-        // Left and right sidebar 8px draggable resize sashes stacked above live panes
         SidebarResizeSash {
+            id: leftSash
             objectName: "sash_left_sidebar"
             accessibleLabel: "Resize Left Sidebar"
-            visible: !layoutStore.sidebarCollapsed
+            visible: !layoutStore.sidebarCollapsed && sidebar.width > 16
             x: sidebar.width - 4
             onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX) }
         }
 
         SidebarResizeSash {
+            id: rightSash
             objectName: "sash_right_sidebar"
             accessibleLabel: "Resize Right Sidebar"
-            visible: layoutStore.rightSidebarOpen
+            visible: layoutStore.rightSidebarOpen && rightSidebar.width > 16
             x: rightSidebar.x - 4
             onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX) }
         }
 
-        // Top-level new-session Agent Picker modal Popup
-        Popup {
+        NewSessionPopup {
             id: agentPickerPopup
-            objectName: "agent_picker_popup"
-            modal: true
-            focus: true
-            anchors.centerIn: Overlay.overlay
-            width: Math.min(windowRoot.width - Math.round(48 * Theme.uiScale), Math.round(336 * Theme.uiScale))
-            padding: Math.round(12 * Theme.uiScale)
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-            Overlay.modal: Rectangle { color: Theme.modalScrim }
-            background: Rectangle {
-                radius: Theme.radiusCard
-                color: Theme.popoverBg
-                border.width: 1
-                border.color: Theme.borderStrong
-            }
-
-            contentItem: ColumnLayout {
-                spacing: Math.round(8 * Theme.uiScale)
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Math.round(6 * Theme.uiScale)
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "选择 Agent"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontMd
-                        font.weight: Font.DemiBold
-                        color: Theme.textPrimary
-                        renderType: Text.NativeRendering
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_close_agent_picker"
-                        accessibleName: "Close Agent Picker"
-                        iconName: "close"
-                        iconSize: Math.round(12 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: agentPickerPopup.close()
-                    }
-                }
-
-                CastorDivider { Layout.fillWidth: true }
-
-                Repeater {
-                    model: mainWindow.agentCatalog
-                    delegate: Rectangle {
-                        id: pickRow
-                        required property var modelData
-                        readonly property var vendor: Theme.vendorMeta(modelData.id)
-                        objectName: "btn_pick_agent_" + modelData.id
-                        Accessible.role: Accessible.Button
-                        Accessible.name: "New " + modelData.name + " Session"
-                        Layout.fillWidth: true
-                        implicitHeight: Math.round(44 * Theme.uiScale)
-                        radius: Theme.radiusControl
-                        color: pickRowMa.containsMouse ? Theme.sidebarHover : "transparent"
-                        border.width: 1
-                        border.color: pickRowMa.containsMouse ? Theme.borderStrong : "transparent"
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                            spacing: Math.round(10 * Theme.uiScale)
-
-                            VectorIcon {
-                                width: Math.round(18 * Theme.uiScale)
-                                height: Math.round(18 * Theme.uiScale)
-                                name: pickRow.vendor.icon
-                                color: pickRow.vendor.color
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: pickRow.modelData.name
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: Theme.fontSm
-                                    font.weight: Font.Medium
-                                    color: Theme.textPrimary
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: pickRow.modelData.subtitle
-                                    font.family: terminalPrefs.fontFamily
-                                    font.pixelSize: Theme.fontXs
-                                    color: Theme.textMuted
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-
-                            VectorIcon {
-                                width: Math.round(12 * Theme.uiScale)
-                                height: Math.round(12 * Theme.uiScale)
-                                name: "chevronRight"
-                                color: Theme.textMuted
-                            }
-                        }
-
-                        MouseArea {
-                            id: pickRowMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: mainWindow.confirmAgentPick(pickRow.modelData.id)
-                        }
-                    }
-                }
-            }
+            onAgentSelected: function(provider) { mainWindow.confirmAgentPick(provider) }
         }
 
-        // Top-level drag-to-split drop-zone preview rendered above live panes during tab drag
-        Rectangle {
-            visible: mainWindow.dragActive && mainWindow.hoveredGroupId.length > 0 && mainWindow.dropPreviewRect.width > 10
-            z: 150
-            x: Math.round(mainWindow.dropPreviewRect.x)
-            y: Math.round(mainWindow.dropPreviewRect.y)
-            width: Math.round(mainWindow.dropPreviewRect.width)
-            height: Math.round(mainWindow.dropPreviewRect.height)
-            radius: Theme.radiusControl
-            color: Theme.dropOverlayFill
-            border.width: 2
-            border.color: Theme.dropOverlayBorder
+        TabDragOverlay {
+            anchors.fill: parent
+            z: Theme.zDragPreview
+            dragActive: mainWindow.dragActive
+            hoveredGroupId: mainWindow.hoveredGroupId
+            dropPreviewRect: mainWindow.dropPreviewRect
+            dragX: mainWindow.dragX
+            dragY: mainWindow.dragY
+            dragIcon: mainWindow.dragIcon
+            dragTitle: mainWindow.dragTitle
         }
 
-        // Floating translucent tab pill while dragging
-        Rectangle {
-            visible: mainWindow.dragActive
-            z: 200
-            x: Math.round(mainWindow.dragX - width * 0.5)
-            y: Math.round(mainWindow.dragY - height * 0.5)
-            width: dragRow.implicitWidth + Math.round(20 * Theme.uiScale)
-            height: Math.round(30 * Theme.uiScale)
-            radius: Theme.radiusControl
-            color: Theme.popoverBg
-            border.width: 1
-            border.color: Theme.accent
-            opacity: 0.94
-
-            RowLayout {
-                id: dragRow
-                anchors.centerIn: parent
-                spacing: 6
-
-                VectorIcon {
-                    width: Math.round(13 * Theme.uiScale)
-                    height: Math.round(13 * Theme.uiScale)
-                    name: mainWindow.dragIcon
-                    color: Theme.textPrimary
-                }
-
-                Text {
-                    text: mainWindow.dragTitle
-                    font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontSm
-                    font.weight: Font.Medium
-                    color: Theme.textPrimary
-                    renderType: Text.NativeRendering
-                }
-            }
+        ThemeRevealOverlay {
+            id: themeReveal
+            anchors.fill: parent
+            z: Theme.zThemeReveal
+            captureTarget: shellContent
         }
     }
 }

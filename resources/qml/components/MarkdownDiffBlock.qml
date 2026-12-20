@@ -1,0 +1,178 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Castor 1.0
+import "../ui"
+
+// Seamless unified diff card with +N/-N counts, Copy button, and O(1) width estimation.
+Rectangle {
+    id: diffCard
+    objectName: "markdown_diff_card"
+
+    property var block: null
+    property real categoryScale: 1.0
+    property bool copied: false
+
+    function sf(px) {
+        return Math.max(9, Math.round(px * categoryScale))
+    }
+
+    function computeMaxDiffUnits(lines) {
+        if (!lines || lines.length === 0) return 0
+        let maxUnits = 0
+        for (let i = 0; i < lines.length; ++i) {
+            const txt = (lines[i] && lines[i].text !== undefined) ? String(lines[i].text) : ""
+            let units = 0
+            for (let j = 0; j < txt.length; ++j) {
+                units += txt.charCodeAt(j) > 127 ? 2.0 : 1.0
+            }
+            if (units > maxUnits) maxUnits = units
+        }
+        return maxUnits
+    }
+
+    implicitHeight: diffCol.implicitHeight
+    radius: Theme.radiusCard
+    color: Theme.codeCardBg
+    border.width: 1
+    border.color: Theme.border
+    clip: true
+
+    readonly property var diffLines: (block && block.diffLines) || []
+    readonly property int addedCount: (block && block.addedCount) ? block.addedCount : 0
+    readonly property int removedCount: (block && block.removedCount) ? block.removedCount : 0
+    readonly property real maxDiffUnits: computeMaxDiffUnits(diffLines)
+
+    FontMetrics {
+        id: diffFontMetrics
+        font.family: Theme.monoFont
+        font.pixelSize: diffCard.sf(Theme.fontCode)
+    }
+
+    Timer {
+        id: resetTimer
+        interval: 1400
+        onTriggered: diffCard.copied = false
+    }
+
+    ColumnLayout {
+        id: diffCol
+        width: parent.width
+        spacing: 0
+
+        // Seamless top metadata strip (no horizontal divider line)
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(28 * Theme.uiScale)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                anchors.topMargin: Math.round(4 * Theme.uiScale)
+                spacing: Math.round(8 * Theme.uiScale)
+
+                Text {
+                    text: (diffCard.block && diffCard.block.language) || "diff"
+                    font.family: Theme.monoFont
+                    font.pixelSize: diffCard.sf(Theme.fontXs)
+                    font.weight: Font.Medium
+                    color: Theme.textMuted
+                    renderType: Text.NativeRendering
+                }
+
+                Text {
+                    visible: diffCard.addedCount > 0
+                    text: "+" + diffCard.addedCount
+                    font.family: Theme.monoFont
+                    font.pixelSize: diffCard.sf(Theme.fontXs)
+                    font.weight: Font.Medium
+                    color: Theme.diffAddFg
+                    renderType: Text.NativeRendering
+                }
+
+                Text {
+                    visible: diffCard.removedCount > 0
+                    text: "-" + diffCard.removedCount
+                    font.family: Theme.monoFont
+                    font.pixelSize: diffCard.sf(Theme.fontXs)
+                    font.weight: Font.Medium
+                    color: Theme.diffDelFg
+                    renderType: Text.NativeRendering
+                }
+
+                Item { Layout.fillWidth: true }
+
+                CastorIconButton {
+                    objectName: "btn_copy_diff"
+                    accessibleName: "Copy Diff"
+                    iconName: diffCard.copied ? "check" : "copy"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(22 * Theme.uiScale)
+                    implicitHeight: Math.round(22 * Theme.uiScale)
+                    onClicked: {
+                        agentBridge.copyToClipboard((diffCard.block && diffCard.block.rawCode) || "")
+                        diffCard.copied = true
+                        resetTimer.restart()
+                    }
+                }
+            }
+        }
+
+        Flickable {
+            id: diffFlick
+            Layout.fillWidth: true
+            Layout.preferredHeight: diffLinesCol.implicitHeight + Math.round(10 * Theme.uiScale)
+            contentWidth: Math.max(width, diffLinesCol.width)
+            contentHeight: height
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+
+            ScrollBar.horizontal: CastorScrollBar {}
+
+            Column {
+                id: diffLinesCol
+                y: Math.round(4 * Theme.uiScale)
+                readonly property real estimatedW: Math.ceil(diffCard.maxDiffUnits * Math.max(6, diffFontMetrics.advanceWidth("0"))) + Math.round(28 * Theme.uiScale)
+                width: Math.max(diffFlick.width, estimatedW)
+                spacing: 0
+
+                Repeater {
+                    model: diffCard.diffLines
+                    delegate: Rectangle {
+                        id: diffRow
+                        required property var modelData
+                        readonly property string rowType: (modelData && modelData.type) ? String(modelData.type) : "ctx"
+
+                        width: diffLinesCol.width
+                        height: Math.max(Math.round(20 * Theme.uiScale), diffLineText.implicitHeight + Math.round(4 * Theme.uiScale))
+                        color: {
+                            if (rowType === "add") return Theme.diffAddBg
+                            if (rowType === "del") return Theme.diffDelBg
+                            if (rowType === "hunk") return Theme.diffHunkBg
+                            return "transparent"
+                        }
+
+                        Text {
+                            id: diffLineText
+                            x: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            textFormat: Text.PlainText
+                            text: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
+                            font.family: Theme.monoFont
+                            font.pixelSize: diffCard.sf(Theme.fontCode)
+                            color: {
+                                if (diffRow.rowType === "add") return Theme.diffAddFg
+                                if (diffRow.rowType === "del") return Theme.diffDelFg
+                                if (diffRow.rowType === "hunk") return Theme.diffHunkFg
+                                return Theme.codeText
+                            }
+                            renderType: Text.NativeRendering
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

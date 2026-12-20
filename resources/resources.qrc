@@ -1,19 +1,33 @@
 <RCC>
     <qresource prefix="/">
         <file>qml/qmldir</file>
+        <file>qml/ThemePalette.js</file>
         <file>qml/Theme.qml</file>
         <file>qml/Main.qml</file>
         <file>qml/components/VectorIcon.qml</file>
+        <file>qml/components/MarkdownTableLayout.js</file>
+        <file>qml/components/MarkdownTableBlock.qml</file>
+        <file>qml/components/MarkdownDiffBlock.qml</file>
+        <file>qml/components/MarkdownCodeBlock.qml</file>
         <file>qml/components/MarkdownBlockView.qml</file>
         <file>qml/components/MarkdownBlockList.qml</file>
+        <file>qml/ui/CastorBrandChrome.qml</file>
         <file>qml/ui/CastorIconButton.qml</file>
         <file>qml/ui/CastorButton.qml</file>
         <file>qml/ui/CastorDivider.qml</file>
+        <file>qml/ui/CastorPopup.qml</file>
+        <file>qml/ui/CastorRingSpinner.qml</file>
+        <file>qml/ui/CastorScrollBar.qml</file>
         <file>qml/ui/CastorSectionHeader.qml</file>
+        <file>qml/ui/CastorThinkingShimmer.qml</file>
         <file>qml/ui/CastorTreeRow.qml</file>
         <file>qml/ui/CastorWindowCaptions.qml</file>
+        <file>qml/ui/ThemeRevealOverlay.qml</file>
+        <file>qml/panels/SidebarPrefsDrawer.qml</file>
+        <file>qml/panels/NewSessionPopup.qml</file>
         <file>qml/panels/Sidebar.qml</file>
         <file>qml/panels/RightSidebar.qml</file>
+        <file>qml/panels/TabDragOverlay.qml</file>
         <file>qml/panels/TabGroupView.qml</file>
         <file>qml/panels/SplitNodeView.qml</file>
         <file>qml/panels/MarkdownPane.qml</file>
@@ -27,6 +41,7 @@
         <file>icons/ui/arrowUp.svg</file>
         <file>icons/ui/back.svg</file>
         <file>icons/ui/box.svg</file>
+        <file>icons/ui/brain.svg</file>
         <file>icons/ui/branch.svg</file>
         <file>icons/ui/check.svg</file>
         <file>icons/ui/chevronDown.svg</file>
@@ -64,5 +79,8 @@
         <file>icons/ui/zap.svg</file>
         <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
         <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>
+        <file alias="shaders/ring_spinner.frag.qsb">../build/shaders/ring_spinner.frag.qsb</file>
+        <file alias="shaders/text_shimmer.frag.qsb">../build/shaders/text_shimmer.frag.qsb</file>
+        <file alias="shaders/theme_reveal.frag.qsb">../build/shaders/theme_reveal.frag.qsb</file>
     </qresource>
 </RCC>

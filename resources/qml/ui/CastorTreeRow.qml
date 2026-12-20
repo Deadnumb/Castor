@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 
-// Accessible tree row scaled with Theme.uiScale, supporting vendor icons and 5-state session indicators.
+// Accessible tree row scaled with Theme.uiScale, supporting monochrome vendor icons
+// and strict traffic-light session status indicators (neutral ring spinner, green, amber, red, or blank).
 Rectangle {
     id: root
     property string label: ""
@@ -29,6 +30,8 @@ Rectangle {
     border.width: active ? 1 : 0
     border.color: Theme.sidebarActiveBorder
 
+    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
     Accessible.role: Accessible.ListItem
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
 
@@ -40,8 +43,8 @@ Rectangle {
 
         VectorIcon {
             visible: root.iconName.length > 0
-            width: Math.round(14 * Theme.uiScale)
-            height: Math.round(14 * Theme.uiScale)
+            Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(14 * Theme.uiScale)
             name: root.iconName
             color: root.iconColor
         }
@@ -60,37 +63,27 @@ Rectangle {
         Text {
             visible: root.meta.length > 0
             text: root.meta
-            font.family: terminalPrefs.fontFamily
+            font.family: Theme.monoFont
             font.pixelSize: Theme.fontXs
             color: Theme.textMuted
             renderType: Text.NativeRendering
         }
 
-        VectorIcon {
-            id: runningSpinner
+        CastorRingSpinner {
             visible: root.effectiveStatus === "running"
-            width: Math.round(12 * Theme.uiScale)
-            height: Math.round(12 * Theme.uiScale)
-            name: "loader"
-            color: Theme.accent
-            strokeWidth: 1.8
-
-            RotationAnimator on rotation {
-                from: 0
-                to: 360
-                duration: 900
-                loops: Animation.Infinite
-                running: runningSpinner.visible
-            }
+            running: visible
+            Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(13 * Theme.uiScale)
         }
 
         Rectangle {
             visible: root.effectiveStatus === "completed"
                      || root.effectiveStatus === "waiting"
                      || root.effectiveStatus === "failed"
-            width: Math.round(6 * Theme.uiScale)
-            height: Math.round(6 * Theme.uiScale)
-            radius: width / 2
+            readonly property int dotSz: Math.round(6 * Theme.uiScale)
+            Layout.preferredWidth: dotSz
+            Layout.preferredHeight: dotSz
+            radius: dotSz / 2
             color: root.effectiveStatus === "completed"
                    ? Theme.statusGreen
                    : (root.effectiveStatus === "waiting" ? Theme.statusAmber : Theme.statusFailed)

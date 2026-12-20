@@ -1,12 +1,11 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 import "../ui"
 
-// Dockable TabGroup leaf: renders its TabBar, multi-split top FocusIndicator, drag-to-split
-// support, and reports its contentSlot geometry to Main.qml's persistent paneStage.
+// Dockable TabGroup leaf: renders flat translucent tabs with subtle 1px vertical dividers,
+// drag-to-split support, and reports its contentSlot geometry to Main.qml's persistent paneStage.
 Rectangle {
     id: groupRoot
     property var groupData: ({})
@@ -15,16 +14,13 @@ Rectangle {
     property bool isLeftEdge: true
     property bool isRightEdge: true
 
-    readonly property bool showCollapsedSidebarChrome: isTopEdge && isLeftEdge && layoutStore.sidebarCollapsed
-    readonly property bool showWindowCaptionsHere: isTopEdge && isRightEdge && !layoutStore.rightSidebarOpen
+    readonly property int leftChromeInset: (isTopEdge && isLeftEdge && dragHost) ? dragHost.topLeftTabInset : 0
+    readonly property int rightChromeInset: (isTopEdge && isRightEdge && dragHost) ? dragHost.topRightTabInset : 0
 
     readonly property string groupId: (groupData && groupData.id) ? groupData.id : ""
     readonly property var tabIds: (groupData && groupData.tabIds) ? groupData.tabIds : []
     readonly property string activeTabId: (groupData && groupData.activeTabId) ? groupData.activeTabId : ""
     readonly property bool isFocusedGroup: layoutStore.activeGroupId === groupId
-    readonly property bool isMultiSplit: (layoutStore.groupCount !== undefined
-                                          ? layoutStore.groupCount >= 2
-                                          : Boolean(layoutStore.rootNode && layoutStore.rootNode.type === "split"))
 
     objectName: "group_" + groupId
     color: Theme.centerBg
@@ -84,18 +80,6 @@ Rectangle {
                 id: tabBarHover
             }
 
-            // 2px full-width top FocusIndicator rendered only when split into 2+ groups and focused
-            Rectangle {
-                objectName: "focus_indicator_" + groupRoot.groupId
-                visible: groupRoot.isMultiSplit && groupRoot.isFocusedGroup
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 2
-                z: 20
-                color: Theme.accent
-            }
-
             MouseArea {
                 visible: groupRoot.isTopEdge
                 anchors.fill: parent
@@ -115,45 +99,9 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                anchors.rightMargin: groupRoot.showWindowCaptionsHere ? 0 : Math.round(6 * Theme.uiScale)
-                spacing: Math.round(3 * Theme.uiScale)
-
-                Loader {
-                    active: groupRoot.showCollapsedSidebarChrome
-                    visible: active
-                    Layout.alignment: Qt.AlignVCenter
-                    sourceComponent: RowLayout {
-                        spacing: Math.round(5 * Theme.uiScale)
-
-                        CastorIconButton {
-                            objectName: "btn_expand_sidebar"
-                            accessibleName: "Expand Sidebar"
-                            iconName: "panelLeftOpen"
-                            onClicked: layoutStore.sidebarCollapsed = false
-                        }
-
-                        Image {
-                            objectName: "collapsed_brand_logo_icon"
-                            Layout.preferredWidth: Math.round(18 * Theme.uiScale)
-                            Layout.preferredHeight: Math.round(18 * Theme.uiScale)
-                            source: "qrc:/icons/castor.png"
-                            sourceSize.width: 64
-                            sourceSize.height: 64
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
-                            Accessible.role: Accessible.Graphic
-                            Accessible.name: "Castor Logo"
-                        }
-
-                        CastorDivider {
-                            vertical: true
-                            Layout.preferredHeight: Math.round(16 * Theme.uiScale)
-                            Layout.rightMargin: 2
-                        }
-                    }
-                }
+                anchors.leftMargin: Math.round(6 * Theme.uiScale) + groupRoot.leftChromeInset
+                anchors.rightMargin: Math.round(6 * Theme.uiScale) + groupRoot.rightChromeInset
+                spacing: Math.round(4 * Theme.uiScale)
 
                 // Tab strip hugs its tabs on the left so trailing empty titlebar space drags the window cleanly.
                 Item {
@@ -195,18 +143,24 @@ Rectangle {
                         Row {
                             id: tabRow
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Math.round(3 * Theme.uiScale)
+                            spacing: 0
 
                             Repeater {
                                 model: groupRoot.tabIds
-                                delegate: Rectangle {
-                                    id: tabPill
+                                delegate: Item {
+                                    id: tabSlot
                                     required property string modelData
+                                    required property int index
+
                                     readonly property var meta: {
                                         const _rev = layoutStore.allTabs.length
                                         return layoutStore.tabInfo(modelData)
                                     }
                                     readonly property bool isActive: modelData === groupRoot.activeTabId
+                                    readonly property bool nextIsActive: (index + 1 < groupRoot.tabIds.length)
+                                        && (groupRoot.tabIds[index + 1] === groupRoot.activeTabId)
+                                    readonly property bool showTrailingDivider: (index + 1 < groupRoot.tabIds.length)
+                                        && !isActive && !nextIsActive
                                     readonly property string tabKind: (meta && meta.kind) ? meta.kind : ""
                                     readonly property string tabTitle: (meta && meta.title) ? meta.title : modelData
                                     readonly property string tabVendor: {
@@ -223,128 +177,140 @@ Rectangle {
                                         if (tabKind === "terminal") return "terminal"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
-                                    readonly property color tabIconColor: {
-                                        if (tabKind === "chat") {
-                                            return (vendorInfo.icon === "openai" && !tabPill.isActive)
-                                                   ? Theme.textSecondary : vendorInfo.color
-                                        }
-                                        return tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
-                                    }
-
-                                    objectName: "tab_" + modelData
-                                    Accessible.role: Accessible.PageTab
-                                    Accessible.name: tabTitle
+                                    readonly property color tabIconColor: isActive ? Theme.textPrimary : Theme.textSecondary
 
                                     height: Math.round(28 * Theme.uiScale)
                                     readonly property real perTabBudget: Math.max(
                                         Math.round(88 * Theme.uiScale),
-                                        Math.floor((tabsAndDragArea.width - Math.round(32 * Theme.uiScale) - Math.max(0, groupRoot.tabIds.length) * tabRow.spacing)
+                                        Math.floor((tabsAndDragArea.width - Math.round(32 * Theme.uiScale))
                                                    / Math.max(1, groupRoot.tabIds.length))
                                     )
                                     width: Math.min(Math.round(188 * Theme.uiScale),
-                                                    Math.min(perTabBudget, pillContent.implicitWidth + Math.round(14 * Theme.uiScale)))
-                                    radius: Theme.radiusTab
-                                    color: isActive ? Theme.tabActiveBg
-                                                    : (pillHover.hovered ? Theme.btnHover : "transparent")
-                                    border.width: 0
+                                                    Math.min(perTabBudget, pillContent.implicitWidth + Math.round(16 * Theme.uiScale)))
 
-                                    HoverHandler {
-                                        id: pillHover
+                                    Rectangle {
+                                        id: tabPill
+                                        objectName: "tab_" + tabSlot.modelData
+                                        Accessible.role: Accessible.PageTab
+                                        Accessible.name: tabSlot.tabTitle
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 1
+                                        anchors.rightMargin: 2
+                                        radius: Theme.radiusTab
+                                        color: tabSlot.isActive ? Theme.tabActiveBg
+                                                                : (pillHover.hovered ? Theme.sidebarHover : "transparent")
+                                        border.width: 0
+
+                                        Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                                        HoverHandler {
+                                            id: pillHover
+                                        }
+
+                                        RowLayout {
+                                            id: pillContent
+                                            anchors.fill: parent
+                                            anchors.leftMargin: Math.round(8 * Theme.uiScale)
+                                            anchors.rightMargin: Math.round(4 * Theme.uiScale)
+                                            spacing: Math.round(6 * Theme.uiScale)
+
+                                            VectorIcon {
+                                                Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                                                Layout.preferredHeight: Math.round(13 * Theme.uiScale)
+                                                name: tabSlot.tabIcon
+                                                color: tabSlot.tabIconColor
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: tabSlot.tabTitle
+                                                font.family: Theme.uiFont
+                                                font.pixelSize: Theme.fontSm
+                                                font.weight: tabSlot.isActive ? Font.Medium : Font.Normal
+                                                color: tabSlot.isActive ? Theme.textPrimary : Theme.textSecondary
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            CastorIconButton {
+                                                objectName: "btn_close_tab_" + tabSlot.modelData
+                                                accessibleName: "Close Tab " + tabSlot.tabTitle
+                                                iconName: "close"
+                                                iconSize: Math.round(10 * Theme.uiScale)
+                                                implicitWidth: Math.round(18 * Theme.uiScale)
+                                                implicitHeight: Math.round(18 * Theme.uiScale)
+                                                opacity: (tabSlot.isActive || pillHover.hovered) ? 1.0 : 0.35
+                                                Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
+                                                onClicked: Qt.callLater(function() { layoutStore.closeTab(tabSlot.modelData) })
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: tabMa
+                                            anchors.fill: parent
+                                            z: -1
+                                            preventStealing: true
+                                            cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                                            property real pressX: 0
+                                            property real pressY: 0
+                                            property bool dragging: false
+
+                                            onPressed: function(mouse) {
+                                                pressX = mouse.x
+                                                pressY = mouse.y
+                                                dragging = false
+                                                layoutStore.activateTab(groupRoot.groupId, tabSlot.modelData)
+                                                if (tabSlot.tabKind === "chat" && tabSlot.meta
+                                                    && tabSlot.meta.sessionId && tabSlot.meta.sessionId.length > 0
+                                                    && tabSlot.meta.sessionId !== agentBridge.activeSessionId) {
+                                                    agentBridge.selectSession(tabSlot.meta.sessionId)
+                                                }
+                                            }
+
+                                            onPositionChanged: function(mouse) {
+                                                if (!(mouse.buttons & Qt.LeftButton) || !groupRoot.dragHost) return
+                                                const dx = mouse.x - pressX
+                                                const dy = mouse.y - pressY
+                                                const winPt = tabMa.mapToItem(groupRoot.dragHost.overlayRoot, mouse.x, mouse.y)
+                                                if (!dragging && (dx * dx + dy * dy) >= 36) {
+                                                    dragging = true
+                                                    groupRoot.dragHost.beginTabDrag(tabSlot.modelData, tabSlot.tabTitle, tabSlot.tabIcon, winPt.x, winPt.y)
+                                                }
+                                                if (dragging) {
+                                                    groupRoot.dragHost.updateTabDrag(winPt.x, winPt.y)
+                                                }
+                                            }
+
+                                            onReleased: {
+                                                if (dragging && groupRoot.dragHost) {
+                                                    dragging = false
+                                                    groupRoot.dragHost.endTabDrag()
+                                                }
+                                            }
+
+                                            onCanceled: {
+                                                if (dragging && groupRoot.dragHost) {
+                                                    dragging = false
+                                                    groupRoot.dragHost.cancelTabDrag()
+                                                }
+                                            }
+                                        }
                                     }
 
-                                    RowLayout {
-                                        id: pillContent
-                                        anchors.fill: parent
-                                        anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                                        anchors.rightMargin: Math.round(4 * Theme.uiScale)
-                                        spacing: Math.round(6 * Theme.uiScale)
-
-                                        VectorIcon {
-                                            width: Math.round(13 * Theme.uiScale)
-                                            height: Math.round(13 * Theme.uiScale)
-                                            name: tabPill.tabIcon
-                                            color: tabPill.tabIconColor
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: tabPill.tabTitle
-                                            font.family: Theme.uiFont
-                                            font.pixelSize: Theme.fontSm
-                                            font.weight: tabPill.isActive ? Font.Medium : Font.Normal
-                                            color: tabPill.isActive ? Theme.textPrimary : Theme.textSecondary
-                                            elide: Text.ElideRight
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        CastorIconButton {
-                                            objectName: "btn_close_tab_" + tabPill.modelData
-                                            accessibleName: "Close Tab " + tabPill.tabTitle
-                                            iconName: "close"
-                                            iconSize: Math.round(10 * Theme.uiScale)
-                                            implicitWidth: Math.round(18 * Theme.uiScale)
-                                            implicitHeight: Math.round(18 * Theme.uiScale)
-                                            opacity: (tabPill.isActive || pillHover.hovered) ? 1.0 : 0.45
-                                            Behavior on opacity { NumberAnimation { duration: 120 } }
-                                            onClicked: Qt.callLater(function() { layoutStore.closeTab(tabPill.modelData) })
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: tabMa
-                                        anchors.fill: parent
-                                        z: -1
-                                        preventStealing: true
-                                        cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-
-                                        property real pressX: 0
-                                        property real pressY: 0
-                                        property bool dragging: false
-
-                                        onPressed: function(mouse) {
-                                            pressX = mouse.x
-                                            pressY = mouse.y
-                                            dragging = false
-                                            layoutStore.activateTab(groupRoot.groupId, tabPill.modelData)
-                                            if (tabPill.tabKind === "chat" && tabPill.meta
-                                                && tabPill.meta.sessionId && tabPill.meta.sessionId.length > 0
-                                                && tabPill.meta.sessionId !== agentBridge.activeSessionId) {
-                                                agentBridge.selectSession(tabPill.meta.sessionId)
-                                            }
-                                        }
-
-                                        onPositionChanged: function(mouse) {
-                                            if (!(mouse.buttons & Qt.LeftButton) || !groupRoot.dragHost) return
-                                            const dx = mouse.x - pressX
-                                            const dy = mouse.y - pressY
-                                            const winPt = tabMa.mapToItem(groupRoot.dragHost.overlayRoot, mouse.x, mouse.y)
-                                            if (!dragging && (dx * dx + dy * dy) >= 36) {
-                                                dragging = true
-                                                groupRoot.dragHost.beginTabDrag(tabPill.modelData, tabPill.tabTitle, tabPill.tabIcon, winPt.x, winPt.y)
-                                            }
-                                            if (dragging) {
-                                                groupRoot.dragHost.updateTabDrag(winPt.x, winPt.y)
-                                            }
-                                        }
-
-                                        onReleased: {
-                                            if (dragging && groupRoot.dragHost) {
-                                                dragging = false
-                                                groupRoot.dragHost.endTabDrag()
-                                            }
-                                        }
-
-                                        onCanceled: {
-                                            if (dragging && groupRoot.dragHost) {
-                                                dragging = false
-                                                groupRoot.dragHost.cancelTabDrag()
-                                            }
-                                        }
+                                    // Subtle 1px vertical separator between inactive flat tabs
+                                    Rectangle {
+                                        visible: tabSlot.showTrailingDivider
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 1
+                                        height: Math.round(14 * Theme.uiScale)
+                                        color: Theme.tabDivider
                                     }
                                 }
                             }
 
-                            // Adjacent browser-style '+' button right after the last tab
+                            // Adjacent '+' button right after the last tab
                             CastorIconButton {
                                 anchors.verticalCenter: parent.verticalCenter
                                 objectName: "btn_add_term_" + groupRoot.groupId
@@ -359,11 +325,11 @@ Rectangle {
                     }
                 }
 
-                // Subtle hover-revealed secondary actions (always visible and clickable)
+                // Subtle hover-revealed secondary actions
                 RowLayout {
                     spacing: Math.round(2 * Theme.uiScale)
-                    opacity: tabBarHover.hovered ? 1.0 : 0.38
-                    Behavior on opacity { NumberAnimation { duration: 130 } }
+                    opacity: tabBarHover.hovered ? 1.0 : 0.42
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
 
                     CastorIconButton {
                         objectName: "btn_add_chat_" + groupRoot.groupId
@@ -398,14 +364,6 @@ Rectangle {
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: Qt.callLater(function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) })
                     }
-                }
-
-                Loader {
-                    active: groupRoot.showWindowCaptionsHere
-                    visible: active
-                    Layout.fillHeight: true
-                    Layout.leftMargin: Math.round(4 * Theme.uiScale)
-                    source: "qrc:/qml/ui/CastorWindowCaptions.qml"
                 }
             }
 

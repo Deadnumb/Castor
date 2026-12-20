@@ -122,18 +122,18 @@ struct Md4cCollector {
     Md4cCollector(bool isDark, const QString &docBaseDir)
         : dark(isDark)
         , baseDir(docBaseDir)
-        , hColor(isDark ? QStringLiteral("#F3F6FB") : QStringLiteral("#16181D"))
-        , bodyColor(isDark ? QStringLiteral("#CBD5E1") : QStringLiteral("#374151"))
-        , quoteColor(isDark ? QStringLiteral("#A6B0C2") : QStringLiteral("#4E5360"))
-        , strongColor(isDark ? QStringLiteral("#F8FAFC") : QStringLiteral("#16181D"))
-        , codeBg(isDark ? QStringLiteral("#1E2533") : QStringLiteral("#EFF1F3"))
-        , codeFg(isDark ? QStringLiteral("#93C5FD") : QStringLiteral("#0550AE"))
-        , linkColor(isDark ? QStringLiteral("#60A5FA") : QStringLiteral("#2563EB"))
-        , borderCol(isDark ? QStringLiteral("#252A36") : QStringLiteral("#E8EAEE"))
-        , thBg(isDark ? QStringLiteral("#171B24") : QStringLiteral("#F6F8FA"))
-        , markerColor(isDark ? QStringLiteral("#768094") : QStringLiteral("#6E7781"))
-        , taskCheckedColor(isDark ? QStringLiteral("#4ADE80") : QStringLiteral("#16A34A"))
-        , taskUncheckedColor(isDark ? QStringLiteral("#768094") : QStringLiteral("#8C92A0"))
+        , hColor(isDark ? QStringLiteral("#FFFFFF") : QStringLiteral("#000000"))
+        , bodyColor(isDark ? QStringLiteral("#E5E5E5") : QStringLiteral("#171717"))
+        , quoteColor(isDark ? QStringLiteral("#A4A4A4") : QStringLiteral("#525252"))
+        , strongColor(isDark ? QStringLiteral("#FFFFFF") : QStringLiteral("#000000"))
+        , codeBg(isDark ? QStringLiteral("#222222") : QStringLiteral("#EFEFEF"))
+        , codeFg(isDark ? QStringLiteral("#EDEDED") : QStringLiteral("#171717"))
+        , linkColor(isDark ? QStringLiteral("#F5F5F5") : QStringLiteral("#171717"))
+        , borderCol(isDark ? QStringLiteral("#242424") : QStringLiteral("#E4E4E4"))
+        , thBg(isDark ? QStringLiteral("#1D1D1D") : QStringLiteral("#F5F5F5"))
+        , markerColor(isDark ? QStringLiteral("#737373") : QStringLiteral("#737373"))
+        , taskCheckedColor(isDark ? QStringLiteral("#22C55E") : QStringLiteral("#16A34A"))
+        , taskUncheckedColor(isDark ? QStringLiteral("#737373") : QStringLiteral("#737373"))
     {
     }
 
@@ -301,6 +301,10 @@ struct Md4cCollector {
                 break;
             }
         } else {
+            if (depth == 1 && topKind == QLatin1String("quote") && !quoteFirstChildRecorded) {
+                quoteFirstChildRecorded = true;
+                quoteFirstChildIsParagraph = (type == MD_BLOCK_P);
+            }
             switch (type) {
             case MD_BLOCK_CODE: {
                 closeOpenListParagraph();
