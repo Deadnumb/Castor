@@ -72,10 +72,10 @@ Item {
             readonly property int level: (root.block && root.block.level) ? root.block.level : 2
             readonly property int topGap: {
                 if (root.blockIndex <= 0) return 0
-                if (level === 1) return Math.round((root.compact ? 10 : 14) * Theme.uiScale)
-                if (level === 2) return Math.round((root.compact ? 8 : 12) * Theme.uiScale)
-                if (level === 3) return Math.round((root.compact ? 5 : 8) * Theme.uiScale)
-                return Math.round((root.compact ? 3 : 4) * Theme.uiScale)
+                if (level === 1) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
+                if (level === 2) return Math.round((root.compact ? 12 : 16) * Theme.uiScale)
+                if (level === 3) return Math.round((root.compact ? 10 : 12) * Theme.uiScale)
+                return Math.round((root.compact ? 6 : 8) * Theme.uiScale)
             }
 
             ColumnLayout {
@@ -94,7 +94,7 @@ Item {
                     color: Theme.textPrimary
                     selectionColor: Theme.accentSelection
                     selectedTextColor: Theme.textPrimary
-                    font.family: Theme.uiFont
+                    font.families: Theme.uiFontFamilies
                     font.pixelSize: {
                         if (root.compact) {
                             if (headingBlock.level === 1) return root.sf(Theme.chatFontH1)
@@ -107,7 +107,7 @@ Item {
                         if (headingBlock.level === 3) return root.sf(Theme.fontH3)
                         return root.sf(Theme.fontH4)
                     }
-                    font.weight: headingBlock.level <= 2 ? Font.DemiBold : Font.Medium
+                    font.weight: headingBlock.level <= 3 ? Font.Bold : Font.DemiBold
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
                 }
@@ -136,7 +136,7 @@ Item {
             color: Theme.textPrimary
             selectionColor: Theme.accentSelection
             selectedTextColor: Theme.textPrimary
-            font.family: Theme.uiFont
+            font.families: Theme.uiFontFamilies
             font.pixelSize: root.sf(Theme.fontMd)
             font.weight: Font.Normal
             renderType: Text.NativeRendering
@@ -227,7 +227,7 @@ Item {
                               : "Image unavailable"
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
-                        font.family: Theme.uiFont
+                        font.families: Theme.uiFontFamilies
                         font.pixelSize: root.sf(Theme.fontSm)
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
@@ -241,7 +241,7 @@ Item {
                     text: imageBlock.imgAlt
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    font.family: Theme.uiFont
+                    font.families: Theme.uiFontFamilies
                     font.pixelSize: root.sf(Theme.fontXs)
                     color: Theme.textMuted
                     renderType: Text.NativeRendering
@@ -293,9 +293,9 @@ Item {
                     visible: quoteCard.calloutTitle.length > 0
                     Layout.fillWidth: true
                     text: quoteCard.calloutTitle
-                    font.family: Theme.uiFont
+                    font.families: Theme.uiFontFamilies
                     font.pixelSize: root.sf(Theme.fontSm)
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Bold
                     color: quoteCard.accentColor
                     renderType: Text.NativeRendering
                 }
@@ -309,7 +309,7 @@ Item {
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.RichText
                     text: bodyHtml
-                    font.family: Theme.uiFont
+                    font.families: Theme.uiFontFamilies
                     font.pixelSize: root.sf(Theme.fontMd)
                     color: Theme.textSecondary
                     selectionColor: Theme.accentSelection

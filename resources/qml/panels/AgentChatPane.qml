@@ -1,18 +1,21 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 import "../ui"
 
 // Agent chat pane with quiet collapsible reasoning section, md4c Markdown rendering,
-// minimal Copy-only message footer, and floating rounded composer.
+// compact floating composer, and wheel-safe auto-scroll with jump-to-bottom pill.
 Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
     property string sessionId: ""
     property string zoomCategory: "chat"
     property var contextMenuHost: null
+    signal paneActivated()
+    onActiveFocusChanged: if (activeFocus) paneActivated()
     color: Theme.centerBg
 
     function showChatContextMenu(anchorItem, localX, localY, msgText) {
@@ -33,15 +36,25 @@ Rectangle {
         contextMenuHost.openContextMenu(anchorItem, localX, localY, items)
     }
 
-    readonly property int sidePad: Math.round(20 * Theme.uiScale)
-    readonly property int maxMeasure: Math.round(780 * Theme.uiScale)
+    readonly property int sidePad: Math.round(16 * Theme.uiScale)
+    readonly property int maxMeasure: Math.round(736 * Theme.uiScale)
     readonly property int contentMeasure: Math.max(180, Math.min(width - sidePad * 2, maxMeasure))
 
-    // Proportional composer sizing clamped to both pane height and Theme.uiScale.
-    readonly property real minComposerH: Math.round(Math.max(92 * Theme.uiScale, Math.min(180 * Theme.uiScale, height * 0.17)))
-    readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(320 * Theme.uiScale, height * 0.36)))
-    readonly property real contentComposerH: Math.round(promptInput.contentHeight + 60 * Theme.uiScale)
+    // Compact floating composer height: ~48px editor area (~98px total card), grows smoothly to 220px.
+    readonly property real minComposerH: Math.round(98 * Theme.uiScale)
+    readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(220 * Theme.uiScale, height * 0.36)))
+    readonly property real contentComposerH: Math.round(Math.max(48 * Theme.uiScale, promptInput.contentHeight + 8 * Theme.uiScale) + 50 * Theme.uiScale)
     readonly property real composerBoxH: Math.max(minComposerH, Math.min(maxComposerH, contentComposerH))
+
+    function sendCurrentPrompt() {
+        const trimmed = promptInput.text.trim()
+        if (trimmed.length === 0 || agentBridge.streaming) return
+        msgList.stickToBottom = true
+        agentBridge.sendUserMessage(promptInput.text)
+        promptInput.text = ""
+        promptInput.forceActiveFocus()
+        msgList.scrollToBottom()
+    }
 
     readonly property var approvalPolicies: [
         { id: "on-request", label: "询问审批", desc: "执行命令与修改前询问确认" },
@@ -109,75 +122,173 @@ Rectangle {
         return out
     }
 
+    TapHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onPressedChanged: if (pressed) chatPane.paneActivated()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        ListView {
-            id: msgList
-            objectName: "chat_list"
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            topMargin: Math.round(18 * Theme.uiScale)
-            bottomMargin: Math.round(18 * Theme.uiScale)
-            spacing: Math.round(18 * Theme.uiScale)
-            boundsBehavior: Flickable.StopAtBounds
-            model: agentBridge.messageModel
 
-            property bool stickToBottom: true
+            ListView {
+                id: msgList
+                objectName: "chat_list"
+                anchors.fill: parent
+                clip: true
+                topMargin: Math.round(16 * Theme.uiScale)
+                bottomMargin: Math.round(16 * Theme.uiScale)
+                spacing: Math.round(22 * Theme.uiScale)
+                boundsBehavior: Flickable.StopAtBounds
+                model: agentBridge.messageModel
 
-            Timer {
-                id: autoScrollTimer
-                interval: 80
-                repeat: false
-                onTriggered: {
-                    if (msgList.stickToBottom && msgList.count > 0) {
-                        msgList.positionViewAtEnd()
+                property bool stickToBottom: true
+                property bool _programmaticScroll: false
+                property real _lastContentY: 0
+                readonly property bool showJumpToBottom: !stickToBottom && contentHeight > height + Math.round(20 * Theme.uiScale)
+
+                function scrollToBottom() {
+                    if (count <= 0) return
+                    _programmaticScroll = true
+                    positionViewAtEnd()
+                    _lastContentY = contentY
+                    _programmaticScroll = false
+                }
+
+                Timer {
+                    id: autoScrollTimer
+                    interval: 60
+                    repeat: false
+                    onTriggered: {
+                        if (msgList.stickToBottom && msgList.count > 0) {
+                            msgList.scrollToBottom()
+                        }
+                    }
+                }
+
+                ScrollBar.vertical: CastorScrollBar {}
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        if (event.angleDelta.y > 0) {
+                            msgList.stickToBottom = false
+                            autoScrollTimer.stop()
+                        }
+                    }
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: function(eventPoint) {
+                        chatPane.paneActivated()
+                        const localPt = msgList.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                        const contentPt = msgList.contentItem.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                        const hitIdx = msgList.indexAt(contentPt.x, contentPt.y)
+                        const msgText = hitIdx >= 0 ? agentBridge.messageTextAt(hitIdx) : ""
+                        chatPane.showChatContextMenu(msgList, localPt.x, localPt.y, msgText)
+                    }
+                }
+
+                onContentYChanged: {
+                    if (!_programmaticScroll) {
+                        const distFromBottom = (contentHeight - height) - contentY
+                        if (contentY < _lastContentY - 1 && distFromBottom > Math.round(24 * Theme.uiScale)) {
+                            stickToBottom = false
+                            autoScrollTimer.stop()
+                        } else if (distFromBottom < Math.round(60 * Theme.uiScale)) {
+                            stickToBottom = true
+                        }
+                    }
+                    _lastContentY = contentY
+                }
+                onCountChanged: {
+                    if (stickToBottom && !autoScrollTimer.running) {
+                        autoScrollTimer.start()
+                    }
+                }
+                onContentHeightChanged: {
+                    if (agentBridge.streaming && stickToBottom && !autoScrollTimer.running) {
+                        autoScrollTimer.start()
+                    }
+                }
+
+                delegate: ChatMessageRow {
+                    width: msgList.width
+                    sidePad: chatPane.sidePad
+                    maxMeasure: chatPane.maxMeasure
+                }
+            }
+
+            Rectangle {
+                id: jumpBottomBtn
+                objectName: "btn_chat_scroll_bottom"
+                Accessible.role: Accessible.Button
+                Accessible.name: "Jump to Bottom"
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.round(10 * Theme.uiScale)
+                width: Math.round(32 * Theme.uiScale)
+                height: Math.round(32 * Theme.uiScale)
+                radius: width / 2
+                color: jumpMa.containsMouse ? Theme.btnHover : Theme.composerBg
+                border.width: 1
+                border.color: jumpMa.containsMouse ? Theme.borderStrong : Theme.composerBorder
+                opacity: msgList.showJumpToBottom ? 1.0 : 0.0
+                visible: opacity > 0.01
+                scale: jumpMa.pressed ? 0.92 : (msgList.showJumpToBottom ? 1.0 : 0.88)
+
+                Behavior on opacity { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
+                Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                VectorIcon {
+                    anchors.centerIn: parent
+                    width: Math.round(14 * Theme.uiScale)
+                    height: Math.round(14 * Theme.uiScale)
+                    name: "arrowUp"
+                    rotation: 180
+                    color: Theme.textPrimary
+                }
+
+                CastorTooltip {
+                    visible: jumpMa.containsMouse && !jumpMa.pressed
+                    text: "回到底部"
+                }
+
+                MouseArea {
+                    id: jumpMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        msgList.stickToBottom = true
+                        msgList.scrollToBottom()
                     }
                 }
             }
-
-            ScrollBar.vertical: CastorScrollBar {}
-
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: function(eventPoint) {
-                    const localPt = msgList.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
-                    const contentPt = msgList.contentItem.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
-                    const hitIdx = msgList.indexAt(contentPt.x, contentPt.y)
-                    const msgText = hitIdx >= 0 ? agentBridge.messageTextAt(hitIdx) : ""
-                    chatPane.showChatContextMenu(msgList, localPt.x, localPt.y, msgText)
-                }
-            }
-
-            onContentYChanged: {
-                if (dragging || flicking) {
-                    const distFromBottom = (contentHeight - height) - contentY
-                    stickToBottom = distFromBottom < Math.round(90 * Theme.uiScale)
-                }
-            }
-            onCountChanged: {
-                stickToBottom = true
-                if (!autoScrollTimer.running) autoScrollTimer.start()
-            }
-            onContentHeightChanged: {
-                if (agentBridge.streaming && stickToBottom && !autoScrollTimer.running) {
-                    autoScrollTimer.start()
-                }
-            }
-
-            delegate: ChatMessageRow {
-                width: msgList.width
-                sidePad: chatPane.sidePad
-                maxMeasure: chatPane.maxMeasure
-            }
         }
 
-        // Floating rounded multi-line composer (Enter sends, Shift+Enter newline)
+        // Compact floating multi-line composer (Enter sends, Shift+Enter newline)
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: chatPane.composerBoxH + Math.round(20 * Theme.uiScale)
+
+            MultiEffect {
+                visible: !Theme.pure
+                source: composerCard
+                anchors.fill: composerCard
+                shadowEnabled: true
+                shadowColor: Theme.shadowColor
+                shadowBlur: Theme.shadowBlur
+                shadowVerticalOffset: Theme.shadowOffsetY
+                shadowHorizontalOffset: 0
+            }
 
             Rectangle {
                 id: composerCard
@@ -189,9 +300,9 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Math.round(14 * Theme.uiScale)
                 radius: Theme.radiusComposer
-                color: Theme.inputBg
+                color: Theme.composerBg
                 border.width: 1
-                border.color: promptInput.activeFocus ? Theme.borderStrong : Theme.border
+                border.color: promptInput.activeFocus ? Theme.composerFocusBorder : Theme.composerBorder
 
                 Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
 
@@ -209,6 +320,7 @@ Rectangle {
                         Layout.fillHeight: true
                         clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ScrollBar.vertical: CastorScrollBar {}
 
                         TextArea {
                             id: promptInput
@@ -218,7 +330,7 @@ Rectangle {
                             placeholderText: "向 Agent 下达任务…"
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
-                            font.family: Theme.uiFont
+                            font.families: Theme.uiFontFamilies
                             font.pixelSize: Theme.chatFontSize
                             wrapMode: TextArea.Wrap
                             renderType: Text.NativeRendering
@@ -227,9 +339,12 @@ Rectangle {
                             background: Item {}
                             padding: 2
 
+                            onActiveFocusChanged: if (activeFocus) chatPane.paneActivated()
+
                             TapHandler {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: function(eventPoint) {
+                                    chatPane.paneActivated()
                                     if (!chatPane.contextMenuHost) return
                                     const localPt = promptInput.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
                                     const hasSel = promptInput.selectedText.length > 0
@@ -251,10 +366,7 @@ Rectangle {
                                     return
                                 }
                                 event.accepted = true
-                                if (text.trim().length > 0 && !agentBridge.streaming) {
-                                    agentBridge.sendUserMessage(text)
-                                    text = ""
-                                }
+                                chatPane.sendCurrentPrompt()
                             }
                         }
                     }
@@ -326,7 +438,7 @@ Rectangle {
                                 Text {
                                     visible: composerBottomBar.showPolicyLabel
                                     text: composerBottomBar.policyInfo.label
-                                    font.family: Theme.uiFont
+                                    font.families: Theme.uiFontFamilies
                                     font.pixelSize: Theme.fontXs
                                     color: chatPane.approvalColor(agentBridge.approvalPolicy)
                                     renderType: Text.NativeRendering
@@ -402,7 +514,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: composerBottomBar.modelDisplay
-                                    font.family: Theme.uiFont
+                                    font.families: Theme.uiFontFamilies
                                     font.pixelSize: Theme.fontXs
                                     font.weight: Font.Medium
                                     color: Theme.textPrimary
@@ -420,7 +532,7 @@ Rectangle {
                                 Text {
                                     visible: !composerBottomBar.compactModelBtn && composerBottomBar.effortShort.length > 0
                                     text: composerBottomBar.effortShort
-                                    font.family: Theme.uiFont
+                                    font.families: Theme.uiFontFamilies
                                     font.pixelSize: Theme.fontXs
                                     color: Theme.textSecondary
                                     renderType: Text.NativeRendering
@@ -470,11 +582,16 @@ Rectangle {
                             objectName: "btn_chat_send"
                             Accessible.role: Accessible.Button
                             Accessible.name: agentBridge.streaming ? "Stop Response" : "Send Message"
-                            implicitWidth: Math.round(30 * Theme.uiScale)
-                            implicitHeight: Math.round(30 * Theme.uiScale)
+                            readonly property bool canSend: agentBridge.streaming || composerBottomBar.hasPromptText
+                            implicitWidth: Math.round(32 * Theme.uiScale)
+                            implicitHeight: Math.round(32 * Theme.uiScale)
                             radius: implicitWidth / 2
-                            color: agentBridge.streaming ? Theme.statusFailed : (composerBottomBar.hasPromptText ? Theme.accent : Theme.borderStrong)
-                            scale: sendMa.pressed ? 0.92 : (sendMa.containsMouse ? 1.04 : 1.0)
+                            color: agentBridge.streaming
+                                ? Theme.statusFailed
+                                : (composerBottomBar.hasPromptText ? Theme.accent : Theme.centerSubtleBg)
+                            border.width: (!agentBridge.streaming && !composerBottomBar.hasPromptText) ? 1 : 0
+                            border.color: Theme.borderSoft
+                            scale: sendBtn.canSend ? (sendMa.pressed ? 0.92 : (sendMa.containsMouse ? 1.04 : 1.0)) : 1.0
 
                             Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
                             Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
@@ -485,11 +602,13 @@ Rectangle {
                                 height: Math.round(14 * Theme.uiScale)
                                 name: agentBridge.streaming ? "stop" : "arrowUp"
                                 strokeWidth: 2.0
-                                color: agentBridge.streaming ? Theme.dangerHoverFg : (composerBottomBar.hasPromptText ? Theme.accentForeground : Theme.centerBg)
+                                color: agentBridge.streaming
+                                    ? Theme.dangerHoverFg
+                                    : (composerBottomBar.hasPromptText ? Theme.accentForeground : Theme.textMuted)
                             }
 
                             CastorTooltip {
-                                visible: sendMa.containsMouse && !sendMa.pressed
+                                visible: sendBtn.canSend && sendMa.containsMouse && !sendMa.pressed
                                 text: agentBridge.streaming ? "停止生成" : "发送消息"
                             }
 
@@ -497,12 +616,14 @@ Rectangle {
                                 id: sendMa
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
+                                enabled: sendBtn.canSend
+                                cursorShape: sendBtn.canSend ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: {
-                                    if (agentBridge.streaming) { agentBridge.stopStreaming() }
-                                    else if (promptInput.text.trim().length > 0) {
-                                        agentBridge.sendUserMessage(promptInput.text)
-                                        promptInput.text = ""
+                                    if (agentBridge.streaming) {
+                                        agentBridge.stopStreaming()
+                                        promptInput.forceActiveFocus()
+                                    } else {
+                                        chatPane.sendCurrentPrompt()
                                     }
                                 }
                             }
@@ -540,7 +661,7 @@ Rectangle {
                     anchors.fill: parent; anchors.leftMargin: Math.round(8 * Theme.uiScale); anchors.rightMargin: Math.round(8 * Theme.uiScale)
                     spacing: Math.round(8 * Theme.uiScale)
                     VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: "projects"; color: Theme.textSecondary }
-                    Text { Layout.fillWidth: true; text: "引用当前项目路径"; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; color: Theme.textPrimary; renderType: Text.NativeRendering }
+                    Text { Layout.fillWidth: true; text: "引用当前项目路径"; font.families: Theme.uiFontFamilies; font.pixelSize: Theme.fontSm; color: Theme.textPrimary; renderType: Text.NativeRendering }
                 }
 
                 MouseArea {
@@ -568,7 +689,7 @@ Rectangle {
                         anchors.fill: parent; anchors.leftMargin: Math.round(8 * Theme.uiScale); anchors.rightMargin: Math.round(8 * Theme.uiScale)
                         spacing: Math.round(7 * Theme.uiScale)
                         VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: modelData.isDir ? "projects" : "doc"; color: Theme.textMuted }
-                        Text { Layout.fillWidth: true; text: String(modelData.relPath || modelData.name || ""); font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.textPrimary; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
+                        Text { Layout.fillWidth: true; text: String(modelData.relPath || modelData.name || ""); font.families: Theme.monoFontFamilies; font.pixelSize: Theme.fontXs; color: Theme.textPrimary; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
                     }
 
                     MouseArea {
@@ -612,8 +733,8 @@ Rectangle {
                         VectorIcon { Layout.preferredWidth: Math.round(14 * Theme.uiScale); Layout.preferredHeight: Math.round(14 * Theme.uiScale); name: "shield"; color: chatPane.approvalColor(modelData.id) }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 1
-                            Text { text: modelData.label; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; font.weight: isActive ? Font.DemiBold : Font.Normal; color: Theme.textPrimary; renderType: Text.NativeRendering }
-                            Text { Layout.fillWidth: true; text: modelData.desc; font.family: Theme.uiFont; font.pixelSize: Math.max(9, Theme.fontXs - 1); color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
+                            Text { text: modelData.label; font.families: Theme.uiFontFamilies; font.pixelSize: Theme.fontSm; font.weight: isActive ? Font.Bold : Font.Normal; color: Theme.textPrimary; renderType: Text.NativeRendering }
+                            Text { Layout.fillWidth: true; text: modelData.desc; font.families: Theme.uiFontFamilies; font.pixelSize: Math.max(9, Theme.fontXs - 1); color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
                         }
                         VectorIcon { visible: isActive; Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: "check"; color: Theme.accent }
                     }
