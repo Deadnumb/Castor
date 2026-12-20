@@ -1,4 +1,5 @@
 #include "app/bridge/desktop_session_adapter.h"
+#include "app/bridge/desktop_session_helpers.h"
 
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
@@ -7,86 +8,17 @@
 #include <QDir>
 #include <QMetaObject>
 #include <QPointer>
+#include <algorithm>
+#include <limits>
 #include <string>
 
 namespace {
 
+using namespace castor::desktop_session;
+
 constexpr int kStreamFlushIntervalMs = 60;
 constexpr int kHeavyTailReflowIntervalMs = 200;
 constexpr int kLiveElapsedTickMs = 500;
-
-QString normalizeProviderName(const QString &raw)
-{
-    const QString s = raw.trimmed().toLower();
-    if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
-        return QStringLiteral("claude");
-    }
-    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
-        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
-        return QStringLiteral("antigravity");
-    }
-    if (s.contains(QLatin1String("opencode"))) {
-        return QStringLiteral("opencode");
-    }
-    if (s.contains(QLatin1String("cursor"))) {
-        return QStringLiteral("cursor");
-    }
-    return QStringLiteral("codex");
-}
-
-QString defaultModelForProvider(const QString &provider)
-{
-    if (provider == QLatin1String("claude")) return QStringLiteral("claude code");
-    if (provider == QLatin1String("antigravity")) return QStringLiteral("antigravity");
-    if (provider == QLatin1String("opencode")) return QStringLiteral("opencode");
-    if (provider == QLatin1String("cursor")) return QStringLiteral("cursor");
-    return QStringLiteral("codex app-server");
-}
-
-QString providerDisplayName(const QString &provider)
-{
-    if (provider == QLatin1String("claude")) return QStringLiteral("Claude Code");
-    if (provider == QLatin1String("antigravity")) return QStringLiteral("Antigravity");
-    if (provider == QLatin1String("opencode")) return QStringLiteral("OpenCode");
-    if (provider == QLatin1String("cursor")) return QStringLiteral("Cursor CLI");
-    return QStringLiteral("OpenAI Codex");
-}
-
-QString fromStdUtf8(const std::string &s)
-{
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-
-std::string toStdUtf8(const QString &s)
-{
-    const QByteArray bytes = s.toUtf8();
-    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
-}
-
-QString formatLiveWholeSeconds(qint64 ms)
-{
-    if (ms < 1000) return QStringLiteral("0s");
-    const qint64 totalSec = ms / 1000;
-    if (totalSec < 60) {
-        return QString::number(totalSec) + QStringLiteral("s");
-    }
-    return QStringLiteral("%1m %2s").arg(totalSec / 60).arg(totalSec % 60);
-}
-
-QVariantMap toolEventToVariantMap(const CodexDriver::ToolCallEvent &ev)
-{
-    QVariantMap m;
-    m.insert(QStringLiteral("id"), fromStdUtf8(ev.id));
-    if (!ev.kind.empty()) m.insert(QStringLiteral("kind"), fromStdUtf8(ev.kind));
-    if (!ev.title.empty()) m.insert(QStringLiteral("title"), fromStdUtf8(ev.title));
-    if (!ev.detail.empty()) m.insert(QStringLiteral("detail"), fromStdUtf8(ev.detail));
-    if (!ev.output.empty()) m.insert(QStringLiteral("output"), fromStdUtf8(ev.output));
-    if (!ev.outputDelta.empty()) m.insert(QStringLiteral("outputDelta"), fromStdUtf8(ev.outputDelta));
-    if (!ev.status.empty()) m.insert(QStringLiteral("status"), fromStdUtf8(ev.status));
-    if (!ev.durationText.empty()) m.insert(QStringLiteral("durationText"), fromStdUtf8(ev.durationText));
-    if (ev.hasExitCode) m.insert(QStringLiteral("exitCode"), ev.exitCode);
-    return m;
-}
 
 } // namespace
 
@@ -239,6 +171,7 @@ bool DesktopSessionAdapter::selectSession(const QString &sessionId)
     m_projectStore->setActiveSessionId(sessionId, true);
 
     m_activeThreadId.clear();
+    resetTokenUsage();
     QVariantList loadedMsgs;
     QString resolvedProvider = normalizeProviderName(info.vendor);
     if (m_sessionStore) {
@@ -284,6 +217,7 @@ QString DesktopSessionAdapter::startNewTask(const QString &projectId,
 
     ++m_turnGeneration;
     m_activeThreadId.clear();
+    resetTokenUsage();
 
     const QString normProvider = provider.trimmed().isEmpty()
         ? m_activeProvider
@@ -460,6 +394,8 @@ void DesktopSessionAdapter::injectSyntheticStreamTurnForTesting(const QString &p
     testDriver->onDeltaReceived = m_codex->onDeltaReceived;
     testDriver->onReasoningDelta = m_codex->onReasoningDelta;
     testDriver->onToolCallUpdated = m_codex->onToolCallUpdated;
+    testDriver->onNoticeEmitted = m_codex->onNoticeEmitted;
+    testDriver->onTokenUsageUpdated = m_codex->onTokenUsageUpdated;
     testDriver->onTurnCompleted = m_codex->onTurnCompleted;
     testDriver->sendPrompt(toStdUtf8(cwd), "", toStdUtf8(prompt));
     testDriver->feedOutputForTesting(
@@ -502,11 +438,24 @@ void DesktopSessionAdapter::clearPendingStream()
     m_pendingDelta.clear();
     m_pendingReasoning.clear();
     m_pendingTools.clear();
+    m_pendingNotices.clear();
     m_pendingTraceIcon.clear();
     m_pendingTraceText.clear();
     m_pendingTraceDuration.clear();
     m_hasPendingTrace = false;
     m_flushWakePosted.store(false, std::memory_order_release);
+}
+
+void DesktopSessionAdapter::resetTokenUsage()
+{
+    m_contextUsedTokens = 0;
+    m_contextWindowTokens = 0;
+    m_hasExactTokenUsage = false;
+    m_lastInputTokens = 0;
+    m_lastOutputTokens = 0;
+    m_lastCachedInputTokens = 0;
+    m_lastReasoningOutputTokens = 0;
+    m_lastTotalTokens = 0;
 }
 
 void DesktopSessionAdapter::startLiveElapsedTicker()
@@ -548,6 +497,7 @@ void DesktopSessionAdapter::flushPendingStream(bool forceAll)
     QString delta;
     QString reasoning;
     QVariantList tools;
+    QVariantList notices;
     QString tIcon;
     QString tText;
     QString tDur;
@@ -557,6 +507,7 @@ void DesktopSessionAdapter::flushPendingStream(bool forceAll)
         delta.swap(m_pendingDelta);
         reasoning.swap(m_pendingReasoning);
         tools.swap(m_pendingTools);
+        notices.swap(m_pendingNotices);
         if (m_hasPendingTrace) {
             tIcon.swap(m_pendingTraceIcon);
             tText.swap(m_pendingTraceText);
@@ -579,6 +530,10 @@ void DesktopSessionAdapter::flushPendingStream(bool forceAll)
     }
     for (const QVariant &tv : tools) {
         m_messageModel.upsertToolCall(tv.toMap());
+        mutated = true;
+    }
+    for (const QVariant &nv : notices) {
+        m_messageModel.appendNotice(nv.toMap());
         mutated = true;
     }
     if (!delta.isEmpty()) {
@@ -621,7 +576,8 @@ void DesktopSessionAdapter::finalizeAssistantTurn(const QString &errorMessage,
 
     const QString finalText = last.value(QStringLiteral("text")).toString();
     const QVariantList finalTools = last.value(QStringLiteral("toolCalls")).toList();
-    if (pruneIfEmpty && finalText.trimmed().isEmpty() && finalTools.isEmpty()) {
+    const QVariantList finalNotices = last.value(QStringLiteral("notices")).toList();
+    if (pruneIfEmpty && finalText.trimmed().isEmpty() && finalTools.isEmpty() && finalNotices.isEmpty()) {
         m_messageModel.removeLastMessage();
         emit messagesChanged();
         return;
@@ -731,6 +687,46 @@ void DesktopSessionAdapter::wireCodexDriver()
             }
         }
         self->scheduleStreamFlushFromWorker();
+    };
+
+    m_codex->onNoticeEmitted = [self](const CodexDriver::NoticeEvent &ev) {
+        if (!self || ev.text.empty()) return;
+        {
+            std::lock_guard<std::mutex> lock(self->m_pendingMutex);
+            self->m_pendingNotices.append(noticeEventToVariantMap(ev));
+        }
+        self->scheduleStreamFlushFromWorker();
+    };
+
+    m_codex->onTokenUsageUpdated = [self](std::int64_t inputTokens,
+                                          std::int64_t outputTokens,
+                                          std::int64_t cachedInputTokens,
+                                          std::int64_t reasoningOutputTokens,
+                                          std::int64_t totalTokens,
+                                          std::int64_t modelContextWindow) {
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, inputTokens, outputTokens, cachedInputTokens,
+                                         reasoningOutputTokens, totalTokens, modelContextWindow]() {
+            if (!self) return;
+            self->m_lastInputTokens = inputTokens;
+            self->m_lastOutputTokens = outputTokens;
+            self->m_lastCachedInputTokens = cachedInputTokens;
+            self->m_lastReasoningOutputTokens = reasoningOutputTokens;
+            const qint64 effectiveTotal = totalTokens > 0 ? totalTokens : (inputTokens + outputTokens);
+            self->m_lastTotalTokens = effectiveTotal;
+            self->m_hasExactTokenUsage = (effectiveTotal > 0 || modelContextWindow > 0);
+            self->m_contextUsedTokens = static_cast<int>(
+                std::clamp<qint64>(effectiveTotal, 0, std::numeric_limits<int>::max()));
+            if (modelContextWindow > 0) {
+                const int clampedWin = static_cast<int>(
+                    std::clamp<qint64>(modelContextWindow, 1, std::numeric_limits<int>::max()));
+                self->m_contextWindowTokens = clampedWin;
+                self->m_activeContextLimitTokens = clampedWin;
+            }
+            emit self->tokenUsageUpdated(inputTokens, outputTokens, cachedInputTokens,
+                                         reasoningOutputTokens, effectiveTotal, modelContextWindow);
+            emit self->streamMetricsChanged();
+        }, Qt::QueuedConnection);
     };
 
     m_codex->onTurnCompleted = [self](const std::string &, const std::string &errorDetail) {

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "runtime/drivers/codex_event_router.h"
+
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,17 +16,38 @@ enum class IncomingKind {
     ReverseRequest,
     AgentMessageDelta,
     ReasoningDelta,
+    ReasoningSummaryPartAdded,
+    PlanDelta,
     ToolOutputDelta,
+    FilePatchUpdated,
     TurnStarted,
     ItemStarted,
     ItemCompleted,
+    TurnPlanUpdated,
+    ThreadCompacted,
+    ModelRerouted,
+    TokenUsageUpdated,
+    ThreadNameUpdated,
     TurnCompleted,
     ErrorNotification,
+    WarningNotification,
+    SuppressedNotification,
     OtherNotification,
+};
+
+struct TokenUsageSnapshot {
+    std::int64_t inputTokens = 0;
+    std::int64_t outputTokens = 0;
+    std::int64_t cachedInputTokens = 0;
+    std::int64_t reasoningOutputTokens = 0;
+    std::int64_t totalTokens = 0;
+    std::int64_t modelContextWindow = 0;
+    bool hasModelContextWindow = false;
 };
 
 struct IncomingMessage {
     IncomingKind kind = IncomingKind::Invalid;
+    CodexEventBucket bucket = CodexEventBucket::SuppressedBenign;
     int responseId = -1;
     std::string rawIdJson;
     std::string method;
@@ -39,9 +64,17 @@ struct IncomingMessage {
     std::string itemOutput;
     int itemExitCode = 0;
     bool hasItemExitCode = false;
+    std::int64_t itemDurationMs = 0;
+    bool hasItemDurationMs = false;
     std::string turnStatus;
     std::string errorMessage;
+    std::string warningSeverity; // "info" | "warning" | "error"
     bool willRetry = false;
+    std::string fromModel;
+    std::string toModel;
+    std::string rerouteReason;
+    std::string threadName;
+    TokenUsageSnapshot tokenUsage;
 };
 
 struct ThreadOpenInfo {

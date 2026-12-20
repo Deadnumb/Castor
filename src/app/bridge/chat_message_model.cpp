@@ -9,14 +9,27 @@
 namespace {
 
 constexpr int kHeavyTailThresholdChars = 1400;
+constexpr int kMaxNoticesPerRow = 12;
 
-bool isPlaceholderTraceText(const QString &text)
+bool isPlaceholderText(const QString &text)
 {
     const QString trimmed = text.trimmed();
     return trimmed.isEmpty()
         || trimmed == QLatin1String("codex app-server")
+        || trimmed == QLatin1String("codex app-server error")
         || trimmed.startsWith(QStringLiteral("codex app-server \u00B7"))
-        || trimmed.startsWith(QStringLiteral("codex \u00B7"));
+        || trimmed.startsWith(QStringLiteral("codex \u00B7"))
+        || trimmed.startsWith(QLatin1String("codex retry:"))
+        || trimmed.startsWith(QLatin1String("codex error:"))
+        || trimmed.startsWith(QLatin1String("codex request:"));
+}
+
+QString resolveReasoningText(const QVariantMap &raw)
+{
+    const QString explicitReasoning = raw.value(QStringLiteral("reasoningText")).toString();
+    if (!explicitReasoning.isEmpty()) return explicitReasoning;
+    const QString legacyTrace = raw.value(QStringLiteral("traceText")).toString();
+    return isPlaceholderText(legacyTrace) ? QString() : legacyTrace;
 }
 
 bool isFenceLine(const QString &line, QChar &fenceChar, int &fenceLen)
@@ -128,6 +141,9 @@ QHash<int, QByteArray> ChatMessageModel::roleNames() const
         {TraceIconRole, "traceIcon"},
         {TraceTextRole, "traceText"},
         {TraceDurationRole, "traceDuration"},
+        {ReasoningTextRole, "reasoningText"},
+        {HasReasoningRole, "hasReasoning"},
+        {NoticesRole, "notices"},
         {ToolCallsRole, "toolCalls"},
         {CommittedModelRole, "committedModel"},
         {TailBlocksRole, "tailBlocks"},
@@ -157,6 +173,12 @@ QVariant ChatMessageModel::data(const QModelIndex &index, int role) const
         if (!explicitDur.isEmpty()) return explicitDur;
         return normalizeDurationLabel(e.raw.value(QStringLiteral("traceMs")).toString());
     }
+    case ReasoningTextRole:
+        return resolveReasoningText(e.raw);
+    case HasReasoningRole:
+        return !resolveReasoningText(e.raw).trimmed().isEmpty();
+    case NoticesRole:
+        return e.raw.value(QStringLiteral("notices")).toList();
     case ToolCallsRole:
         return e.raw.value(QStringLiteral("toolCalls")).toList();
     case CommittedModelRole:
@@ -265,19 +287,57 @@ void ChatMessageModel::appendReasoningDelta(const QString &delta)
     Entry &e = m_entries.back();
     if (e.raw.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
 
-    QString trace = e.raw.value(QStringLiteral("traceText")).toString();
-    if (isPlaceholderTraceText(trace)) {
-        trace.clear();
+    QString reasoning = e.raw.value(QStringLiteral("reasoningText")).toString();
+    reasoning.append(delta);
+    if (reasoning.size() > 32768) {
+        reasoning = reasoning.right(32768);
     }
-    trace.append(delta);
-    if (trace.size() > 32768) {
-        trace = trace.right(32768);
-    }
+    e.raw.insert(QStringLiteral("reasoningText"), reasoning);
     e.raw.insert(QStringLiteral("traceIcon"), QStringLiteral("brain"));
-    e.raw.insert(QStringLiteral("traceText"), trace);
+    e.raw.insert(QStringLiteral("traceText"), reasoning);
 
     const QModelIndex idx = index(static_cast<int>(m_entries.size()) - 1);
-    emit dataChanged(idx, idx, {TraceIconRole, TraceTextRole});
+    emit dataChanged(idx, idx, {TraceIconRole, TraceTextRole, ReasoningTextRole, HasReasoningRole});
+}
+
+void ChatMessageModel::appendNotice(const QVariantMap &notice)
+{
+    if (m_entries.empty()) return;
+    const QString text = notice.value(QStringLiteral("text")).toString().trimmed();
+    if (text.isEmpty()) return;
+
+    Entry &e = m_entries.back();
+    if (e.raw.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+
+    const QString severity = notice.value(QStringLiteral("severity")).toString().trimmed().isEmpty()
+        ? QStringLiteral("info")
+        : notice.value(QStringLiteral("severity")).toString().trimmed().toLower();
+    const bool willRetry = notice.value(QStringLiteral("willRetry")).toBool();
+
+    QVariantList notices = e.raw.value(QStringLiteral("notices")).toList();
+    for (const QVariant &nv : notices) {
+        const QVariantMap existing = nv.toMap();
+        if (existing.value(QStringLiteral("severity")).toString() == severity
+            && existing.value(QStringLiteral("text")).toString() == text
+            && existing.value(QStringLiteral("willRetry")).toBool() == willRetry) {
+            return;
+        }
+    }
+    if (notices.size() >= kMaxNoticesPerRow) {
+        notices.removeFirst();
+    }
+    QVariantMap entryMap{
+        {QStringLiteral("severity"), severity},
+        {QStringLiteral("text"), text},
+    };
+    if (willRetry) {
+        entryMap.insert(QStringLiteral("willRetry"), true);
+    }
+    notices.append(entryMap);
+    e.raw.insert(QStringLiteral("notices"), notices);
+
+    const QModelIndex idx = index(static_cast<int>(m_entries.size()) - 1);
+    emit dataChanged(idx, idx, {NoticesRole});
 }
 
 void ChatMessageModel::updateTrace(const QString &icon, const QString &text, const QString &durationText)
@@ -293,7 +353,7 @@ void ChatMessageModel::updateTrace(const QString &icon, const QString &text, con
     }
     const QString existingTrace = e.raw.value(QStringLiteral("traceText")).toString();
     if (!text.isEmpty() && existingTrace != text
-        && (isPlaceholderTraceText(existingTrace) || !isPlaceholderTraceText(text))) {
+        && (isPlaceholderText(existingTrace) || !isPlaceholderText(text))) {
         e.raw.insert(QStringLiteral("traceText"), text);
         roles.append(TraceTextRole);
     }
@@ -387,6 +447,7 @@ void ChatMessageModel::finalizeStreamingRow(const QVariantMap &finalFields)
     const QModelIndex idx = index(static_cast<int>(m_entries.size()) - 1);
     emit dataChanged(idx, idx, {
         KindRole, TextRole, TraceIconRole, TraceTextRole, TraceDurationRole,
+        ReasoningTextRole, HasReasoningRole, NoticesRole,
         ToolCallsRole, TailBlocksRole, StreamingRole,
     });
 }
@@ -434,6 +495,11 @@ QString ChatMessageModel::normalizeDurationLabel(const QString &raw)
         return QString();
     }
     return trimmed;
+}
+
+bool ChatMessageModel::isPlaceholderTraceText(const QString &text)
+{
+    return isPlaceholderText(text);
 }
 
 int ChatMessageModel::findSafeCommitBoundary(const QString &markdown, int fromOffset)

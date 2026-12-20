@@ -3,6 +3,7 @@
 #include <glaze/glaze.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <vector>
@@ -109,8 +110,13 @@ struct ItemPayload {
     std::string server;
     std::string tool;
     std::string query;
+    std::string prompt;
+    std::string agentPath;
+    std::string kind;
     std::optional<int> exitCode;
-    std::vector<ContentPart> content;
+    std::optional<std::int64_t> durationMs;
+    // Raw entries tolerate both string[] (v2 reasoning.content) and {text}[] (legacy agentMessage.content).
+    std::vector<glz::raw_json> content;
     std::vector<std::string> summary;
     std::vector<FileChangeEntry> changes;
 };
@@ -119,6 +125,70 @@ struct ItemNotificationParams {
     std::optional<TurnRef> turn;
     std::string turnId;
     std::optional<ItemPayload> item;
+};
+
+struct FilePatchParams {
+    std::optional<TurnRef> turn;
+    std::string turnId;
+    std::string itemId;
+    std::vector<FileChangeEntry> changes;
+};
+
+struct TurnPlanStep {
+    std::string step;
+    std::string status;
+};
+
+struct TurnPlanParams {
+    std::optional<TurnRef> turn;
+    std::string turnId;
+    std::optional<std::string> explanation;
+    std::vector<TurnPlanStep> plan;
+};
+
+struct ModelReroutedParams {
+    std::optional<TurnRef> turn;
+    std::string turnId;
+    std::string fromModel;
+    std::string toModel;
+    glz::raw_json reason;
+};
+
+struct TokenUsageBreakdown {
+    std::int64_t inputTokens = 0;
+    std::int64_t outputTokens = 0;
+    std::int64_t cachedInputTokens = 0;
+    std::int64_t reasoningOutputTokens = 0;
+    std::int64_t totalTokens = 0;
+};
+
+struct ThreadTokenUsagePayload {
+    std::optional<TokenUsageBreakdown> last;
+    std::optional<TokenUsageBreakdown> total;
+    std::optional<std::int64_t> modelContextWindow;
+};
+
+struct TokenUsageParams {
+    std::optional<TurnRef> turn;
+    std::string turnId;
+    std::optional<ThreadTokenUsagePayload> tokenUsage;
+};
+
+struct ThreadNameParams {
+    std::string threadName;
+    std::string name;
+};
+
+struct NoticeParams {
+    std::optional<TurnRef> turn;
+    std::string turnId;
+    std::string message;
+    std::string summary;
+    std::optional<std::string> details;
+    std::optional<std::string> path;
+    std::vector<std::string> samplePaths;
+    std::uint64_t extraCount = 0;
+    bool failedScan = false;
 };
 
 struct TurnOrErrorParams {
@@ -225,42 +295,153 @@ std::string pickTurnId(const std::optional<TurnRef> &turn,
     return topLevelId;
 }
 
-std::string extractItemText(const ItemPayload &item)
+std::string joinStrings(const std::vector<std::string> &parts, std::string_view sep)
 {
-    if (!item.text.empty()) return item.text;
     std::string out;
-    for (const auto &part : item.content) {
-        if (!part.text.empty()) out += part.text;
-    }
-    if (out.empty() && !item.summary.empty()) {
-        for (std::size_t i = 0; i < item.summary.size(); ++i) {
-            if (i > 0) out += "\n";
-            out += item.summary[i];
-        }
+    for (const auto &part : parts) {
+        if (trimAscii(part).empty()) continue;
+        if (!out.empty()) out += sep;
+        out += part;
     }
     return out;
+}
+
+std::string extractContentArrayText(const std::vector<glz::raw_json> &entries, bool separateWithNewline)
+{
+    std::string out;
+    for (const auto &entry : entries) {
+        const std::string raw = trimAscii(entry.str);
+        if (raw.empty() || raw == "null") continue;
+        std::string piece;
+        if (raw.front() == '"') {
+            (void)glz::read_json(piece, raw);
+        } else if (raw.front() == '{') {
+            ContentPart obj;
+            if (!glz::read<kReadOpts>(obj, raw)) piece = std::move(obj.text);
+        }
+        if (piece.empty()) continue;
+        if (separateWithNewline && !out.empty()) out += "\n";
+        out += piece;
+    }
+    return out;
+}
+
+std::string extractItemText(const ItemPayload &item)
+{
+    if (item.type == "reasoning") {
+        const std::string summary = joinStrings(item.summary, "\n");
+        const std::string content = extractContentArrayText(item.content, true);
+        if (summary.empty()) return content;
+        if (content.empty() || content == summary) return summary;
+        return summary + "\n\n" + content;
+    }
+    if (!item.text.empty()) return item.text;
+    const std::string content = extractContentArrayText(item.content, false);
+    if (!content.empty()) return content;
+    return joinStrings(item.summary, "\n");
+}
+
+std::string joinFileChangePaths(const std::vector<FileChangeEntry> &changes)
+{
+    std::string joined;
+    const std::size_t cap = std::min<std::size_t>(changes.size(), 4);
+    for (std::size_t i = 0; i < cap; ++i) {
+        if (i > 0) joined += ", ";
+        joined += changes[i].path;
+    }
+    if (changes.size() > cap) {
+        joined += " (+" + std::to_string(changes.size() - cap) + ")";
+    }
+    return joined;
 }
 
 std::string extractItemDetail(const ItemPayload &item)
 {
     if (!item.command.empty()) return item.command;
-    if (!item.changes.empty()) {
-        std::string joined;
-        const std::size_t cap = std::min<std::size_t>(item.changes.size(), 4);
-        for (std::size_t i = 0; i < cap; ++i) {
-            if (i > 0) joined += ", ";
-            joined += item.changes[i].path;
-        }
-        if (item.changes.size() > cap) {
-            joined += " (+" + std::to_string(item.changes.size() - cap) + ")";
-        }
-        return joined;
-    }
-    if (!item.tool.empty()) {
-        return item.server.empty() ? item.tool : (item.server + "/" + item.tool);
-    }
+    if (!item.changes.empty()) return joinFileChangePaths(item.changes);
+    if (!item.tool.empty()) return item.server.empty() ? item.tool : (item.server + "/" + item.tool);
     if (!item.query.empty()) return item.query;
+    if (!item.agentPath.empty()) return item.kind.empty() ? item.agentPath : (item.agentPath + " · " + item.kind);
+    if (!item.prompt.empty()) return truncateBytes(item.prompt, 96);
+    if (item.type == "sleep" && item.durationMs.has_value()) return formatElapsedSeconds(*item.durationMs);
     return {};
+}
+
+std::string formatTurnPlanOutput(const TurnPlanParams &p)
+{
+    std::string out;
+    if (p.explanation.has_value() && !trimAscii(*p.explanation).empty()) {
+        out = trimAscii(*p.explanation);
+    }
+    for (const auto &step : p.plan) {
+        if (trimAscii(step.step).empty()) continue;
+        if (!out.empty()) out += "\n";
+        const std::string marker = (step.status == "completed") ? "[x] "
+            : (step.status == "inProgress") ? "[~] " : "[ ] ";
+        out += marker + step.step;
+    }
+    return out;
+}
+
+std::string formatSurfaceWarning(std::string_view method, const NoticeParams &p)
+{
+    if (method == "warning" || method == "guardianWarning") {
+        return trimAscii(p.message);
+    }
+    if (method == "configWarning" || method == "deprecationNotice") {
+        std::string text = trimAscii(p.summary);
+        if (p.details.has_value() && !trimAscii(*p.details).empty()) {
+            const std::string detail = trimAscii(*p.details);
+            text = text.empty() ? detail : (text + "\n" + detail);
+        }
+        if (p.path.has_value() && !trimAscii(*p.path).empty()) {
+            const std::string path = trimAscii(*p.path);
+            text = text.empty() ? path : (text + " (" + path + ")");
+        }
+        return text;
+    }
+    if (method == "windows/worldWritableWarning") {
+        if (p.failedScan) return "Windows 目录权限扫描失败";
+        std::string paths;
+        const std::size_t cap = std::min<std::size_t>(p.samplePaths.size(), 3);
+        for (std::size_t i = 0; i < cap; ++i) {
+            if (i > 0) paths += ", ";
+            paths += p.samplePaths[i];
+        }
+        if (p.extraCount > 0) {
+            paths += " (+" + std::to_string(p.extraCount) + ")";
+        }
+        return paths.empty()
+            ? "Windows 目录存在全局可写权限风险"
+            : ("Windows 目录全局可写警告: " + paths);
+    }
+    return trimAscii(p.message);
+}
+
+TokenUsageSnapshot extractTokenUsage(const ThreadTokenUsagePayload &payload)
+{
+    TokenUsageSnapshot snap;
+    const auto hasTokens = [](const TokenUsageBreakdown &b) {
+        return b.totalTokens > 0 || b.inputTokens > 0 || b.outputTokens > 0;
+    };
+    const TokenUsageBreakdown *src = nullptr;
+    if (payload.last.has_value() && hasTokens(*payload.last)) {
+        src = &(*payload.last);
+    } else if (payload.total.has_value()) {
+        src = &(*payload.total);
+    }
+    if (src != nullptr) {
+        snap.inputTokens = src->inputTokens;
+        snap.outputTokens = src->outputTokens;
+        snap.cachedInputTokens = src->cachedInputTokens;
+        snap.reasoningOutputTokens = src->reasoningOutputTokens;
+        snap.totalTokens = (src->totalTokens > 0) ? src->totalTokens : (src->inputTokens + src->outputTokens);
+    }
+    if (payload.modelContextWindow.has_value() && *payload.modelContextWindow > 0) {
+        snap.modelContextWindow = *payload.modelContextWindow;
+        snap.hasModelContextWindow = true;
+    }
+    return snap;
 }
 
 } // namespace wire
@@ -269,15 +450,7 @@ using namespace wire;
 
 std::string trimAscii(std::string_view sv)
 {
-    std::size_t start = 0;
-    while (start < sv.size() && std::isspace(static_cast<unsigned char>(sv[start]))) {
-        ++start;
-    }
-    std::size_t end = sv.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(sv[end - 1]))) {
-        --end;
-    }
-    return std::string(sv.substr(start, end - start));
+    return trimAsciiInline(sv);
 }
 
 std::string truncateBytes(std::string_view sv, std::size_t maxBytes)
@@ -319,26 +492,19 @@ IncomingMessage parseIncomingLine(std::string_view line)
 {
     IncomingMessage msg;
     RpcEnvelope env;
-    if (glz::read<kReadOpts>(env, line)) {
-        return msg;
-    }
+    if (glz::read<kReadOpts>(env, line)) return msg;
 
     const bool hasMethod = env.method.has_value();
     const bool hasId = env.id.has_value() && !env.id->str.empty() && env.id->str != "null";
-
     if (!hasMethod && hasId) {
         msg.kind = IncomingKind::Response;
         std::int64_t val = -1;
-        if (!glz::read_json(val, env.id->str)) {
-            msg.responseId = static_cast<int>(val);
-        }
+        if (!glz::read_json(val, env.id->str)) msg.responseId = static_cast<int>(val);
         msg.resultJson = std::move(env.result.str);
         msg.errorJson = std::move(env.error.str);
         return msg;
     }
-    if (!hasMethod) {
-        return msg;
-    }
+    if (!hasMethod) return msg;
 
     msg.method = std::move(*env.method);
     if (hasId) {
@@ -347,37 +513,47 @@ IncomingMessage parseIncomingLine(std::string_view line)
         return msg;
     }
 
-    if (msg.method == "item/agentMessage/delta") {
-        DeltaParams p;
-        if (!glz::read<kReadOpts>(p, env.params.str)) {
-            msg.kind = IncomingKind::AgentMessageDelta;
-            msg.turnId = pickTurnId(p.turn, p.turnId);
-            msg.itemId = std::move(p.itemId);
-            msg.delta = std::move(p.delta);
-        }
+    msg.bucket = classifyCodexNotification(msg.method);
+    if (msg.bucket == CodexEventBucket::SuppressedBenign) {
+        msg.kind = IncomingKind::SuppressedNotification;
         return msg;
     }
 
-    if (msg.method == "item/reasoning/summaryTextDelta"
-        || msg.method == "item/reasoning/textDelta") {
-        DeltaParams p;
-        if (!glz::read<kReadOpts>(p, env.params.str)) {
-            msg.kind = IncomingKind::ReasoningDelta;
-            msg.turnId = pickTurnId(p.turn, p.turnId);
-            msg.itemId = std::move(p.itemId);
-            msg.delta = std::move(p.delta);
-        }
-        return msg;
-    }
-
-    if (msg.method == "item/commandExecution/outputDelta"
+    if (msg.method == "item/agentMessage/delta"
+        || msg.method == "item/reasoning/summaryTextDelta"
+        || msg.method == "item/reasoning/textDelta"
+        || msg.method == "item/plan/delta"
+        || msg.method == "item/commandExecution/outputDelta"
         || msg.method == "item/fileChange/outputDelta") {
         DeltaParams p;
         if (!glz::read<kReadOpts>(p, env.params.str)) {
-            msg.kind = IncomingKind::ToolOutputDelta;
+            if (msg.method == "item/agentMessage/delta") msg.kind = IncomingKind::AgentMessageDelta;
+            else if (msg.method == "item/plan/delta") msg.kind = IncomingKind::PlanDelta;
+            else if (msg.method.starts_with("item/reasoning/")) msg.kind = IncomingKind::ReasoningDelta;
+            else msg.kind = IncomingKind::ToolOutputDelta;
             msg.turnId = pickTurnId(p.turn, p.turnId);
             msg.itemId = std::move(p.itemId);
             msg.delta = std::move(p.delta);
+        }
+        return msg;
+    }
+
+    if (msg.method == "item/reasoning/summaryPartAdded") {
+        DeltaParams p;
+        (void)glz::read<kReadOpts>(p, env.params.str);
+        msg.kind = IncomingKind::ReasoningSummaryPartAdded;
+        msg.turnId = pickTurnId(p.turn, p.turnId);
+        msg.itemId = std::move(p.itemId);
+        return msg;
+    }
+
+    if (msg.method == "item/fileChange/patchUpdated") {
+        FilePatchParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::FilePatchUpdated;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.itemId = std::move(p.itemId);
+            msg.itemDetail = joinFileChangePaths(p.changes);
         }
         return msg;
     }
@@ -411,7 +587,64 @@ IncomingMessage parseIncomingLine(std::string_view line)
                     msg.itemExitCode = *p.item->exitCode;
                     msg.hasItemExitCode = true;
                 }
+                if (p.item->durationMs.has_value()) {
+                    msg.itemDurationMs = *p.item->durationMs;
+                    msg.hasItemDurationMs = true;
+                }
             }
+        }
+        return msg;
+    }
+
+    if (msg.method == "turn/plan/updated") {
+        TurnPlanParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::TurnPlanUpdated;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.itemText = formatTurnPlanOutput(p);
+        }
+        return msg;
+    }
+
+    if (msg.method == "thread/compacted") {
+        TurnOrErrorParams p;
+        (void)glz::read<kReadOpts>(p, env.params.str);
+        msg.kind = IncomingKind::ThreadCompacted;
+        msg.turnId = pickTurnId(p.turn, p.turnId);
+        msg.warningSeverity = "info";
+        msg.errorMessage = "上下文已压缩";
+        return msg;
+    }
+
+    if (msg.method == "model/rerouted") {
+        ModelReroutedParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::ModelRerouted;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.fromModel = std::move(p.fromModel);
+            msg.toModel = std::move(p.toModel);
+            msg.rerouteReason = trimAscii(p.reason.str);
+            msg.warningSeverity = "info";
+            msg.errorMessage = formatModelReroutedNotice(msg.fromModel, msg.toModel);
+        }
+        return msg;
+    }
+
+    if (msg.method == "thread/tokenUsage/updated") {
+        TokenUsageParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str) && p.tokenUsage.has_value()) {
+            msg.kind = IncomingKind::TokenUsageUpdated;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.tokenUsage = extractTokenUsage(*p.tokenUsage);
+        }
+        return msg;
+    }
+
+    if (msg.method == "thread/name/updated") {
+        ThreadNameParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::ThreadNameUpdated;
+            msg.threadName = !p.threadName.empty() ? std::move(p.threadName) : std::move(p.name);
         }
         return msg;
     }
@@ -440,7 +673,19 @@ IncomingMessage parseIncomingLine(std::string_view line)
             msg.kind = IncomingKind::ErrorNotification;
             msg.turnId = pickTurnId(p.turn, p.turnId);
             msg.willRetry = p.willRetry;
+            msg.warningSeverity = p.willRetry ? "warning" : "error";
             msg.errorMessage = extractErrorDetails(p.error.str, p.message, p.additionalDetails);
+        }
+        return msg;
+    }
+
+    if (msg.bucket == CodexEventBucket::ErrorSurface) {
+        NoticeParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::WarningNotification;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.warningSeverity = "warning";
+            msg.errorMessage = formatSurfaceWarning(msg.method, p);
         }
         return msg;
     }

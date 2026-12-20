@@ -36,6 +36,14 @@ public:
     QString activeEffort() const { return m_activeEffort; }
     QStringList activeModelEfforts() const { return m_activeModelEfforts; }
     int activeContextLimitTokens() const { return m_activeContextLimitTokens; }
+    int contextUsedTokens() const { return m_contextUsedTokens; }
+    int contextWindowTokens() const { return m_contextWindowTokens > 0 ? m_contextWindowTokens : m_activeContextLimitTokens; }
+    bool hasExactTokenUsage() const { return m_hasExactTokenUsage; }
+    qint64 lastInputTokens() const { return m_lastInputTokens; }
+    qint64 lastOutputTokens() const { return m_lastOutputTokens; }
+    qint64 lastCachedInputTokens() const { return m_lastCachedInputTokens; }
+    qint64 lastReasoningOutputTokens() const { return m_lastReasoningOutputTokens; }
+    qint64 lastTotalTokens() const { return m_lastTotalTokens; }
     QString activeProvider() const { return m_activeProvider; }
     QString activeSessionId() const { return m_activeSessionId; }
     QString activeSessionTitle() const { return m_activeSessionTitle; }
@@ -75,6 +83,12 @@ signals:
     void streamingChanged();
     void messagesChanged();
     void streamMetricsChanged();
+    void tokenUsageUpdated(qint64 inputTokens,
+                           qint64 outputTokens,
+                           qint64 cachedInputTokens,
+                           qint64 reasoningOutputTokens,
+                           qint64 totalTokens,
+                           qint64 modelContextWindow);
 
 private:
     void wireCodexDriver();
@@ -82,6 +96,7 @@ private:
     void armStreamFlushTimer();
     void flushPendingStream(bool forceAll);
     void clearPendingStream();
+    void resetTokenUsage();
     void startLiveElapsedTicker();
     void stopLiveElapsedTicker();
     QString activeWorkingDir() const;
@@ -103,6 +118,14 @@ private:
     QString m_activeEffort = QStringLiteral("high");
     QStringList m_activeModelEfforts{QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
     int m_activeContextLimitTokens = 200000;
+    int m_contextUsedTokens = 0;
+    int m_contextWindowTokens = 0;
+    bool m_hasExactTokenUsage = false;
+    qint64 m_lastInputTokens = 0;
+    qint64 m_lastOutputTokens = 0;
+    qint64 m_lastCachedInputTokens = 0;
+    qint64 m_lastReasoningOutputTokens = 0;
+    qint64 m_lastTotalTokens = 0;
     QString m_activeProvider = QStringLiteral("codex");
     QString m_activeSessionId;
     QString m_activeSessionTitle;
@@ -121,6 +144,7 @@ private:
     QString m_pendingDelta;
     QString m_pendingReasoning;
     QVariantList m_pendingTools;
+    QVariantList m_pendingNotices;
     QString m_pendingTraceIcon;
     QString m_pendingTraceText;
     QString m_pendingTraceDuration;
