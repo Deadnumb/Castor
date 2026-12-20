@@ -128,6 +128,8 @@ Rectangle {
 
         Flickable {
             id: codeFlick
+            readonly property bool canScrollV: contentHeight > height + 1
+            readonly property bool canScrollH: !codeCard.wrapLines && contentWidth > width + 1
             Layout.fillWidth: true
             Layout.preferredHeight: codeCard.expanded
                 ? codeCard.naturalContentH
@@ -137,13 +139,36 @@ Rectangle {
                 : Math.max(width, codeText.implicitWidth + codeCard.padH * 2)
             contentHeight: codeCard.naturalContentH
             clip: true
-            flickableDirection: codeCard.wrapLines
-                ? Flickable.VerticalFlick
-                : Flickable.HorizontalAndVerticalFlick
+            interactive: canScrollV || canScrollH
+            flickableDirection: canScrollV
+                ? (canScrollH ? Flickable.HorizontalAndVerticalFlick : Flickable.VerticalFlick)
+                : (canScrollH ? Flickable.HorizontalFlick : Flickable.AutoFlickDirection)
             boundsBehavior: Flickable.StopAtBounds
 
             ScrollBar.horizontal: CastorScrollBar {}
             ScrollBar.vertical: CastorScrollBar {}
+
+            WheelHandler {
+                target: null
+                blocking: false
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    const hasShift = Boolean(event.modifiers & Qt.ShiftModifier)
+                    const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x
+                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                    if (codeFlick.canScrollH && (hasShift || Math.abs(dx) > Math.abs(dy))) {
+                        const rawDelta = hasShift && dy !== 0 ? dy : dx
+                        const step = (event.pixelDelta.x !== 0 || (hasShift && event.pixelDelta.y !== 0))
+                            ? rawDelta
+                            : (rawDelta * 0.6)
+                        const maxX = Math.max(0, codeFlick.contentWidth - codeFlick.width)
+                        codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - step))
+                        event.accepted = true
+                        return
+                    }
+                    event.accepted = false
+                }
+            }
 
             TextEdit {
                 id: codeText

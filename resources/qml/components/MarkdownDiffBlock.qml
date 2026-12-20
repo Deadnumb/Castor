@@ -130,15 +130,39 @@ Rectangle {
 
         Flickable {
             id: diffFlick
+            readonly property bool canScrollH: contentWidth > width + 1
             Layout.fillWidth: true
             Layout.preferredHeight: diffLinesCol.implicitHeight + Math.round(10 * Theme.uiScale)
             contentWidth: Math.max(width, diffLinesCol.width)
             contentHeight: height
             clip: true
+            interactive: canScrollH
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
 
             ScrollBar.horizontal: CastorScrollBar {}
+
+            WheelHandler {
+                target: null
+                blocking: false
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    const hasShift = Boolean(event.modifiers & Qt.ShiftModifier)
+                    const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x
+                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                    if (diffFlick.canScrollH && (hasShift || Math.abs(dx) > Math.abs(dy))) {
+                        const rawDelta = hasShift && dy !== 0 ? dy : dx
+                        const step = (event.pixelDelta.x !== 0 || (hasShift && event.pixelDelta.y !== 0))
+                            ? rawDelta
+                            : (rawDelta * 0.6)
+                        const maxX = Math.max(0, diffFlick.contentWidth - diffFlick.width)
+                        diffFlick.contentX = Math.max(0, Math.min(maxX, diffFlick.contentX - step))
+                        event.accepted = true
+                        return
+                    }
+                    event.accepted = false
+                }
+            }
 
             Column {
                 id: diffLinesCol

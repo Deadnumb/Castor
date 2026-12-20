@@ -50,16 +50,40 @@ Rectangle {
 
     Flickable {
         id: tableFlick
+        readonly property bool canScrollH: contentWidth > width + 1
         anchors.fill: parent
         anchors.margins: 1
         implicitHeight: tableInnerCol.implicitHeight
         contentWidth: Math.max(width, tableInnerCol.width)
         contentHeight: height
         clip: true
+        interactive: canScrollH
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
 
         ScrollBar.horizontal: CastorScrollBar {}
+
+        WheelHandler {
+            target: null
+            blocking: false
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: function(event) {
+                const hasShift = Boolean(event.modifiers & Qt.ShiftModifier)
+                const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x
+                const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                if (tableFlick.canScrollH && (hasShift || Math.abs(dx) > Math.abs(dy))) {
+                    const rawDelta = hasShift && dy !== 0 ? dy : dx
+                    const step = (event.pixelDelta.x !== 0 || (hasShift && event.pixelDelta.y !== 0))
+                        ? rawDelta
+                        : (rawDelta * 0.6)
+                    const maxX = Math.max(0, tableFlick.contentWidth - tableFlick.width)
+                    tableFlick.contentX = Math.max(0, Math.min(maxX, tableFlick.contentX - step))
+                    event.accepted = true
+                    return
+                }
+                event.accepted = false
+            }
+        }
 
         Column {
             id: tableInnerCol

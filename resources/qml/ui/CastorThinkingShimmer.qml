@@ -16,6 +16,7 @@ Item {
     Text {
         id: labelText
         anchors.verticalCenter: parent.verticalCenter
+        opacity: 1.0
         text: root.text
         font.family: Theme.uiFont
         font.pixelSize: root.pixelSize
@@ -30,11 +31,16 @@ Item {
         sourceComponent: Item {
             anchors.fill: parent
 
+            Component.onDestruction: {
+                labelSource.hideSource = false
+                labelSource.sourceItem = null
+            }
+
             ShaderEffectSource {
                 id: labelSource
                 anchors.fill: parent
                 sourceItem: labelText
-                hideSource: true
+                hideSource: root.active && labelSource.sourceItem !== null && shimmerEffect.status === ShaderEffect.Compiled
                 live: true
                 smooth: true
             }
@@ -42,6 +48,8 @@ Item {
             ShaderEffect {
                 id: shimmerEffect
                 anchors.fill: parent
+                visible: status !== ShaderEffect.Error
+                opacity: status === ShaderEffect.Compiled ? 1.0 : 0.0
                 property var source: labelSource
                 property color uHighlightColor: root.shimmerColor
                 property real uProgress: 0.0
@@ -56,7 +64,7 @@ Item {
                 to: 1.0
                 duration: Theme.motionShimmerMs
                 loops: Animation.Infinite
-                running: true
+                running: root.active && shimmerEffect.status === ShaderEffect.Compiled
             }
         }
     }
