@@ -74,27 +74,32 @@ QString detectPlatformDefaultUiFont()
 #endif
 }
 
+QString detectDefaultCodeFont()
+{
+    const QStringList families = QFontDatabase::families();
+    const QStringList preferred = {
+        QStringLiteral("JetBrains Mono"), QStringLiteral("Cascadia Mono"), QStringLiteral("SF Mono"),
+        QStringLiteral("Roboto Mono"), QStringLiteral("Source Code Pro"), QStringLiteral("Fira Mono"),
+        QStringLiteral("Consolas"), QStringLiteral("Courier New"),
+    };
+    for (const QString &cand : preferred) {
+        if (families.contains(cand, Qt::CaseInsensitive)) return cand;
+    }
+    return QStringLiteral("Consolas");
+}
+
 QStringList collectAvailableUiFonts()
 {
-    QStringList result;
-    result.append(QString()); // Empty string represents the system default font.
-
+    QStringList result{QString()}; // Empty string represents the system default font.
     const QStringList candidates = {
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Segoe UI Variable Text"),
-        QStringLiteral("Segoe UI"),
-        QStringLiteral("PingFang SC"),
-        QStringLiteral("Noto Sans CJK SC"),
-        QStringLiteral("Sarasa UI SC"),
-        QStringLiteral("MiSans"),
-        QStringLiteral("HarmonyOS Sans SC"),
-        QStringLiteral("DengXian"),
-        QStringLiteral("SimHei"),
+        QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"),
+        QStringLiteral("Segoe UI"), QStringLiteral("PingFang SC"),
+        QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Sarasa UI SC"),
+        QStringLiteral("MiSans"), QStringLiteral("HarmonyOS Sans SC"),
+        QStringLiteral("DengXian"), QStringLiteral("SimHei"),
     };
     for (const QString &cand : candidates) {
-        if (QFontDatabase::hasFamily(cand) && !result.contains(cand)) {
-            result.append(cand);
-        }
+        if (QFontDatabase::hasFamily(cand) && !result.contains(cand)) result.append(cand);
     }
     return result;
 }
@@ -105,6 +110,7 @@ WorkspaceLayoutStore::WorkspaceLayoutStore(const QString &dataDir, QObject *pare
     : QObject(parent)
     , m_dataDir(dataDir)
     , m_defaultUiFont(detectPlatformDefaultUiFont())
+    , m_defaultCodeFont(detectDefaultCodeFont())
     , m_availableUiFonts(collectAvailableUiFonts())
 {
     m_saveTimer.setSingleShot(true);
@@ -245,10 +251,41 @@ void WorkspaceLayoutStore::setUiFont(const QString &font)
 QString WorkspaceLayoutStore::resolvedUiFont() const
 {
     const QString wanted = m_uiFont.trimmed();
-    if (!wanted.isEmpty() && QFontDatabase::hasFamily(wanted)) {
-        return wanted;
-    }
+    if (!wanted.isEmpty() && QFontDatabase::hasFamily(wanted)) return wanted;
     return m_defaultUiFont;
+}
+
+QFont WorkspaceLayoutStore::codeEditorFont(int pixelSize) const
+{
+    QFont font(m_defaultCodeFont);
+    font.setPixelSize(std::max(1, pixelSize));
+    font.setStyleHint(QFont::Monospace);
+    font.setFixedPitch(true);
+    font.setFeature(QFont::Tag("calt"), 0);
+    font.setFeature(QFont::Tag("liga"), 0);
+    font.setFeature(QFont::Tag("dlig"), 0);
+    font.setFeature(QFont::Tag("clig"), 0);
+    return font;
+}
+
+void WorkspaceLayoutStore::setTabDirty(const QString &tabId, bool dirty)
+{
+    if (tabId.isEmpty()) return;
+    const bool changed = dirty ? (!m_dirtyTabs.contains(tabId) && (m_dirtyTabs.insert(tabId), true))
+                               : m_dirtyTabs.remove(tabId);
+    if (!changed) return;
+    ++m_dirtyRevision;
+    emit dirtyTabsChanged();
+}
+
+bool WorkspaceLayoutStore::isTabDirty(const QString &tabId) const
+{
+    return !tabId.isEmpty() && m_dirtyTabs.contains(tabId);
+}
+
+QStringList WorkspaceLayoutStore::dirtyTabIds() const
+{
+    return QStringList(m_dirtyTabs.cbegin(), m_dirtyTabs.cend());
 }
 
 void WorkspaceLayoutStore::cycleSkin()
@@ -283,49 +320,30 @@ QVariantMap WorkspaceLayoutStore::categoryScales() const
     };
 }
 
-void WorkspaceLayoutStore::setTerminalScale(double scale)
-{
+void WorkspaceLayoutStore::setTerminalScale(double scale) {
     const double next = clampCategoryScale(scale);
     if (std::abs(m_terminalScale - next) < 0.001) return;
-    m_terminalScale = next;
-    scheduleSave();
-    emit categoryScalesChanged();
+    m_terminalScale = next; scheduleSave(); emit categoryScalesChanged();
 }
-
-void WorkspaceLayoutStore::setChatScale(double scale)
-{
+void WorkspaceLayoutStore::setChatScale(double scale) {
     const double next = clampCategoryScale(scale);
     if (std::abs(m_chatScale - next) < 0.001) return;
-    m_chatScale = next;
-    scheduleSave();
-    emit categoryScalesChanged();
+    m_chatScale = next; scheduleSave(); emit categoryScalesChanged();
 }
-
-void WorkspaceLayoutStore::setMarkdownScale(double scale)
-{
+void WorkspaceLayoutStore::setMarkdownScale(double scale) {
     const double next = clampCategoryScale(scale);
     if (std::abs(m_markdownScale - next) < 0.001) return;
-    m_markdownScale = next;
-    scheduleSave();
-    emit categoryScalesChanged();
+    m_markdownScale = next; scheduleSave(); emit categoryScalesChanged();
 }
-
-void WorkspaceLayoutStore::setCodeScale(double scale)
-{
+void WorkspaceLayoutStore::setCodeScale(double scale) {
     const double next = clampCategoryScale(scale);
     if (std::abs(m_codeScale - next) < 0.001) return;
-    m_codeScale = next;
-    scheduleSave();
-    emit categoryScalesChanged();
+    m_codeScale = next; scheduleSave(); emit categoryScalesChanged();
 }
-
-void WorkspaceLayoutStore::setSidebarScale(double scale)
-{
+void WorkspaceLayoutStore::setSidebarScale(double scale) {
     const double next = clampCategoryScale(scale);
     if (std::abs(m_sidebarScale - next) < 0.001) return;
-    m_sidebarScale = next;
-    scheduleSave();
-    emit categoryScalesChanged();
+    m_sidebarScale = next; scheduleSave(); emit categoryScalesChanged();
 }
 
 double WorkspaceLayoutStore::categoryScale(const QString &category) const
@@ -619,8 +637,14 @@ void WorkspaceLayoutStore::closeTab(const QString &tabId)
         m_activeGroupId = firstGroupId(m_rootNode);
     }
 
+    const bool clearedDirty = m_dirtyTabs.remove(tabId);
+    if (clearedDirty) {
+        ++m_dirtyRevision;
+    }
+
     ++m_layoutRevision;
     saveNow();
+    if (clearedDirty) emit dirtyTabsChanged();
     emit allTabsChanged();
     emit layoutChanged();
 }

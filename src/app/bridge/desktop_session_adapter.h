@@ -1,20 +1,26 @@
 #pragma once
 
+#include "app/bridge/chat_message_model.h"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
 #include <memory>
+#include <mutex>
 
 class CodexDriver;
 class ProjectStore;
 class SessionStore;
 
 /**
- * Desktop view adapter bridging the pure C++20 `CodexDriver` background
- * callbacks onto the Qt GUI thread while managing active session state,
- * streaming turn generations, and transcript persistence.
+ * Desktop view adapter bridging pure C++20 `CodexDriver` background callbacks
+ * onto the Qt GUI thread via a double-buffered frame-paced coalescer and an
+ * incremental `ChatMessageModel`.
  */
 class DesktopSessionAdapter : public QObject {
     Q_OBJECT
@@ -26,29 +32,58 @@ public:
     ~DesktopSessionAdapter() override;
 
     QString activeModel() const { return m_activeModel; }
+    QString activeModelDisplayName() const { return m_activeModelDisplayName.isEmpty() ? m_activeModel : m_activeModelDisplayName; }
+    QString activeEffort() const { return m_activeEffort; }
+    QStringList activeModelEfforts() const { return m_activeModelEfforts; }
+    int activeContextLimitTokens() const { return m_activeContextLimitTokens; }
     QString activeProvider() const { return m_activeProvider; }
     QString activeSessionId() const { return m_activeSessionId; }
     QString activeSessionTitle() const { return m_activeSessionTitle; }
     QString activeThreadId() const { return m_activeThreadId; }
     bool sessionLive() const { return m_sessionLive; }
     bool streaming() const { return m_streaming; }
-    QVariantList messages() const { return m_messages; }
 
+    ChatMessageModel *messageModel() { return &m_messageModel; }
+    QVariantList messages() const { return m_messageModel.toVariantList(); }
+    QString messageTextAt(int row) const;
+
+    void setRenderContext(bool darkMode, const QString &baseDir);
+    void setApprovalPolicy(const QString &policy);
     void restoreActiveSession();
     void setActiveModel(const QString &model);
+    void setActiveEffort(const QString &effort);
+    void applyModelConfig(const QString &providerId,
+                          const QString &modelId,
+                          const QString &modelLabel,
+                          const QString &effort,
+                          const QStringList &efforts,
+                          int contextLimitTokens);
     bool selectSession(const QString &sessionId);
-    QString startNewTask(const QString &projectId = QString(), const QString &provider = QString());
+    QString startNewTask(const QString &projectId = QString(),
+                         const QString &provider = QString(),
+                         const QString &worktreeName = QString(),
+                         const QString &worktreePath = QString());
     void sendUserMessage(const QString &prompt);
     void stopStreaming();
+
+    // Inject raw NDJSON frames through CodexDriver for headless/sandbox streaming tests.
+    void injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines);
 
 signals:
     void modelChanged();
     void sessionChanged();
     void streamingChanged();
     void messagesChanged();
+    void streamMetricsChanged();
 
 private:
     void wireCodexDriver();
+    void scheduleStreamFlushFromWorker();
+    void armStreamFlushTimer();
+    void flushPendingStream(bool forceAll);
+    void clearPendingStream();
+    void startLiveElapsedTicker();
+    void stopLiveElapsedTicker();
     QString activeWorkingDir() const;
     void persistEvent(const QString &sessionId, const QVariantMap &event);
     bool isActiveStreamingTurn() const;
@@ -61,17 +96,37 @@ private:
     ProjectStore *m_projectStore = nullptr;
     SessionStore *m_sessionStore = nullptr;
     std::unique_ptr<CodexDriver> m_codex;
+    ChatMessageModel m_messageModel;
 
     QString m_activeModel = QStringLiteral("codex app-server");
+    QString m_activeModelDisplayName;
+    QString m_activeEffort = QStringLiteral("high");
+    QStringList m_activeModelEfforts{QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
+    int m_activeContextLimitTokens = 200000;
     QString m_activeProvider = QStringLiteral("codex");
     QString m_activeSessionId;
     QString m_activeSessionTitle;
     QString m_activeThreadId;
+    QString m_activeWorktreePath;
     QString m_streamingSessionId;
     quint64 m_turnGeneration = 0;
     quint64 m_streamingGeneration = 0;
     bool m_sessionLive = false;
     bool m_streaming = false;
-    QVariantList m_messages;
     QElapsedTimer m_turnTimer;
+    QElapsedTimer m_heavyTailTimer;
+
+    // Double-buffered worker -> GUI stream batching (prevents per-token GUI queue flooding).
+    std::mutex m_pendingMutex;
+    QString m_pendingDelta;
+    QString m_pendingReasoning;
+    QVariantList m_pendingTools;
+    QString m_pendingTraceIcon;
+    QString m_pendingTraceText;
+    QString m_pendingTraceDuration;
+    bool m_hasPendingTrace = false;
+    std::atomic<bool> m_flushWakePosted{false};
+
+    QTimer m_streamFlushTimer;
+    QTimer m_elapsedTicker;
 };

@@ -5,7 +5,7 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Virtualized memory-mapped code viewer powered by TreeSitterHighlighter and WinDirWatcher.
+// Virtualized memory-mapped code editor powered by TreeSitterHighlighter and WinDirWatcher.
 Rectangle {
     id: viewer
     property string paneId: ""
@@ -13,11 +13,23 @@ Rectangle {
     property string zoomCategory: "code"
     property real codeScale: Theme.codeScale
     property bool isActivePane: true
+    property var contextMenuHost: null
+
+    property int pendingFocusLine: -1
+    property int pendingFocusColumn: -1
+    property string _syncedPaneId: ""
 
     readonly property int codePixelSize: Theme.codeFontSize
     readonly property int lineHeightPx: Math.max(15, Math.round(codePixelSize * 1.55))
-    readonly property string monoFont: Theme.monoFont
+    readonly property font editorFont: layoutStore.codeEditorFont(viewer.codePixelSize)
     readonly property int gutterWidth: Math.ceil(gutterMetrics.width) + Math.round(22 * Theme.uiScale)
+    readonly property bool isDirty: codeDoc.dirty
+    readonly property string displayFileName: {
+        if (!filePath || filePath.length === 0) return ""
+        const normalized = filePath.replace(/\\/g, "/")
+        const idx = normalized.lastIndexOf("/")
+        return idx >= 0 ? normalized.slice(idx + 1) : normalized
+    }
 
     color: Theme.centerBg
 
@@ -43,11 +55,49 @@ Rectangle {
         })
     }
 
+    function syncDirtyToTab() {
+        if (_syncedPaneId.length > 0 && _syncedPaneId !== paneId) {
+            layoutStore.setTabDirty(_syncedPaneId, false)
+        }
+        _syncedPaneId = paneId
+        if (paneId && paneId.length > 0) {
+            layoutStore.setTabDirty(paneId, codeDoc.dirty)
+        }
+    }
+
+    function saveDocument() {
+        return codeDoc.save(false)
+    }
+
+    function discardEdits() {
+        codeDoc.reload()
+    }
+
+    function focusLine(lineIndex, column) {
+        if (codeDoc.isBinary || lineIndex < 0 || lineIndex >= codeDoc.lineCount) return
+        const targetCol = Math.max(0, column === undefined ? 0 : column)
+        pendingFocusLine = lineIndex
+        pendingFocusColumn = targetCol
+        codeList.positionViewAtIndex(lineIndex, ListView.Contain)
+        const item = codeList.itemAtIndex(lineIndex)
+        if (item && item.focusEditor) {
+            pendingFocusLine = -1
+            pendingFocusColumn = -1
+            Qt.callLater(function() {
+                if (item && item.focusEditor) {
+                    item.focusEditor(targetCol)
+                }
+            })
+        }
+    }
+
     function scrollToLine(line, col) {
         codeDoc.scrollToLine(line, col || 0)
     }
 
     function reload() {
+        pendingFocusLine = -1
+        pendingFocusColumn = -1
         if (filePath && filePath.length > 0) {
             codeDoc.openFile(filePath)
         } else {
@@ -56,9 +106,18 @@ Rectangle {
     }
 
     onFilePathChanged: reload()
+    onPaneIdChanged: syncDirtyToTab()
+
     Component.onCompleted: {
         applyThemePalette()
         reload()
+        syncDirtyToTab()
+    }
+
+    Component.onDestruction: {
+        if (_syncedPaneId.length > 0) {
+            layoutStore.setTabDirty(_syncedPaneId, false)
+        }
     }
 
     Connections {
@@ -68,6 +127,7 @@ Rectangle {
 
     CodeDocumentModel {
         id: codeDoc
+        onDirtyChanged: viewer.syncDirtyToTab()
         onScrollRequested: function(lineIndex, column) {
             codeList.positionViewAtIndex(lineIndex, ListView.Center)
             highlightTimer.restart()
@@ -83,14 +143,13 @@ Rectangle {
 
     Shortcut {
         sequence: StandardKey.Save
-        enabled: viewer.visible && viewer.isActivePane && codeDoc.editable && codeDoc.dirty
+        enabled: viewer.visible && viewer.isActivePane && !codeDoc.isBinary && codeDoc.dirty
         onActivated: codeDoc.save(false)
     }
 
     TextMetrics {
         id: gutterMetrics
-        font.family: viewer.monoFont
-        font.pixelSize: viewer.codePixelSize
+        font: viewer.editorFont
         text: String(Math.max(999, codeDoc.lineCount))
     }
 
@@ -98,7 +157,7 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Compact top toolbar displaying file metadata and edit/reload actions.
+        // Compact top toolbar displaying file metadata and save/reload actions.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.paneHeaderHeight
@@ -151,21 +210,12 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 CastorButton {
-                    objectName: "code_viewer_edit_btn"
-                    accessibleName: codeDoc.editable ? "Finish Editing" : "Edit File"
-                    text: codeDoc.editable ? "Read" : "Edit"
-                    variant: codeDoc.editable ? "accent" : "ghost"
-                    visible: !codeDoc.isBinary && codeDoc.lineCount >= 0
-                    onClicked: codeDoc.editable = !codeDoc.editable
-                }
-
-                CastorButton {
                     objectName: "code_viewer_save_btn"
                     accessibleName: "Save File"
                     text: "Save"
                     iconName: "check"
                     variant: codeDoc.dirty ? "accent" : "surface"
-                    visible: codeDoc.editable && !codeDoc.isBinary
+                    visible: !codeDoc.isBinary
                     onClicked: codeDoc.save(false)
                 }
 
@@ -294,6 +344,26 @@ Rectangle {
 
                 ScrollBar.horizontal: CastorScrollBar {}
 
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: function(eventPoint) {
+                        if (!viewer.contextMenuHost) return
+                        const localPt = codeList.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                        const path = viewer.filePath || ""
+                        viewer.contextMenuHost.openContextMenu(codeList, localPt.x, localPt.y, [
+                            { id: "code_save", label: "保存文件", icon: "check", shortcut: "Ctrl+S", enabled: codeDoc.dirty, action: function() { codeDoc.save(false) } },
+                            { id: "code_reload", label: "重新加载", icon: "refresh", action: function() { codeDoc.reload() } },
+                            { separator: true },
+                            { id: "code_copy_path", label: "复制文件路径", icon: "copy", enabled: path.length > 0, action: function() { agentBridge.copyToClipboard(path) } },
+                            { separator: true },
+                            { id: "code_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { viewer.contextMenuHost.splitTabRight(viewer.paneId) } },
+                            { id: "code_split_down", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { viewer.contextMenuHost.splitTabDown(viewer.paneId) } },
+                            { separator: true },
+                            { id: "code_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { viewer.contextMenuHost.requestCloseTab(viewer.paneId) } }
+                        ])
+                    }
+                }
+
                 delegate: Rectangle {
                     id: codeRow
                     required property int index
@@ -302,9 +372,33 @@ Rectangle {
                     required property string highlightedHtml
                     required property bool isHighlightedLine
 
-                    width: Math.max(codeList.width, codeTextItem.implicitWidth + viewer.gutterWidth + Math.round(28 * Theme.uiScale))
+                    function focusEditor(col) {
+                        lineInput.forceActiveFocus()
+                        lineInput.cursorPosition = Math.max(0, Math.min(col, lineInput.text.length))
+                    }
+
+                    onRawTextChanged: {
+                        if (lineInput.text !== codeRow.rawText) {
+                            lineInput.text = codeRow.rawText
+                        }
+                    }
+
+                    Component.onCompleted: {
+                        lineInput.text = codeRow.rawText
+                        if (viewer.pendingFocusLine === codeRow.index) {
+                            const targetCol = viewer.pendingFocusColumn
+                            viewer.pendingFocusLine = -1
+                            viewer.pendingFocusColumn = -1
+                            Qt.callLater(function() { codeRow.focusEditor(targetCol) })
+                        }
+                    }
+
+                    width: Math.max(
+                        codeList.width,
+                        Math.max(codeTextItem.implicitWidth, lineInput.contentWidth) + viewer.gutterWidth + Math.round(28 * Theme.uiScale)
+                    )
                     height: viewer.lineHeightPx
-                    color: codeRow.isHighlightedLine ? Theme.lineHighlightBg : "transparent"
+                    color: (codeRow.isHighlightedLine || lineInput.activeFocus) ? Theme.lineHighlightBg : "transparent"
 
                     Rectangle {
                         width: viewer.gutterWidth
@@ -316,9 +410,8 @@ Rectangle {
                             anchors.rightMargin: Math.round(10 * Theme.uiScale)
                             anchors.verticalCenter: parent.verticalCenter
                             text: codeRow.lineNumber
-                            font.family: viewer.monoFont
-                            font.pixelSize: viewer.codePixelSize
-                            color: codeRow.isHighlightedLine ? Theme.accent : Theme.gutterText
+                            font: viewer.editorFont
+                            color: (codeRow.isHighlightedLine || lineInput.activeFocus) ? Theme.accent : Theme.gutterText
                             renderType: Text.NativeRendering
                         }
 
@@ -333,36 +426,73 @@ Rectangle {
 
                     Text {
                         id: codeTextItem
-                        visible: !codeDoc.editable
+                        visible: !lineInput.activeFocus
                         anchors.left: parent.left
                         anchors.leftMargin: viewer.gutterWidth + Math.round(12 * Theme.uiScale)
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.RichText
                         text: codeRow.highlightedHtml.length > 0 ? codeRow.highlightedHtml : " "
-                        font.family: viewer.monoFont
-                        font.pixelSize: viewer.codePixelSize
+                        font: viewer.editorFont
                         color: Theme.codeText
                         renderType: Text.NativeRendering
                     }
 
                     TextInput {
+                        id: lineInput
                         objectName: "code_line_input_" + codeRow.index
                         Accessible.name: "Line " + codeRow.lineNumber
-                        visible: codeDoc.editable
+                        visible: !codeDoc.isBinary
                         anchors.left: parent.left
                         anchors.leftMargin: viewer.gutterWidth + Math.round(12 * Theme.uiScale)
                         anchors.right: parent.right
                         anchors.rightMargin: Math.round(12 * Theme.uiScale)
                         anchors.verticalCenter: parent.verticalCenter
-                        text: codeRow.rawText
-                        font.family: viewer.monoFont
-                        font.pixelSize: viewer.codePixelSize
-                        color: Theme.codeText
+                        font: viewer.editorFont
+                        color: lineInput.activeFocus ? Theme.codeText : "transparent"
+                        cursorVisible: lineInput.activeFocus
                         selectionColor: Theme.accentSelection
                         selectedTextColor: Theme.textPrimary
                         selectByMouse: true
                         renderType: Text.NativeRendering
                         onTextEdited: codeDoc.setLineText(codeRow.index, text)
+                        Keys.onUpPressed: function(event) {
+                            if (codeRow.index > 0) {
+                                viewer.focusLine(codeRow.index - 1, lineInput.cursorPosition)
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onDownPressed: function(event) {
+                            if (codeRow.index + 1 < codeDoc.lineCount) {
+                                viewer.focusLine(codeRow.index + 1, lineInput.cursorPosition)
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onReturnPressed: function(event) {
+                            const nextLine = codeDoc.insertLineBreak(codeRow.index, lineInput.cursorPosition)
+                            if (nextLine >= 0) {
+                                viewer.focusLine(nextLine, 0)
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onEnterPressed: function(event) {
+                            const nextLine = codeDoc.insertLineBreak(codeRow.index, lineInput.cursorPosition)
+                            if (nextLine >= 0) {
+                                viewer.focusLine(nextLine, 0)
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onPressed: function(event) {
+                            if (event.key === Qt.Key_Backspace
+                                    && lineInput.cursorPosition === 0
+                                    && lineInput.selectionStart === lineInput.selectionEnd
+                                    && codeRow.index > 0) {
+                                const joinCol = codeDoc.joinWithPreviousLine(codeRow.index)
+                                if (joinCol >= 0) {
+                                    viewer.focusLine(codeRow.index - 1, joinCol)
+                                    event.accepted = true
+                                }
+                            }
+                        }
                     }
                 }
             }

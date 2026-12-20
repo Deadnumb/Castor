@@ -13,8 +13,60 @@ Popup {
     padding: Theme.spaceMd
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    property bool _countedModal: false
+    property bool _scrimActive: false
+
+    function _syncModalBlurCount() {
+        const shouldCount = Boolean(modal && visible)
+        if (shouldCount && !_countedModal) {
+            _countedModal = true
+            Theme.modalOpenCount = Theme.modalOpenCount + 1
+        } else if (!shouldCount && _countedModal) {
+            _countedModal = false
+            Theme.modalOpenCount = Math.max(0, Theme.modalOpenCount - 1)
+        }
+    }
+
+    onAboutToShow: {
+        _scrimActive = true
+        _syncModalBlurCount()
+    }
+    onAboutToHide: {
+        _scrimActive = false
+    }
+    onVisibleChanged: {
+        if (!visible) _scrimActive = false
+        _syncModalBlurCount()
+    }
+    onModalChanged: _syncModalBlurCount()
+    Component.onCompleted: {
+        _scrimActive = Boolean(visible)
+        _syncModalBlurCount()
+    }
+    Component.onDestruction: {
+        if (_countedModal) {
+            _countedModal = false
+            Theme.modalOpenCount = Math.max(0, Theme.modalOpenCount - 1)
+        }
+    }
+
     Overlay.modal: Rectangle {
+        id: modalScrimRect
         color: Theme.modalScrim
+        opacity: 0.0
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.motionNormalMs
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        Component.onCompleted: {
+            modalScrimRect.opacity = Qt.binding(function() {
+                return popup._scrimActive ? 1.0 : 0.0
+            })
+        }
     }
 
     enter: Transition {

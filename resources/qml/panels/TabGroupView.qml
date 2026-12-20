@@ -118,11 +118,22 @@ Rectangle {
                     }
 
                     MouseArea {
+                        id: emptyBarMa
                         visible: !groupRoot.isTopEdge
                         anchors.fill: parent
-                        onPressed: {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: function(mouse) {
                             if (groupRoot.groupId.length > 0) {
                                 layoutStore.activeGroupId = groupRoot.groupId
+                            }
+                            if (mouse.button === Qt.RightButton && groupRoot.dragHost) {
+                                groupRoot.dragHost.openContextMenu(emptyBarMa, mouse.x, mouse.y, [
+                                    { id: "bar_new_chat", label: "新建对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
+                                    { id: "bar_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId) } },
+                                    { separator: true },
+                                    { id: "bar_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
+                                    { id: "bar_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
+                                ])
                             }
                         }
                     }
@@ -157,6 +168,10 @@ Rectangle {
                                         return layoutStore.tabInfo(modelData)
                                     }
                                     readonly property bool isActive: modelData === groupRoot.activeTabId
+                                    readonly property bool isDirty: {
+                                        const _d = layoutStore.dirtyRevision
+                                        return layoutStore.isTabDirty(tabSlot.modelData)
+                                    }
                                     readonly property bool nextIsActive: (index + 1 < groupRoot.tabIds.length)
                                         && (groupRoot.tabIds[index + 1] === groupRoot.activeTabId)
                                     readonly property bool showTrailingDivider: (index + 1 < groupRoot.tabIds.length)
@@ -235,16 +250,44 @@ Rectangle {
                                                 renderType: Text.NativeRendering
                                             }
 
-                                            CastorIconButton {
-                                                objectName: "btn_close_tab_" + tabSlot.modelData
-                                                accessibleName: "Close Tab " + tabSlot.tabTitle
-                                                iconName: "close"
-                                                iconSize: Math.round(10 * Theme.uiScale)
-                                                implicitWidth: Math.round(18 * Theme.uiScale)
-                                                implicitHeight: Math.round(18 * Theme.uiScale)
-                                                opacity: (tabSlot.isActive || pillHover.hovered) ? 1.0 : 0.35
-                                                Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
-                                                onClicked: Qt.callLater(function() { layoutStore.closeTab(tabSlot.modelData) })
+                                            Item {
+                                                Layout.preferredWidth: Math.round(18 * Theme.uiScale)
+                                                Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+
+                                                HoverHandler {
+                                                    id: closeBtnHover
+                                                }
+
+                                                Rectangle {
+                                                    objectName: "tab_dirty_dot_" + tabSlot.modelData
+                                                    anchors.centerIn: parent
+                                                    width: Math.round(7 * Theme.uiScale)
+                                                    height: width
+                                                    radius: width / 2
+                                                    color: Theme.calloutWarningAccent
+                                                    visible: tabSlot.isDirty
+                                                    opacity: (tabSlot.isDirty && !closeBtnHover.hovered) ? 1.0 : 0.0
+                                                    Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
+                                                }
+
+                                                CastorIconButton {
+                                                    objectName: "btn_close_tab_" + tabSlot.modelData
+                                                    anchors.fill: parent
+                                                    accessibleName: "Close Tab " + tabSlot.tabTitle
+                                                    iconName: "close"
+                                                    iconSize: Math.round(10 * Theme.uiScale)
+                                                    opacity: tabSlot.isDirty
+                                                             ? (closeBtnHover.hovered ? 1.0 : 0.0)
+                                                             : ((tabSlot.isActive || pillHover.hovered) ? 1.0 : 0.35)
+                                                    Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
+                                                    onClicked: {
+                                                        if (groupRoot.dragHost && groupRoot.dragHost.requestCloseTab) {
+                                                            groupRoot.dragHost.requestCloseTab(tabSlot.modelData)
+                                                        } else {
+                                                            Qt.callLater(function() { layoutStore.closeTab(tabSlot.modelData) })
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
 
@@ -252,6 +295,7 @@ Rectangle {
                                             id: tabMa
                                             anchors.fill: parent
                                             z: -1
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             preventStealing: true
                                             cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
@@ -260,6 +304,29 @@ Rectangle {
                                             property bool dragging: false
 
                                             onPressed: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    if (groupRoot.dragHost) {
+                                                        const tid = tabSlot.modelData
+                                                        const gid = groupRoot.groupId
+                                                        const canCloseOthers = groupRoot.tabIds.length > 1
+                                                        const canMoveSplit = groupRoot.tabIds.length > 1
+                                                        groupRoot.dragHost.openContextMenu(tabMa, mouse.x, mouse.y, [
+                                                            { id: "tab_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
+                                                                if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "right")
+                                                                else layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
+                                                            } },
+                                                            { id: "tab_split_down", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
+                                                                if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "bottom")
+                                                                else layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
+                                                            } },
+                                                            { separator: true },
+                                                            { id: "tab_close_others", label: "关闭其他选项卡", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } },
+                                                            { separator: true },
+                                                            { id: "tab_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { groupRoot.dragHost.requestCloseTab(tid) } }
+                                                        ])
+                                                    }
+                                                    return
+                                                }
                                                 pressX = mouse.x
                                                 pressY = mouse.y
                                                 dragging = false
@@ -401,6 +468,27 @@ Rectangle {
             onYChanged: groupRoot.notifyGeometry()
             onWidthChanged: groupRoot.notifyGeometry()
             onHeightChanged: groupRoot.notifyGeometry()
+
+            MouseArea {
+                id: emptyCanvasMa
+                objectName: "empty_canvas_menu_" + groupRoot.groupId
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Empty Tab Group Canvas"
+                visible: groupRoot.tabIds.length === 0
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: function(mouse) {
+                    if (groupRoot.dragHost) {
+                        groupRoot.dragHost.openContextMenu(emptyCanvasMa, mouse.x, mouse.y, [
+                            { id: "empty_new_chat", label: "新建对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
+                            { id: "empty_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId) } },
+                            { separator: true },
+                            { id: "empty_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
+                            { id: "empty_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
+                        ])
+                    }
+                }
+            }
 
             // Minimal EmptyState with action buttons only
             ColumnLayout {

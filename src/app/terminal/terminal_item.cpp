@@ -676,12 +676,8 @@ void TerminalItem::mousePressEvent(QMouseEvent *ev)
             m_motionTrackingButton = 2;
             m_lastMotionCell = cell;
             sendMouseEvent(2, cell.x(), cell.y(), true);
-        } else if (hasSelection()) {
-            copySelection();
-            clearSelection();
-            update();
         } else {
-            pasteClipboard();
+            emit contextMenuRequested(ev->position().x(), ev->position().y(), hasSelection());
         }
         ev->accept();
         return;

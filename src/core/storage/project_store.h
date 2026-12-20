@@ -17,6 +17,8 @@ struct ProjectSessionInfo {
     QString title;
     QString vendor = QStringLiteral("openai");
     QString status = QStringLiteral("idle");
+    QString worktree;
+    QString worktreePath;
     bool live = false;
 };
 
@@ -68,9 +70,12 @@ public:
     bool selectProject(const QString &projectId);
 
     // Per-project session metadata helpers
+    QVariantList projectWorktrees(const QString &projectId) const;
     ProjectSessionInfo findSession(const QString &sessionId) const;
     ProjectSessionInfo createSession(const QString &projectId = QString(),
-                                     const QString &vendorOrProvider = QString());
+                                     const QString &vendorOrProvider = QString(),
+                                     const QString &worktreeName = QString(),
+                                     const QString &worktreePath = QString());
     QString updateSessionMetadata(const QString &sessionId,
                                   bool live,
                                   const QString &titleIfDefault = QString());

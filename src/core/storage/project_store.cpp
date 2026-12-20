@@ -35,6 +35,12 @@ QString inferVendorFromHint(const QString &hint)
         || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
         return QStringLiteral("antigravity");
     }
+    if (s.contains(QLatin1String("opencode"))) {
+        return QStringLiteral("opencode");
+    }
+    if (s.contains(QLatin1String("cursor"))) {
+        return QStringLiteral("cursor");
+    }
     if (s.contains(QLatin1String("openai")) || s.contains(QLatin1String("codex")) || s.contains(QLatin1String("gpt"))) {
         return QStringLiteral("openai");
     }
@@ -353,6 +359,21 @@ bool ProjectStore::selectProjectInternal(const QString &projectId, bool persist)
     return false;
 }
 
+QVariantList ProjectStore::projectWorktrees(const QString &projectId) const
+{
+    const QString targetId = projectId.isEmpty() ? m_activeProjectId : projectId;
+    for (const QVariant &pv : m_projects) {
+        const QVariantMap proj = pv.toMap();
+        if (proj.value(QStringLiteral("id")).toString() != targetId) {
+            continue;
+        }
+        const QString path = proj.value(QStringLiteral("path")).toString();
+        const QString branch = proj.value(QStringLiteral("branch")).toString();
+        return GitClient::listWorktreeEntries(path, branch);
+    }
+    return {};
+}
+
 ProjectSessionInfo ProjectStore::findSession(const QString &sessionId) const
 {
     ProjectSessionInfo info;
@@ -371,6 +392,8 @@ ProjectSessionInfo ProjectStore::findSession(const QString &sessionId) const
                 info.sessionId = sessionId;
                 info.title = sess.value(QStringLiteral("title")).toString();
                 info.vendor = inferSessionVendor(sess);
+                info.worktree = sess.value(QStringLiteral("worktree")).toString();
+                info.worktreePath = sess.value(QStringLiteral("worktreePath")).toString();
                 info.live = sess.value(QStringLiteral("live")).toBool();
                 info.status = normalizeSessionStatus(sess.value(QStringLiteral("status")).toString(), info.live);
                 return info;
@@ -381,7 +404,9 @@ ProjectSessionInfo ProjectStore::findSession(const QString &sessionId) const
 }
 
 ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
-                                                 const QString &vendorOrProvider)
+                                                 const QString &vendorOrProvider,
+                                                 const QString &worktreeName,
+                                                 const QString &worktreePath)
 {
     ProjectSessionInfo info;
 
@@ -405,17 +430,30 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
         if (proj.value(QStringLiteral("id")).toString() != targetProjId) continue;
 
         const QString branch = proj.value(QStringLiteral("branch")).toString();
-        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
-        sessions.prepend(QVariantMap{
+        const QString effectiveWorktree = !worktreeName.trimmed().isEmpty()
+            ? worktreeName.trimmed()
+            : (branch.isEmpty() ? QStringLiteral("main") : branch);
+        const QString effectiveWtPath = worktreePath.trimmed();
+
+        QVariantMap sessEntry{
             {QStringLiteral("id"), id},
             {QStringLiteral("title"), title},
-            {QStringLiteral("worktree"), branch.isEmpty() ? QStringLiteral("main") : branch},
+            {QStringLiteral("worktree"), effectiveWorktree},
             {QStringLiteral("vendor"), vendor},
             {QStringLiteral("status"), QStringLiteral("idle")},
             {QStringLiteral("live"), false},
             {QStringLiteral("updatedAt"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))},
-        });
+        };
+        if (!effectiveWtPath.isEmpty()) {
+            sessEntry.insert(QStringLiteral("worktreePath"), effectiveWtPath);
+        }
+
+        QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
+        sessions.prepend(sessEntry);
         proj.insert(QStringLiteral("sessions"), sessions);
+        if (!worktreeName.trimmed().isEmpty()) {
+            refreshGitMetadata(proj);
+        }
         m_projects[i] = proj;
 
         m_activeProjectId = targetProjId;
@@ -430,6 +468,8 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
         info.sessionId = id;
         info.title = title;
         info.vendor = vendor;
+        info.worktree = effectiveWorktree;
+        info.worktreePath = effectiveWtPath;
         info.status = QStringLiteral("idle");
         info.live = false;
         break;

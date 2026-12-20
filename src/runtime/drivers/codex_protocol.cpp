@@ -75,6 +75,7 @@ struct TurnRef {
 struct DeltaParams {
     std::optional<TurnRef> turn;
     std::string turnId;
+    std::string itemId;
     std::string delta;
 };
 
@@ -92,11 +93,26 @@ struct ContentPart {
     std::string text;
 };
 
+struct FileChangeEntry {
+    std::string path;
+    std::string kind;
+};
+
 struct ItemPayload {
+    std::string id;
     std::string type;
+    std::string status;
     std::string text;
     std::string command;
+    std::string aggregatedOutput;
+    std::string output;
+    std::string server;
+    std::string tool;
+    std::string query;
+    std::optional<int> exitCode;
     std::vector<ContentPart> content;
+    std::vector<std::string> summary;
+    std::vector<FileChangeEntry> changes;
 };
 
 struct ItemNotificationParams {
@@ -130,9 +146,18 @@ struct DeclineDecision {
     std::string decision = "decline";
 };
 
+struct AcceptDecision {
+    std::string decision = "accept";
+};
+
 struct ReverseDeclineReply {
     glz::raw_json id;
     DeclineDecision result;
+};
+
+struct ReverseAcceptReply {
+    glz::raw_json id;
+    AcceptDecision result;
 };
 
 template <typename T>
@@ -207,7 +232,35 @@ std::string extractItemText(const ItemPayload &item)
     for (const auto &part : item.content) {
         if (!part.text.empty()) out += part.text;
     }
+    if (out.empty() && !item.summary.empty()) {
+        for (std::size_t i = 0; i < item.summary.size(); ++i) {
+            if (i > 0) out += "\n";
+            out += item.summary[i];
+        }
+    }
     return out;
+}
+
+std::string extractItemDetail(const ItemPayload &item)
+{
+    if (!item.command.empty()) return item.command;
+    if (!item.changes.empty()) {
+        std::string joined;
+        const std::size_t cap = std::min<std::size_t>(item.changes.size(), 4);
+        for (std::size_t i = 0; i < cap; ++i) {
+            if (i > 0) joined += ", ";
+            joined += item.changes[i].path;
+        }
+        if (item.changes.size() > cap) {
+            joined += " (+" + std::to_string(item.changes.size() - cap) + ")";
+        }
+        return joined;
+    }
+    if (!item.tool.empty()) {
+        return item.server.empty() ? item.tool : (item.server + "/" + item.tool);
+    }
+    if (!item.query.empty()) return item.query;
+    return {};
 }
 
 } // namespace wire
@@ -299,6 +352,31 @@ IncomingMessage parseIncomingLine(std::string_view line)
         if (!glz::read<kReadOpts>(p, env.params.str)) {
             msg.kind = IncomingKind::AgentMessageDelta;
             msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.itemId = std::move(p.itemId);
+            msg.delta = std::move(p.delta);
+        }
+        return msg;
+    }
+
+    if (msg.method == "item/reasoning/summaryTextDelta"
+        || msg.method == "item/reasoning/textDelta") {
+        DeltaParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::ReasoningDelta;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.itemId = std::move(p.itemId);
+            msg.delta = std::move(p.delta);
+        }
+        return msg;
+    }
+
+    if (msg.method == "item/commandExecution/outputDelta"
+        || msg.method == "item/fileChange/outputDelta") {
+        DeltaParams p;
+        if (!glz::read<kReadOpts>(p, env.params.str)) {
+            msg.kind = IncomingKind::ToolOutputDelta;
+            msg.turnId = pickTurnId(p.turn, p.turnId);
+            msg.itemId = std::move(p.itemId);
             msg.delta = std::move(p.delta);
         }
         return msg;
@@ -320,9 +398,19 @@ IncomingMessage parseIncomingLine(std::string_view line)
                 : IncomingKind::ItemStarted;
             msg.turnId = pickTurnId(p.turn, p.turnId);
             if (p.item.has_value()) {
+                msg.itemId = std::move(p.item->id);
                 msg.itemType = std::move(p.item->type);
+                msg.itemStatus = std::move(p.item->status);
                 msg.itemCommand = std::move(p.item->command);
+                msg.itemDetail = extractItemDetail(*p.item);
                 msg.itemText = extractItemText(*p.item);
+                msg.itemOutput = !p.item->aggregatedOutput.empty()
+                    ? std::move(p.item->aggregatedOutput)
+                    : std::move(p.item->output);
+                if (p.item->exitCode.has_value()) {
+                    msg.itemExitCode = *p.item->exitCode;
+                    msg.hasItemExitCode = true;
+                }
             }
         }
         return msg;
@@ -400,6 +488,24 @@ std::string encodeReverseDeclineReply(std::string_view rawIdJson)
     ReverseDeclineReply reply;
     reply.id.str = std::string(rawIdJson);
     return toJsonCompact(reply) + "\n";
+}
+
+std::string encodeReverseAcceptReply(std::string_view rawIdJson)
+{
+    ReverseAcceptReply reply;
+    reply.id.str = std::string(rawIdJson);
+    return toJsonCompact(reply) + "\n";
+}
+
+std::string formatElapsedSeconds(std::int64_t ms)
+{
+    if (ms <= 0) return {};
+    if (ms < 60000) {
+        const std::int64_t tenths = std::max<std::int64_t>(1, (ms + 50) / 100);
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "s";
+    }
+    const std::int64_t totalSec = ms / 1000;
+    return std::to_string(totalSec / 60) + "m " + std::to_string(totalSec % 60) + "s";
 }
 
 } // namespace castor::codex

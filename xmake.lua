@@ -286,6 +286,8 @@ target("castor")
     add_files("src/app/main.cpp")
     add_files("src/app/app_bootstrap.h", "src/app/app_bootstrap.cpp")
     add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
+    add_files("src/app/bridge/agent_discovery.h", "src/app/bridge/agent_discovery.cpp")
+    add_files("src/app/bridge/chat_message_model.h", "src/app/bridge/chat_message_model.cpp")
     add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
@@ -338,7 +340,7 @@ target("castor")
         local qsb = path.join(qt_dir, "bin", "qsb" .. exe_ext)
         local outdir = path.join(os.projectdir(), "build", "shaders")
         os.mkdir(outdir)
-        local shaders = {"glyph.vert", "glyph.frag", "ring_spinner.frag", "text_shimmer.frag", "theme_reveal.frag"}
+        local shaders = {"glyph.vert", "glyph.frag", "ring_spinner.frag", "context_ring.frag", "effort_slider.frag", "text_shimmer.frag", "theme_reveal.frag"}
         for _, sh in ipairs(shaders) do
             local src = path.join(os.projectdir(), "resources", "shaders", sh)
             local dst = path.join(outdir, sh .. ".qsb")

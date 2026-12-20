@@ -447,7 +447,7 @@ class TestLintRepo(unittest.TestCase):
                 "    color: Theme.modalScrim\n"
                 "    Behavior on opacity { NumberAnimation { duration: 150; easing.bezierCurve: [0.1, 0.2, 0.3, 1, 1, 1] } }\n"
                 "    Flickable { ScrollBar.vertical: ScrollBar { width: 6 } }\n"
-                "    Popup { ToolTip { text: 'raw' } }\n"
+                "    Popup { ToolTip { text: 'raw' } Menu {} }\n"
                 "}\n"
             ),
             "resources/qml/ui/CastorClean.qml": (
@@ -466,6 +466,7 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("Drift.qml:8 [qml-no-raw-scrollbar]" in x for x in v), v)
         self.assertTrue(any("Drift.qml:9 [qml-no-raw-popup]" in x for x in v), v)
         self.assertTrue(any("Drift.qml:9 [qml-no-raw-tooltip]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:9 [qml-no-raw-menu]" in x for x in v), v)
         self.assertFalse(any("CastorClean.qml" in x for x in v), v)
 
         css_src = (lint_repo.REPO_ROOT / "resources" / "themes" / "vercel.css").read_text(encoding="utf-8")
@@ -578,6 +579,76 @@ class TestLintRepo(unittest.TestCase):
             "xmake.lua": 'package("castor_libgit2")\n    set_license("MIT")\npackage_end()\n',
         })
         self.assertTrue(any("xmake.lua:2 [dependency-license]" in x and "GPL-2.0-with-GCC-exception" in x for x in v_mismatch), v_mismatch)
+
+    def test_catches_architecture_drift_violations(self) -> None:
+        valid_c4 = (
+            "model {\n"
+            "  app = desktop 'Desktop' {\n"
+            "    #implemented\n"
+            "    metadata {\n"
+            "      target 'castor'\n"
+            "      entry 'src/app/main.cpp'\n"
+            "    }\n"
+            "    term = module 'Terminal' {\n"
+            "      #implemented\n"
+            "      metadata {\n"
+            "        files 'src/app/terminal/term.h'\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  future = planned_system 'Future' {\n"
+            "    #planned\n"
+            "  }\n"
+            "}\n"
+        )
+        valid_xmake = (
+            'target("castor")\n'
+            '    set_kind("binary")\n'
+            "target_end()\n"
+            'target("castor_tests")\n'
+            '    set_kind("binary")\n'
+            "    set_default(false)\n"
+            "target_end()\n"
+        )
+        base_tree = {
+            "docs/architecture/castor.c4": valid_c4,
+            "xmake.lua": valid_xmake,
+            "src/app/main.cpp": "int main() { return 0; }\n",
+            "src/app/terminal/term.h": "struct Term {};\n",
+        }
+        self.assertEqual(self._run_on_tree(base_tree), [])
+
+        # 1. Stale file path in .c4 metadata must fail.
+        stale_tree = dict(base_tree)
+        del stale_tree["src/app/terminal/term.h"]
+        v_stale = self._run_on_tree(stale_tree)
+        self.assertTrue(
+            any("docs/architecture/castor.c4:" in x and "[architecture-drift]" in x and "term.h" in x for x in v_stale),
+            v_stale,
+        )
+
+        # 2. Unanchored #implemented code element must fail.
+        fake_c4 = valid_c4.replace("        files 'src/app/terminal/term.h'\n", "")
+        v_unanchored = self._run_on_tree({**base_tree, "docs/architecture/castor.c4": fake_c4})
+        self.assertTrue(
+            any("[architecture-drift]" in x and "Implemented element 'term'" in x for x in v_unanchored),
+            v_unanchored,
+        )
+
+        # 3. New production binary target in xmake.lua missing from .c4 must fail.
+        extra_xmake = valid_xmake + 'target("castor-browser-worker")\n    set_kind("binary")\ntarget_end()\n'
+        v_target = self._run_on_tree({**base_tree, "xmake.lua": extra_xmake})
+        self.assertTrue(
+            any("xmake.lua:1 [architecture-drift]" in x and "castor-browser-worker" in x for x in v_target),
+            v_target,
+        )
+
+        # 4. New source subsystem directory missing from .c4 must fail.
+        v_sub = self._run_on_tree({**base_tree, "src/platform/browser/cef_host.h": "struct CefHost {};\n"})
+        self.assertTrue(
+            any("src/platform/browser:1 [architecture-drift]" in x for x in v_sub),
+            v_sub,
+        )
 
 
 if __name__ == "__main__":

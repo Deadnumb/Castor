@@ -32,7 +32,7 @@ class CastorDebugServer : public QObject {
     QByteArray handleRequest(const QByteArray &line);
     QQuickItem *findItem(const QString &selector) const;
     QVariantList collectTree(QQuickItem *item) const;
-    bool clickItem(QQuickItem *item, QString &err);
+    bool clickItem(QQuickItem *item, QString &err, Qt::MouseButton button = Qt::LeftButton);
     bool sendKeyToItem(QQuickItem *item, const QString &keyName, const QStringList &mods,
                        QString &err);
     bool typeTextToItem(QQuickItem *item, const QString &text, QString &err);

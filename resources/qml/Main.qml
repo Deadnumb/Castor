@@ -1,8 +1,10 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import Castor 1.0
 import "ui"
 import "panels"
+import "panels/TabDragMath.js" as TabDragMath
 
 Window {
     id: mainWindow
@@ -50,10 +52,30 @@ Window {
         0, Math.round(windowCaptions.width + Math.round(4 * Theme.uiScale) - rightSidebar.width)
     )
 
-    // ZenMode restore snapshot
+    // ZenMode restore snapshot & modal frosted-glass / unsaved-close guards
     property bool zenMode: false
     property bool preZenSidebarCollapsed: false
     property bool preZenRightSidebarOpen: true
+    property bool forceClosingWindow: false
+    property real modalBlurProgress: Theme.modalOpenCount > 0 ? 1.0 : 0.0
+
+    Behavior on modalBlurProgress {
+        enabled: !castorHeadlessCheck
+        NumberAnimation {
+            duration: Theme.modalOpenCount > 0 ? Theme.motionModalBlurMs : Theme.motionFastMs
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.modalOpenCount > 0 ? Theme.easeOutExpoCurve : Theme.easeSnappyCloseCurve
+        }
+    }
+
+    onClosing: function(closeEvent) {
+        if (forceClosingWindow) return
+        const dirty = collectDirtyTabs()
+        if (dirty.length > 0) {
+            closeEvent.accepted = false
+            unsavedChangesDialog.openForWindow(dirty)
+        }
+    }
 
     function syncSkinState() {
         Theme.skin = layoutStore.skin
@@ -67,6 +89,7 @@ Window {
         Theme.sidebarScale = layoutStore.sidebarScale
         Theme.uiFont = layoutStore.resolvedUiFont
         Theme.monoFont = terminalPrefs.fontFamily
+        Theme.codeFont = layoutStore.resolvedCodeFont
         Theme.windowActive = windowHost.windowActive
         windowHost.darkMode = Theme.dark
         agentBridge.darkMode = Theme.dark
@@ -149,31 +172,116 @@ Window {
         newTabPopover.openAnchored(anchorItem, windowRoot, targetGroupId || "")
     }
 
-    function openAgentPicker(projectId, targetGroupId) {
-        agentPickerProjectId = projectId || ""
+    function openWorkspaceDialog(targetGroupId) {
+        agentPickerProjectId = ""
         agentPickerGroupId = targetGroupId || ""
-        createWorkspaceDialog.openFor(agentPickerProjectId, agentPickerGroupId)
+        createWorkspaceDialog.openForWorkspace(agentPickerGroupId)
     }
 
-    function confirmWorkspaceLaunch(pid, gid, agentId, modelId, openMode, wsTitle) {
+    function openProjectSessionDialog(projectId, targetGroupId) {
+        agentPickerProjectId = projectId || ""
+        agentPickerGroupId = targetGroupId || ""
+        createWorkspaceDialog.openForProjectSession(agentPickerProjectId, agentPickerGroupId)
+    }
+
+    function openAgentPicker(projectId, targetGroupId) {
+        if (projectId && projectId.length > 0) {
+            openProjectSessionDialog(projectId, targetGroupId)
+        } else {
+            openWorkspaceDialog(targetGroupId)
+        }
+    }
+
+    function confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName) {
+        const worktree = (wtName || "").trim()
+        const workDir = agentBridge.resolveProjectWorkDir(pid || "", worktree) || agentBridge.workspacePath
         if (openMode === "terminal" || agentId === "terminal") {
-            const title = (wsTitle && wsTitle.length > 0) ? wsTitle : "pwsh 7"
-            layoutStore.openTab("terminal", title, "", "", agentBridge.workspacePath, gid || "")
+            const title = (wsTitle && wsTitle.length > 0)
+                          ? wsTitle
+                          : (worktree.length > 0 ? (worktree + " · pwsh") : "pwsh 7")
+            layoutStore.openTab("terminal", title, "", "", workDir, gid || "")
             return
         }
         if (agentBridge.projects.length === 0) {
             openFolderAction()
             if (agentBridge.projects.length === 0) return
         }
+        const chosenProvider = agentId || agentBridge.activeProvider || "codex"
+        const sid = agentBridge.startNewTask(pid || "", chosenProvider, worktree)
         if (modelId && modelId.length > 0) {
-            agentBridge.activeModel = modelId
+            agentBridge.selectModelConfig(chosenProvider, modelId, modelLabel || "", effort || "")
+        } else if (effort && effort.length > 0) {
+            agentBridge.activeEffort = effort
         }
-        const sid = agentBridge.startNewTask(pid || "", agentId || "codex")
         if (sid && sid.length > 0) {
             const tabTitle = (wsTitle && wsTitle.length > 0)
                              ? wsTitle
-                             : (agentBridge.activeSessionTitle || agentId || "chat")
-            layoutStore.openTab("chat", tabTitle, "", sid, agentBridge.workspacePath, gid || "")
+                             : (agentBridge.activeSessionTitle || chosenProvider || "chat")
+            layoutStore.openTab("chat", tabTitle, "", sid, workDir, gid || "")
+        }
+    }
+
+    function collectDirtyTabs() {
+        const items = []
+        for (const tid in livePanes) {
+            const pane = livePanes[tid]
+            if (pane && pane.isDirty === true) {
+                const info = layoutStore.tabInfo(tid)
+                const title = (pane.displayFileName && pane.displayFileName.length > 0)
+                              ? pane.displayFileName
+                              : ((info && info.title) ? info.title : tid)
+                items.push({ tabId: tid, title: title })
+            }
+        }
+        return items
+    }
+
+    function requestCloseTab(tabId) {
+        const pane = livePanes[tabId]
+        if (pane && pane.isDirty === true) {
+            const gid = layoutStore.groupIdForTab(tabId)
+            if (gid && gid.length > 0) layoutStore.activateTab(gid, tabId)
+            const info = layoutStore.tabInfo(tabId)
+            const title = (pane.displayFileName && pane.displayFileName.length > 0)
+                          ? pane.displayFileName
+                          : ((info && info.title) ? info.title : tabId)
+            unsavedChangesDialog.openForTab(tabId, title)
+            return
+        }
+        Qt.callLater(function() { layoutStore.closeTab(tabId) })
+    }
+
+    function openContextMenu(anchorItem, localX, localY, menuItems) {
+        contextMenu.openAt(anchorItem, localX, localY, menuItems)
+    }
+
+    function splitTabRight(tabId) {
+        const gid = tabId ? layoutStore.groupIdForTab(tabId) : layoutStore.activeGroupId
+        if (!gid) return
+        layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
+    }
+
+    function splitTabDown(tabId) {
+        const gid = tabId ? layoutStore.groupIdForTab(tabId) : layoutStore.activeGroupId
+        if (!gid) return
+        layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
+    }
+
+    function closeOtherTabs(groupId, keepTabId) {
+        const tabs = layoutStore.allTabs || []
+        const toClose = []
+        for (let i = 0; i < tabs.length; ++i) {
+            const tid = tabs[i].id
+            if (tid !== keepTabId && layoutStore.groupIdForTab(tid) === groupId) toClose.push(tid)
+        }
+        for (let j = 0; j < toClose.length; ++j) {
+            const tid = toClose[j]
+            const pane = livePanes[tid]
+            if (pane && pane.isDirty === true) {
+                requestCloseTab(tid)
+                return
+            }
+            layoutStore.closeTab(tid)
         }
     }
 
@@ -213,16 +321,16 @@ Window {
             validIds[tid] = true
             if (!livePanes[tid]) {
                 let comp = chatPaneComp
-                let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat" }
+                let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat", contextMenuHost: mainWindow }
                 if (meta.kind === "terminal") {
                     comp = termPaneComp
-                    props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal" }
+                    props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal", contextMenuHost: mainWindow }
                 } else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) {
                     comp = filePaneComp
-                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown" }
+                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow }
                 } else if (meta.kind === "file") {
                     comp = codePaneComp
-                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code" }
+                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow }
                 }
                 const initGid = layoutStore.groupIdForTab(tid)
                 const initEntry = initGid ? groupRegistry[initGid] : null
@@ -334,40 +442,10 @@ Window {
     function updateTabDrag(wx, wy) {
         dragX = wx
         dragY = wy
-        let hitGroup = ""
-        let hitZone = ""
-        let preview = Qt.rect(0, 0, 0, 0)
-
-        for (const gid in groupRegistry) {
-            const entry = groupRegistry[gid]
-            if (!entry || !entry.group || !entry.group.visible) continue
-            const g = entry.group
-            const pt = windowRoot.mapToItem(g, wx, wy)
-            if (pt.x >= 0 && pt.x <= g.width && pt.y >= 0 && pt.y <= g.height) {
-                hitGroup = gid
-                const rx = pt.x / Math.max(1, g.width)
-                const ry = (pt.y - Theme.tabBarHeight) / Math.max(1, g.height - Theme.tabBarHeight)
-                if (pt.y <= Theme.tabBarHeight) hitZone = "center"
-                else if (rx < 0.26) hitZone = "left"
-                else if (rx > 0.74) hitZone = "right"
-                else if (ry < 0.25) hitZone = "top"
-                else if (ry > 0.75) hitZone = "bottom"
-                else hitZone = "center"
-
-                const gPos = g.mapToItem(windowRoot, 0, Theme.tabBarHeight)
-                const gw = g.width
-                const gh = Math.max(40, g.height - Theme.tabBarHeight)
-                if (hitZone === "left") preview = Qt.rect(gPos.x + 4, gPos.y + 4, gw * 0.5 - 6, gh - 8)
-                else if (hitZone === "right") preview = Qt.rect(gPos.x + gw * 0.5 + 2, gPos.y + 4, gw * 0.5 - 6, gh - 8)
-                else if (hitZone === "top") preview = Qt.rect(gPos.x + 4, gPos.y + 4, gw - 8, gh * 0.5 - 6)
-                else if (hitZone === "bottom") preview = Qt.rect(gPos.x + 4, gPos.y + gh * 0.5 + 2, gw - 8, gh * 0.5 - 6)
-                else preview = Qt.rect(gPos.x + 4, gPos.y + 4, gw - 8, gh - 8)
-                break
-            }
-        }
-        hoveredGroupId = hitGroup
-        hoveredZone = hitZone
-        dropPreviewRect = preview
+        const hit = TabDragMath.computeDropTarget(groupRegistry, windowRoot, Theme.tabBarHeight, wx, wy)
+        hoveredGroupId = hit.groupId
+        hoveredZone = hit.zone
+        dropPreviewRect = hit.previewRect
     }
 
     function endTabDrag() {
@@ -444,52 +522,8 @@ Window {
 
     Component {
         id: splitHandleComp
-        Item {
-            id: splitHandle
-            property string splitId: ""
-            property var splitBox: null
-            property var nodeItem: null
-            readonly property bool isHorizontal: Boolean(nodeItem && nodeItem.isHorizontal)
-
-            objectName: "split_handle_" + splitId
-            Accessible.role: Accessible.Separator
-            Accessible.name: "Resize Split " + splitId
-
-            Rectangle {
-                visible: overlayMa.containsMouse || overlayMa.pressed
-                anchors.centerIn: parent
-                width: splitHandle.isHorizontal ? 2 : parent.width
-                height: splitHandle.isHorizontal ? parent.height : 2
-                color: overlayMa.pressed ? Theme.accent : Theme.borderStrong
-            }
-
-            MouseArea {
-                id: overlayMa
-                anchors.fill: parent
-                hoverEnabled: true
-                preventStealing: true
-                cursorShape: splitHandle.isHorizontal ? Qt.SplitHCursor : Qt.SplitVCursor
-
-                onContainsMouseChanged: {
-                    if (splitHandle.nodeItem) splitHandle.nodeItem.splitterHovered = containsMouse
-                }
-                onPressedChanged: {
-                    if (splitHandle.nodeItem) splitHandle.nodeItem.splitterPressed = pressed
-                }
-                onPositionChanged: function(mouse) {
-                    if (!(mouse.buttons & Qt.LeftButton) || !splitHandle.splitBox || !splitHandle.nodeItem) return
-                    const pt = overlayMa.mapToItem(splitHandle.splitBox, mouse.x, mouse.y)
-                    const total = Math.max(1, (splitHandle.isHorizontal ? splitHandle.splitBox.width : splitHandle.splitBox.height) - 1)
-                    const next = (splitHandle.isHorizontal ? pt.x : pt.y) / total
-                    splitHandle.nodeItem.liveRatio = Math.max(0.15, Math.min(0.85, next))
-                    mainWindow.schedulePaneSync()
-                }
-                onReleased: {
-                    if (splitHandle.splitId.length > 0 && splitHandle.nodeItem) {
-                        layoutStore.setSplitRatio(splitHandle.splitId, splitHandle.nodeItem.liveRatio)
-                    }
-                }
-            }
+        CastorSplitHandle {
+            onRatioLiveChanged: mainWindow.schedulePaneSync()
         }
     }
 
@@ -526,6 +560,7 @@ Window {
                     id: sidebar
                     targetWidth: layoutStore.sidebarWidth
                     themeRevealHost: mainWindow
+                    contextMenuHost: mainWindow
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
                     Layout.fillHeight: true
@@ -535,8 +570,9 @@ Window {
                     onOpenSessionRequested: function(sessionId, title) {
                         layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath)
                     }
+                    onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
                     onRequestNewSession: function(projectId) {
-                        mainWindow.openAgentPicker(projectId, "")
+                        mainWindow.openProjectSessionDialog(projectId, "")
                     }
 
                     Behavior on Layout.preferredWidth {
@@ -584,6 +620,7 @@ Window {
                 RightSidebar {
                     id: rightSidebar
                     targetWidth: layoutStore.rightSidebarWidth
+                    contextMenuHost: mainWindow
                     enabled: layoutStore.rightSidebarOpen
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
@@ -635,94 +672,95 @@ Window {
             }
         }
 
-        component SidebarResizeSash: Item {
-            id: sashRoot
-            property string accessibleLabel: ""
-            readonly property bool dragging: sashMa.pressed
-            signal draggedTo(real rootX)
-
-            z: Theme.zSashes
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 8
-            Accessible.role: Accessible.Separator
-            Accessible.name: sashRoot.accessibleLabel
-
-            Rectangle {
-                visible: sashMa.containsMouse || sashMa.pressed
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: 2
-                color: sashMa.pressed ? Theme.accent : Theme.borderStrong
-            }
-
-            MouseArea {
-                id: sashMa
-                anchors.fill: parent
-                hoverEnabled: true
-                preventStealing: true
-                cursorShape: Qt.SplitHCursor
-                onPositionChanged: function(mouse) {
-                    if (!(mouse.buttons & Qt.LeftButton)) return
-                    const pt = sashMa.mapToItem(windowRoot, mouse.x, mouse.y)
-                    sashRoot.draggedTo(pt.x)
-                    mainWindow.schedulePaneSync()
-                }
-            }
+        // GPU frosted-glass backdrop blur rendered over the workbench whenever a modal dialog opens.
+        MultiEffect {
+            id: modalBlurOverlay
+            objectName: "modal_blur_overlay"
+            anchors.fill: shellContent
+            source: shellContent
+            z: Theme.zThemeReveal - 10
+            visible: mainWindow.modalBlurProgress > 0.005
+            autoPaddingEnabled: false
+            blurEnabled: visible
+            blurMax: 32
+            blur: mainWindow.modalBlurProgress
+            blurMultiplier: 0.78
+            saturation: -0.08 * mainWindow.modalBlurProgress
+            brightness: (Theme.dark ? -0.06 : -0.02) * mainWindow.modalBlurProgress
         }
 
         SidebarResizeSash {
             id: leftSash
             objectName: "sash_left_sidebar"
             accessibleLabel: "Resize Left Sidebar"
+            coordinateRoot: windowRoot
             visible: !layoutStore.sidebarCollapsed && sidebar.width > 16
             x: sidebar.width - 4
-            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX) }
+            onDraggedTo: function(rootX) {
+                layoutStore.sidebarWidth = Math.round(rootX)
+                mainWindow.schedulePaneSync()
+            }
         }
 
         SidebarResizeSash {
             id: rightSash
             objectName: "sash_right_sidebar"
             accessibleLabel: "Resize Right Sidebar"
+            coordinateRoot: windowRoot
             visible: layoutStore.rightSidebarOpen && rightSidebar.width > 16
             x: rightSidebar.x - 4
-            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX) }
+            onDraggedTo: function(rootX) {
+                layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX)
+                mainWindow.schedulePaneSync()
+            }
         }
 
         NewTabPopover {
             id: newTabPopover
-            onOpenTerminalRequested: function(gid) {
-                layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "")
-            }
-            onOpenAgentRequested: function(provider, gid) {
-                mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "chat", "")
-            }
-            onOpenGitViewRequested: {
-                rightSidebar.activeView = "git"
-                layoutStore.rightSidebarOpen = true
-                agentBridge.refreshGitStatus()
-            }
-            onOpenFilesViewRequested: {
-                rightSidebar.activeView = "files"
-                layoutStore.rightSidebarOpen = true
-            }
-            onOpenWorkspaceDialogRequested: function(gid) {
-                mainWindow.openAgentPicker("", gid || "")
-            }
-            onOpenSettingsRequested: {
-                layoutStore.sidebarCollapsed = false
-                sidebar.showPrefsPopup = true
-            }
+            onOpenTerminalRequested: function(gid) { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "") }
+            onOpenAgentRequested: function(provider, gid) { mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "", "", "chat", "", "") }
+            onOpenGitViewRequested: { rightSidebar.activeView = "git"; layoutStore.rightSidebarOpen = true; agentBridge.refreshGitStatus() }
+            onOpenFilesViewRequested: { rightSidebar.activeView = "files"; layoutStore.rightSidebarOpen = true }
+            onOpenWorkspaceDialogRequested: function(gid) { mainWindow.openWorkspaceDialog(gid || "") }
+            onOpenSettingsRequested: { layoutStore.sidebarCollapsed = false; sidebar.showPrefsPopup = true }
         }
 
         CreateWorkspaceDialog {
             id: createWorkspaceDialog
             onOpenFolderRequested: mainWindow.openFolderAction()
-            onLaunchRequested: function(pid, gid, agentId, modelId, openMode, wsTitle) {
-                mainWindow.confirmWorkspaceLaunch(pid, gid, agentId, modelId, openMode, wsTitle)
+            onLaunchRequested: function(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName) {
+                mainWindow.confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName)
             }
         }
+
+        UnsavedChangesDialog {
+            id: unsavedChangesDialog
+            onSaveRequested: function(mode, targetTabId) {
+                if (mode === "tab") {
+                    const pane = mainWindow.livePanes[targetTabId]
+                    if (!pane || pane.saveDocument()) Qt.callLater(function() { layoutStore.closeTab(targetTabId) })
+                    return
+                }
+                const dirty = mainWindow.collectDirtyTabs()
+                for (let i = 0; i < dirty.length; ++i) {
+                    const pane = mainWindow.livePanes[dirty[i].tabId]
+                    if (pane && !pane.saveDocument()) return
+                }
+                mainWindow.forceClosingWindow = true
+                Qt.callLater(function() { mainWindow.close() })
+            }
+            onDiscardRequested: function(mode, targetTabId) {
+                if (mode === "tab") {
+                    layoutStore.setTabDirty(targetTabId, false)
+                    Qt.callLater(function() { layoutStore.closeTab(targetTabId) })
+                    return
+                }
+                mainWindow.forceClosingWindow = true
+                Qt.callLater(function() { mainWindow.close() })
+            }
+        }
+
+        CastorContextMenu { id: contextMenu }
 
         TabDragOverlay {
             anchors.fill: parent

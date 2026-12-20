@@ -21,6 +21,12 @@ public:
     static bool isGitRepo(const QString &repoPath);
     static QString readBranchDirect(const QString &repoPath);
     static QVariantList readWorktreesDirect(const QString &repoPath, const QString &mainBranch);
+    static QVariantList listWorktreeEntries(const QString &repoPath, const QString &mainBranch);
+    static QString ensureWorktree(const QString &repoPath,
+                                  const QString &worktreeName,
+                                  const QString &worktreesBaseDir,
+                                  QString *outWorktreePath,
+                                  bool *outCreated = nullptr);
     static GitStatusSnapshot readStatusAndLog(const QString &repoPath, int maxCommits = 15);
     static QString commitAllChanges(const QString &repoPath, const QString &message);
 };

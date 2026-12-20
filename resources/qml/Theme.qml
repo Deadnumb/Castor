@@ -16,6 +16,7 @@ QtObject {
     property real codeScale: 1.0
     property real sidebarScale: 1.0
     property bool windowActive: true
+    property int modalOpenCount: 0
 
     function effectiveScale(categoryScale) {
         const scoped = (categoryScale !== undefined && categoryScale > 0) ? categoryScale : 1.0
@@ -32,6 +33,7 @@ QtObject {
     // Typography families (populated from layoutStore / terminalPrefs at startup)
     property string uiFont: "Microsoft YaHei UI"
     property string monoFont: "Cascadia Mono"
+    property string codeFont: "Cascadia Mono"
 
     // Scaled typography tokens
     readonly property int fontXs: Math.max(10, Math.round(12 * uiScale))
@@ -89,6 +91,9 @@ QtObject {
     readonly property int motionFastMs: 150
     readonly property int motionNormalMs: 220
     readonly property int motionSpringPopMs: 240
+    readonly property int motionModelPopOpenMs: 280
+    readonly property int motionModelPopCloseMs: 140
+    readonly property int motionModalBlurMs: 220
     readonly property int motionSegmentedMs: 220
     readonly property int motionTooltipDelayMs: 320
     readonly property int motionSidebarOpenMs: 380
@@ -101,6 +106,7 @@ QtObject {
     readonly property var easeSnappyCloseCurve: [0.32, 0.72, 0.0, 1.0, 1.0, 1.0]
     readonly property var easeStandardCurve: [0.2, 0.0, 0.0, 1.0, 1.0, 1.0]
     readonly property var easeSpringPopCurve: [0.34, 1.38, 0.64, 1.0, 1.0, 1.0]
+    readonly property var easeModelPopUpCurve: [0.22, 1.28, 0.36, 1.0, 1.0, 1.0]
     readonly property var easeEmphasizedCurve: [0.05, 0.7, 0.1, 1.0, 1.0, 1.0]
 
     // Elevation shadow metrics
@@ -275,6 +281,49 @@ QtObject {
         ? Qt.rgba(1, 1, 1, 0.18)
         : (dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12))
     readonly property color spinnerArc: pure ? "#CBD5E1" : activePalette.mutedForeground
+
+    // Reasoning-effort luminous gradient capsule slider tokens (sky -> indigo -> violet -> rose)
+    readonly property color effortTrackBg: pure
+        ? Qt.rgba(1, 1, 1, 0.10)
+        : (dark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
+    readonly property color effortTrackBorder: pure
+        ? Qt.rgba(1, 1, 1, 0.16)
+        : (dark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+    readonly property color effortThumbBg: "#FFFFFF"
+    readonly property color effortGrad0: dark ? "#38BDF8" : "#0EA5E9"
+    readonly property color effortGrad1: dark ? "#818CF8" : "#6366F1"
+    readonly property color effortGrad2: dark ? "#C084FC" : "#A855F7"
+    readonly property color effortGrad3: dark ? "#FB7185" : "#EC4899"
+
+    function effortColorAt(t) {
+        const clamped = Math.max(0.0, Math.min(1.0, Number(t || 0)))
+        let c0 = effortGrad0
+        let c1 = effortGrad1
+        let k = 0.0
+        if (clamped < 0.35) {
+            c0 = effortGrad0; c1 = effortGrad1; k = clamped / 0.35
+        } else if (clamped < 0.70) {
+            c0 = effortGrad1; c1 = effortGrad2; k = (clamped - 0.35) / 0.35
+        } else {
+            c0 = effortGrad2; c1 = effortGrad3; k = (clamped - 0.70) / 0.30
+        }
+        return Qt.rgba(
+            c0.r + (c1.r - c0.r) * k,
+            c0.g + (c1.g - c0.g) * k,
+            c0.b + (c1.b - c0.b) * k,
+            1.0
+        )
+    }
+
+    function effortPillBgAt(t) {
+        const c = effortColorAt(t)
+        return Qt.rgba(c.r, c.g, c.b, dark ? 0.18 : 0.12)
+    }
+
+    function effortGlowAt(t) {
+        const c = effortColorAt(t)
+        return Qt.rgba(c.r, c.g, c.b, dark ? 0.65 : 0.45)
+    }
     readonly property color scrollbarThumb: pure
         ? Qt.rgba(1, 1, 1, 0.22)
         : (dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.18))
@@ -312,16 +361,24 @@ QtObject {
     readonly property color vendorOpenAI: dark ? "#F4F4F5" : "#18181B"
     readonly property color vendorClaude: "#D97757"
     readonly property color vendorAntigravity: "#3186FF"
+    readonly property color vendorOpenCode: "#10B981"
+    readonly property color vendorCursor: "#6366F1"
 
     function vendorMeta(agentType) {
         const v = String(agentType || "").toLowerCase()
         if (v === "claude" || v === "anthropic") {
-            return { icon: "claude", color: vendorClaude }
+            return { icon: "claude", color: vendorClaude, preserveColor: true }
         }
         if (v === "antigravity" || v === "agy" || v === "gemini" || v === "google") {
-            return { icon: "antigravity", color: vendorAntigravity }
+            return { icon: "antigravity", color: vendorAntigravity, preserveColor: true }
         }
-        return { icon: "openai", color: vendorOpenAI }
+        if (v === "opencode" || v === "zhipuai" || v === "glm") {
+            return { icon: "opencode", color: vendorOpenCode, preserveColor: true }
+        }
+        if (v === "cursor") {
+            return { icon: "cursor", color: vendorCursor, preserveColor: true }
+        }
+        return { icon: "openai", color: vendorOpenAI, preserveColor: false }
     }
 
     // Git Commit Graph Lane Palette

@@ -27,6 +27,12 @@ IconAsset resolveAsset(const QString &name) {
     if (name == QLatin1String("antigravity") || name == QLatin1String("gemini")) {
         return {QStringLiteral(":/icons/vendors/antigravity.svg"), false, false, 0.06};
     }
+    if (name == QLatin1String("opencode")) {
+        return {QStringLiteral(":/icons/vendors/opencode.svg"), false, false, 0.06};
+    }
+    if (name == QLatin1String("cursor")) {
+        return {QStringLiteral(":/icons/vendors/cursor.svg"), false, false, 0.06};
+    }
     if (name == QLatin1String("powershell") || name == QLatin1String("gitBrand")) {
         return {QStringLiteral(":/icons/ui/%1.svg").arg(name), false, false, 0.02};
     }

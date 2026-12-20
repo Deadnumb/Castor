@@ -5,7 +5,7 @@ import "../components"
 import "../ui"
 
 // Quick-new dropdown anchored under a TabGroup's '+' button.
-// Features live search, colored quick-launch tool bar with keycap tooltips, and colored vendor agents.
+// Features live search, refreshable local agent catalog, and quick-launch tool bar.
 CastorPopup {
     id: menu
     objectName: "new_tab_popover"
@@ -16,11 +16,24 @@ CastorPopup {
     property string targetGroupId: ""
     property string query: ""
 
-    readonly property var agentEntries: [
-        { id: "claude", name: "Claude Code", subtitle: "Anthropic" },
-        { id: "codex", name: "Codex", subtitle: "OpenAI" },
-        { id: "antigravity", name: "Antigravity", subtitle: "Google" }
-    ]
+    readonly property bool catalogLoading: Boolean(agentBridge && agentBridge.agentCatalogLoading)
+
+    readonly property var agentEntries: {
+        const raw = (agentBridge && agentBridge.agentCatalog) ? agentBridge.agentCatalog : []
+        const out = []
+        for (let i = 0; i < raw.length; ++i) {
+            const item = raw[i]
+            if (!item || !item.id) continue
+            out.push({
+                id: String(item.id),
+                name: String(item.name || item.id),
+                subtitle: String(item.subtitle || ""),
+                icon: String(item.icon || ""),
+                preserveColor: Boolean(item.preserveColor)
+            })
+        }
+        return out
+    }
 
     readonly property var filteredAgents: {
         const q = query.trim().toLowerCase()
@@ -56,25 +69,56 @@ CastorPopup {
     contentItem: ColumnLayout {
         spacing: 0
 
-        // Top live search input
+        // Top live search input + catalog refresh control
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(46 * Theme.uiScale)
 
-            CastorTextField {
-                id: searchBox
+            RowLayout {
                 anchors.fill: parent
                 anchors.margins: Math.round(8 * Theme.uiScale)
-                inputObjectName: "new_tab_search_input"
-                leadingIcon: "search"
-                placeholderText: "搜索标签页、工具或代理..."
-                accessibleName: "Search New Tab Actions"
-                onTextChanged: menu.query = text
-                onAccepted: {
-                    if (menu.filteredAgents.length > 0) {
-                        const first = menu.filteredAgents[0]
-                        menu.close()
-                        menu.openAgentRequested(first.id, menu.targetGroupId)
+                spacing: Math.round(6 * Theme.uiScale)
+
+                CastorTextField {
+                    id: searchBox
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    inputObjectName: "new_tab_search_input"
+                    leadingIcon: "search"
+                    placeholderText: "搜索标签页、工具或代理..."
+                    accessibleName: "Search New Tab Actions"
+                    onTextChanged: menu.query = text
+                    onAccepted: {
+                        if (menu.filteredAgents.length > 0) {
+                            const first = menu.filteredAgents[0]
+                            menu.close()
+                            menu.openAgentRequested(first.id, menu.targetGroupId)
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.preferredWidth: Math.round(30 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(30 * Theme.uiScale)
+
+                    CastorIconButton {
+                        objectName: "btn_newtab_refresh"
+                        anchors.fill: parent
+                        accessibleName: "Refresh Discovered Agents"
+                        tooltipText: "刷新本机代理"
+                        iconName: "refresh"
+                        iconSize: Math.round(14 * Theme.uiScale)
+                        opacity: menu.catalogLoading ? 0.0 : 1.0
+                        enabled: !menu.catalogLoading
+                        onClicked: agentBridge.refreshAgentCatalog()
+                    }
+
+                    CastorRingSpinner {
+                        anchors.centerIn: parent
+                        visible: menu.catalogLoading
+                        running: menu.catalogLoading
+                        width: Math.round(13 * Theme.uiScale)
+                        height: Math.round(13 * Theme.uiScale)
                     }
                 }
             }
@@ -188,7 +232,7 @@ CastorPopup {
 
         CastorDivider { Layout.fillWidth: true; soft: true }
 
-        // Colored brand vendor agent rows
+        // Discovered local vendor agent rows
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: Math.round(6 * Theme.uiScale)
@@ -219,8 +263,8 @@ CastorPopup {
                         VectorIcon {
                             Layout.preferredWidth: Math.round(18 * Theme.uiScale)
                             Layout.preferredHeight: Math.round(18 * Theme.uiScale)
-                            name: agentRow.vendor.icon
-                            color: agentRow.vendor.color
+                            name: agentRow.modelData.icon.length > 0 ? agentRow.modelData.icon : agentRow.vendor.icon
+                            color: agentRow.modelData.preserveColor ? Theme.textPrimary : agentRow.vendor.color
                         }
 
                         Text {
@@ -268,7 +312,9 @@ CastorPopup {
                 Layout.fillWidth: true
                 Layout.margins: Math.round(12 * Theme.uiScale)
                 horizontalAlignment: Text.AlignHCenter
-                text: "没有匹配的代理"
+                text: (menu.catalogLoading && menu.agentEntries.length === 0)
+                      ? "正在扫描本机代理..."
+                      : "没有匹配的代理"
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.fontXs
                 color: Theme.textMuted

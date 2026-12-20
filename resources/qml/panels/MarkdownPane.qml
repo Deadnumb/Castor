@@ -10,6 +10,7 @@ Rectangle {
     property string paneId: ""
     property string filePath: ""
     property string zoomCategory: "markdown"
+    property var contextMenuHost: null
     property var docData: ({})
     color: Theme.centerBg
 
@@ -59,6 +60,24 @@ Rectangle {
         }
 
         ScrollBar.vertical: CastorScrollBar {}
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: function(eventPoint) {
+                if (!docPane.contextMenuHost) return
+                const localPt = docList.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                const path = docPane.filePath || ""
+                docPane.contextMenuHost.openContextMenu(docList, localPt.x, localPt.y, [
+                    { id: "md_reload", label: "重新加载文档", icon: "refresh", action: function() { docPane.reload() } },
+                    { id: "md_copy_path", label: "复制文件路径", icon: "copy", enabled: path.length > 0, action: function() { agentBridge.copyToClipboard(path) } },
+                    { separator: true },
+                    { id: "md_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { docPane.contextMenuHost.splitTabRight(docPane.paneId) } },
+                    { id: "md_split_down", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { docPane.contextMenuHost.splitTabDown(docPane.paneId) } },
+                    { separator: true },
+                    { id: "md_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { layoutStore.closeTab(docPane.paneId) } }
+                ])
+            }
+        }
 
         delegate: Item {
             id: blockRow

@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QString>
 #include <QVariantMap>
+#include <QVector>
 
 /**
  * Virtualized line-based document model backed by WinMmapFile, TreeSitterHighlighter,
@@ -63,6 +64,8 @@ public:
     Q_INVOKABLE void clearHighlightLine();
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void setLineText(int lineIndex, const QString &text);
+    Q_INVOKABLE int insertLineBreak(int lineIndex, int column);
+    Q_INVOKABLE int joinWithPreviousLine(int lineIndex);
     Q_INVOKABLE bool save(bool force = false);
     Q_INVOKABLE void setPalette(const QVariantMap &colors);
 
@@ -83,6 +86,9 @@ private:
     bool hasExternalModification(const QString &path) const;
     QString renderLineHtml(int lineIndex) const;
     QString rawLineText(int lineIndex) const;
+    int originalLineCount() const;
+    bool materializeLineBuffer();
+    void recomputeDirty();
     void setDirtyFlag(bool dirty);
     void setErrorMessage(const QString &message);
     void setExternalConflict(bool conflict);
@@ -92,7 +98,8 @@ private:
     QString m_errorMessage;
     QString m_watchedDir;
     bool m_dirty = false;
-    bool m_editable = false;
+    bool m_editable = true;
+    bool m_useLineBuffer = false;
     bool m_ignoreNextReload = false;
     bool m_hasHighlightTree = false;
     bool m_externalConflict = false;
@@ -109,6 +116,7 @@ private:
     castor::fs::WinDirWatcher m_watcher;
 
     QHash<int, QString> m_edits;
+    QVector<QString> m_lineBuffer;
     mutable QCache<int, QString> m_htmlCache;
     castor::text::SyntaxPalette m_palette;
 };

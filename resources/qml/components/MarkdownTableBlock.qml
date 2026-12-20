@@ -90,13 +90,14 @@ Rectangle {
 
                             Text {
                                 id: hdrCellText
+                                readonly property string rawHtml: String(modelData || "")
                                 x: tableCard.cellPadH
                                 y: tableCard.cellPadV
                                 width: Math.max(20, parent.width - tableCard.cellPadH * 2)
                                 wrapMode: Text.Wrap
-                                textFormat: Text.RichText
+                                textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? Text.RichText : Text.PlainText
                                 horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
-                                text: String(modelData || "")
+                                text: rawHtml
                                 font.family: Theme.uiFont
                                 font.pixelSize: tableCard.sf(Theme.fontSm)
                                 font.weight: Font.DemiBold
@@ -140,13 +141,14 @@ Rectangle {
 
                                 Text {
                                     id: bodyCellText
+                                    readonly property string rawHtml: String(modelData || "")
                                     x: tableCard.cellPadH
                                     y: tableCard.cellPadV
                                     width: Math.max(20, parent.width - tableCard.cellPadH * 2)
                                     wrapMode: Text.Wrap
-                                    textFormat: Text.RichText
+                                    textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? Text.RichText : Text.PlainText
                                     horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
-                                    text: String(modelData || "")
+                                    text: rawHtml
                                     font.family: Theme.uiFont
                                     font.pixelSize: tableCard.sf(Theme.fontSm)
                                     font.weight: Font.Normal

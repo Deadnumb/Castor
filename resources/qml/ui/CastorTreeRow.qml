@@ -17,6 +17,7 @@ Rectangle {
     property bool active: false
     property string accessibleName: label
     signal clicked()
+    signal contextMenuRequested(real mouseX, real mouseY)
 
     readonly property string effectiveStatus: {
         if (statusKind.length > 0 && statusKind !== "idle") return statusKind
@@ -93,8 +94,15 @@ Rectangle {
     MouseArea {
         id: ma
         anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.clicked()
+        onClicked: function(mouse) {
+            if (mouse.button === Qt.RightButton) {
+                root.contextMenuRequested(mouse.x, mouse.y)
+            } else {
+                root.clicked()
+            }
+        }
     }
 }

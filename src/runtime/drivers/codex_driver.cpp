@@ -81,12 +81,18 @@ void CodexDriver::setCustomCommand(std::string program, std::vector<std::string>
     m_customArgs = std::move(args);
 }
 
+void CodexDriver::setApprovalPolicy(std::string policy)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_approvalPolicy = std::move(policy);
+}
+
 std::string CodexDriver::elapsedMsLocked() const
 {
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - m_turnStartTime)
                         .count();
-    return std::to_string(std::max<std::int64_t>(0, ms)) + " ms";
+    return formatElapsedSeconds(std::max<std::int64_t>(0, ms));
 }
 
 void CodexDriver::queueTraceLocked(OutboundBatch &batch, std::string icon, std::string text)
@@ -144,6 +150,7 @@ void CodexDriver::resetSessionStateLocked(bool clearTurnTracking)
     m_pendingWorkingDir.clear();
     m_pendingResumeThreadId.clear();
     m_pendingReplies.clear();
+    m_toolStartTimes.clear();
     if (clearTurnTracking) {
         m_stoppedTurnIds.clear();
         m_stoppedTurnOrder.clear();
@@ -588,8 +595,32 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
 {
     if (msg.kind == IncomingKind::ReverseRequest) {
         flushCoalescedDeltaLocked(coalescedDelta, coalescedCount, batch);
-        queueTraceLocked(batch, "tools", "codex request: " + msg.method + " (safe decline)");
-        batch.lines.push_back(encodeReverseDeclineReply(msg.rawIdJson));
+        const bool autoApprove = (m_approvalPolicy == "never")
+            || (m_approvalPolicy == "auto-edit" && msg.method.find("fileChange") != std::string::npos);
+        queueTraceLocked(batch, "tools",
+                         "codex request: " + msg.method + (autoApprove ? " (auto-approved)" : " (safe decline)"));
+        batch.lines.push_back(autoApprove ? encodeReverseAcceptReply(msg.rawIdJson)
+                                          : encodeReverseDeclineReply(msg.rawIdJson));
+        return;
+    }
+
+    if (msg.kind == IncomingKind::ReasoningDelta) {
+        if (isIgnoredTurnIdLocked(msg.turnId) || msg.delta.empty()) return;
+        if (auto cb = onReasoningDelta) {
+            batch.events.push_back([cb = std::move(cb), text = msg.delta]() { cb(text); });
+        }
+        return;
+    }
+
+    if (msg.kind == IncomingKind::ToolOutputDelta) {
+        if (isIgnoredTurnIdLocked(msg.turnId) || msg.delta.empty() || msg.itemId.empty()) return;
+        if (auto cb = onToolCallUpdated) {
+            ToolCallEvent ev;
+            ev.id = msg.itemId;
+            ev.outputDelta = msg.delta;
+            ev.status = "running";
+            batch.events.push_back([cb = std::move(cb), ev = std::move(ev)]() { cb(ev); });
+        }
         return;
     }
 
@@ -649,9 +680,44 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
                 batch.events.push_back([cb = std::move(cb), text = msg.itemText]() { cb(text); });
             }
         }
-        if (msg.itemType == "commandExecution" || msg.itemType == "fileChange") {
-            const std::string summary = msg.itemCommand.empty() ? msg.itemType : msg.itemCommand;
-            queueTraceLocked(batch, "terminal", msg.itemType + ": " + truncateBytes(summary, 64));
+        if (msg.kind == IncomingKind::ItemCompleted && msg.itemType == "reasoning" && !msg.itemText.empty()) {
+            if (auto cb = onReasoningDelta) {
+                batch.events.push_back([cb = std::move(cb), text = msg.itemText]() { cb(text); });
+            }
+        }
+        if (msg.itemType == "commandExecution" || msg.itemType == "fileChange"
+            || msg.itemType == "mcpToolCall" || msg.itemType == "webSearch") {
+            const bool completed = (msg.kind == IncomingKind::ItemCompleted);
+            const std::string itemKey = msg.itemId.empty()
+                ? (msg.itemType + ":" + truncateBytes(msg.itemDetail, 40))
+                : msg.itemId;
+            ToolCallEvent ev;
+            ev.id = itemKey;
+            ev.kind = (msg.itemType == "commandExecution") ? "command"
+                : (msg.itemType == "fileChange") ? "file"
+                : (msg.itemType == "webSearch") ? "search" : "mcp";
+            ev.detail = !msg.itemDetail.empty() ? msg.itemDetail : msg.itemCommand;
+            ev.title = ev.detail.empty() ? msg.itemType : truncateBytes(ev.detail, 96);
+            ev.output = truncateBytes(msg.itemOutput, 16384);
+            ev.hasExitCode = msg.hasItemExitCode;
+            ev.exitCode = msg.itemExitCode;
+            if (!completed) {
+                m_toolStartTimes[itemKey] = std::chrono::steady_clock::now();
+                ev.status = "running";
+            } else {
+                const bool failed = (msg.itemStatus == "failed" || msg.itemStatus == "declined")
+                    || (msg.hasItemExitCode && msg.itemExitCode != 0);
+                ev.status = failed ? "failed" : "completed";
+                if (auto it = m_toolStartTimes.find(itemKey); it != m_toolStartTimes.end()) {
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - it->second).count();
+                    ev.durationText = formatElapsedSeconds(std::max<std::int64_t>(0, ms));
+                    m_toolStartTimes.erase(it);
+                }
+            }
+            if (auto cb = onToolCallUpdated) {
+                batch.events.push_back([cb = std::move(cb), ev = std::move(ev)]() { cb(ev); });
+            }
         }
         return;
     }

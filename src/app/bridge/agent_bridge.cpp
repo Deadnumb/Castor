@@ -1,6 +1,8 @@
 #include "agent_bridge.h"
 
+#include "app/bridge/agent_discovery.h"
 #include "app/bridge/desktop_session_adapter.h"
+#include "core/git/git_client.h"
 #include "core/protocol/protocol_v2.h"
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
@@ -11,10 +13,17 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPointer>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -52,6 +61,70 @@ struct AtomicFlagGuard {
     ~AtomicFlagGuard() { flag.store(false); }
 };
 
+constexpr int kDefaultContextLimitTokens = 200000;
+constexpr int kBaselineSystemOverheadTokens = 1600;
+
+QString normalizeApprovalPolicyValue(const QString &raw)
+{
+    const QString s = raw.trimmed().toLower();
+    if (s == QLatin1String("on-request")
+        || s == QLatin1String("auto-edit")
+        || s == QLatin1String("never")) {
+        return s;
+    }
+    return QString();
+}
+
+int estimateTextTokens(const QString &text)
+{
+    if (text.isEmpty()) return 0;
+    double asciiChars = 0.0;
+    double wideChars = 0.0;
+    for (const QChar ch : text) {
+        if (ch.unicode() <= 0x7F) {
+            asciiChars += 1.0;
+        } else {
+            wideChars += 1.0;
+        }
+    }
+    return static_cast<int>(std::ceil(asciiChars / 3.5 + wideChars / 1.5));
+}
+
+bool lookupCatalogModel(const QVariantList &catalog,
+                        const QString &providerId,
+                        const QString &modelId,
+                        QString *outLabel,
+                        QStringList *outEfforts,
+                        QString *outDefaultEffort,
+                        int *outContextWindow)
+{
+    for (const QVariant &pv : catalog) {
+        const QVariantMap prov = pv.toMap();
+        const QString pid = prov.value(QStringLiteral("id")).toString();
+        if (!providerId.isEmpty() && pid.compare(providerId, Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        const QVariantList models = prov.value(QStringLiteral("models")).toList();
+        for (const QVariant &mv : models) {
+            const QVariantMap mod = mv.toMap();
+            const QString mid = mod.value(QStringLiteral("id")).toString();
+            if (mid.compare(modelId, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            if (outLabel) *outLabel = mod.value(QStringLiteral("label")).toString();
+            if (outEfforts) *outEfforts = mod.value(QStringLiteral("efforts")).toStringList();
+            if (outDefaultEffort) *outDefaultEffort = mod.value(QStringLiteral("defaultEffort")).toString();
+            if (outContextWindow) {
+                bool ok = false;
+                const int cw = mod.value(QStringLiteral("contextWindow")).toInt(&ok);
+                *outContextWindow = (ok && cw > 0) ? cw : kDefaultContextLimitTokens;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
@@ -59,33 +132,56 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     , m_dataDir(dataDir)
     , m_projectStore(std::make_unique<ProjectStore>(dataDir))
     , m_sessionStore(std::make_unique<SessionStore>(dataDir))
+    , m_discovery(std::make_unique<AgentDiscovery>(dataDir))
     , m_runtime(std::make_unique<DesktopSessionAdapter>(m_projectStore.get(), m_sessionStore.get()))
 {
-    connect(m_projectStore.get(), &ProjectStore::workspaceChanged, this, &AgentBridge::workspaceChanged);
+    connect(m_projectStore.get(), &ProjectStore::workspaceChanged, this, [this]() {
+        m_runtime->setRenderContext(m_darkMode, m_projectStore->activeProjectPath());
+        emit workspaceChanged();
+    });
     connect(m_projectStore.get(), &ProjectStore::projectsChanged, this, &AgentBridge::projectsChanged);
     connect(m_projectStore.get(), &ProjectStore::projectFilesChanged, this, &AgentBridge::projectFilesChanged);
     connect(m_projectStore.get(), &ProjectStore::gitChanged, this, &AgentBridge::gitChanged);
 
+    connect(m_discovery.get(), &AgentDiscovery::catalogChanged, this, [this]() {
+        applyDefaultDiscoveredModelIfUnset();
+        recalculateContextUsage();
+        emit agentCatalogChanged();
+    });
+    connect(m_discovery.get(), &AgentDiscovery::loadingChanged, this, &AgentBridge::agentCatalogLoadingChanged);
+    connect(m_discovery.get(), &AgentDiscovery::approvalPolicyDetected, this, [this](const QString &policy) {
+        if (m_hasPersistedApprovalPolicy) return;
+        const QString norm = normalizeApprovalPolicyValue(policy);
+        if (!norm.isEmpty() && m_approvalPolicy != norm) {
+            m_approvalPolicy = norm;
+            emit approvalPolicyChanged();
+        }
+    });
+
     connect(m_runtime.get(), &DesktopSessionAdapter::modelChanged, this, [this]() {
         const QString sid = m_runtime->activeSessionId();
         if (!sid.isEmpty()) {
-            const QString hint = !m_runtime->activeModel().isEmpty()
-                ? m_runtime->activeModel()
-                : m_runtime->activeProvider();
+            const QString hint = !m_runtime->activeProvider().isEmpty()
+                ? m_runtime->activeProvider()
+                : m_runtime->activeModel();
             m_projectStore->setSessionVendor(sid, hint);
         }
+        recalculateContextUsage();
         emit modelChanged();
     });
-    connect(m_runtime.get(), &DesktopSessionAdapter::sessionChanged, this, &AgentBridge::sessionChanged);
+    connect(m_runtime.get(), &DesktopSessionAdapter::sessionChanged, this, [this]() {
+        recalculateContextUsage();
+        emit sessionChanged();
+    });
     connect(m_runtime.get(), &DesktopSessionAdapter::streamingChanged, this, [this]() {
         const bool nowStreaming = m_runtime->streaming();
         if (nowStreaming) {
             m_wasStreaming = true;
             m_lastStreamingSessionId = m_runtime->activeSessionId();
             if (!m_lastStreamingSessionId.isEmpty()) {
-                const QString hint = !m_runtime->activeModel().isEmpty()
-                    ? m_runtime->activeModel()
-                    : m_runtime->activeProvider();
+                const QString hint = !m_runtime->activeProvider().isEmpty()
+                    ? m_runtime->activeProvider()
+                    : m_runtime->activeModel();
                 m_projectStore->setSessionVendor(m_lastStreamingSessionId, hint);
                 m_projectStore->setSessionStatus(m_lastStreamingSessionId, QStringLiteral("running"));
             }
@@ -111,10 +207,35 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         }
         emit streamingChanged();
     });
-    connect(m_runtime.get(), &DesktopSessionAdapter::messagesChanged, this, &AgentBridge::messagesChanged);
+    m_contextRecalcTimer.setSingleShot(true);
+    m_contextRecalcTimer.setInterval(350);
+    connect(&m_contextRecalcTimer, &QTimer::timeout, this, &AgentBridge::recalculateContextUsage);
+
+    connect(m_runtime.get(), &DesktopSessionAdapter::messagesChanged, this, [this]() {
+        recalculateContextUsage();
+        emit messagesChanged();
+    });
+    connect(m_runtime.get(), &DesktopSessionAdapter::streamMetricsChanged, this, [this]() {
+        if (!m_contextRecalcTimer.isActive()) {
+            m_contextRecalcTimer.start();
+        }
+    });
+
+    loadAgentPrefs();
+    if (!m_hasPersistedApprovalPolicy) {
+        const QString detected = normalizeApprovalPolicyValue(m_discovery->detectedApprovalPolicy());
+        if (!detected.isEmpty()) {
+            m_approvalPolicy = detected;
+        }
+    }
+    m_runtime->setApprovalPolicy(m_approvalPolicy);
 
     m_projectStore->load();
+    m_runtime->setRenderContext(m_darkMode, m_projectStore->activeProjectPath());
     m_runtime->restoreActiveSession();
+    applyDefaultDiscoveredModelIfUnset();
+    recalculateContextUsage();
+    m_discovery->refreshAsync();
 }
 
 AgentBridge::~AgentBridge()
@@ -139,6 +260,28 @@ QString AgentBridge::activeProjectId() const { return m_projectStore->activeProj
 QString AgentBridge::activeModel() const { return m_runtime->activeModel(); }
 void AgentBridge::setActiveModel(const QString &model) { m_runtime->setActiveModel(model); }
 
+QString AgentBridge::activeModelDisplayName() const { return m_runtime->activeModelDisplayName(); }
+QString AgentBridge::activeEffort() const { return m_runtime->activeEffort(); }
+void AgentBridge::setActiveEffort(const QString &effort) { m_runtime->setActiveEffort(effort); }
+QStringList AgentBridge::activeModelEfforts() const { return m_runtime->activeModelEfforts(); }
+
+QVariantList AgentBridge::agentCatalog() const { return m_discovery->catalog(); }
+bool AgentBridge::agentCatalogLoading() const { return m_discovery->loading(); }
+
+void AgentBridge::setApprovalPolicy(const QString &policy)
+{
+    const QString norm = normalizeApprovalPolicyValue(policy);
+    if (norm.isEmpty()) return;
+    m_hasPersistedApprovalPolicy = true;
+    const bool changed = (m_approvalPolicy != norm);
+    m_approvalPolicy = norm;
+    m_runtime->setApprovalPolicy(m_approvalPolicy);
+    saveAgentPrefs();
+    if (changed) {
+        emit approvalPolicyChanged();
+    }
+}
+
 QString AgentBridge::activeProvider() const { return m_runtime->activeProvider(); }
 QString AgentBridge::activeSessionId() const { return m_runtime->activeSessionId(); }
 QString AgentBridge::activeSessionTitle() const { return m_runtime->activeSessionTitle(); }
@@ -148,12 +291,15 @@ void AgentBridge::setDarkMode(bool dark)
 {
     if (m_darkMode == dark) return;
     m_darkMode = dark;
+    m_runtime->setRenderContext(m_darkMode, m_projectStore->activeProjectPath());
     emit darkModeChanged();
 }
 
 bool AgentBridge::streaming() const { return m_runtime->streaming(); }
 QVariantList AgentBridge::projects() const { return m_projectStore->projects(); }
 QVariantList AgentBridge::messages() const { return m_runtime->messages(); }
+QAbstractListModel *AgentBridge::messageModel() const { return m_runtime->messageModel(); }
+QString AgentBridge::messageTextAt(int row) const { return m_runtime->messageTextAt(row); }
 QVariantList AgentBridge::projectFiles() const { return m_projectStore->projectFiles(); }
 QString AgentBridge::fileBrowserRelPath() const { return m_projectStore->fileBrowserRelPath(); }
 int AgentBridge::gitDirtyCount() const { return m_projectStore->gitDirtyCount(); }
@@ -169,9 +315,81 @@ void AgentBridge::setProjectAppearance(const QString &projectId, const QString &
 }
 void AgentBridge::selectProject(const QString &projectId) { m_projectStore->selectProject(projectId); }
 void AgentBridge::selectSession(const QString &sessionId) { m_runtime->selectSession(sessionId); }
-QString AgentBridge::startNewTask(const QString &projectId, const QString &provider)
+
+QVariantList AgentBridge::projectWorktrees(const QString &projectId) const
 {
-    const QString sid = m_runtime->startNewTask(projectId, provider);
+    return m_projectStore->projectWorktrees(projectId);
+}
+
+QString AgentBridge::projectPathForId(const QString &projectId) const
+{
+    const QString targetId = projectId.isEmpty() ? m_projectStore->activeProjectId() : projectId;
+    const QVariantList list = m_projectStore->projects();
+    for (const QVariant &pv : list) {
+        const QVariantMap proj = pv.toMap();
+        if (proj.value(QStringLiteral("id")).toString() == targetId) {
+            return proj.value(QStringLiteral("path")).toString();
+        }
+    }
+    return m_projectStore->activeProjectPath();
+}
+
+QString AgentBridge::resolveProjectWorkDir(const QString &projectId, const QString &worktreeName) const
+{
+    const QString targetId = projectId.isEmpty() ? m_projectStore->activeProjectId() : projectId;
+    const QString projPath = projectPathForId(targetId);
+    const QString cleanWt = worktreeName.trimmed();
+    if (projPath.isEmpty() || cleanWt.isEmpty()) {
+        return projPath;
+    }
+
+    const QVariantList entries = m_projectStore->projectWorktrees(targetId);
+    for (const QVariant &wv : entries) {
+        const QVariantMap wm = wv.toMap();
+        const QString wtName = wm.value(QStringLiteral("name")).toString();
+        const QString wtBranch = wm.value(QStringLiteral("branch")).toString();
+        const QString wtPath = wm.value(QStringLiteral("path")).toString();
+        if ((wtName.compare(cleanWt, Qt::CaseInsensitive) == 0
+             || wtBranch.compare(cleanWt, Qt::CaseInsensitive) == 0)
+            && !wtPath.isEmpty()
+            && QDir(wtPath).exists()) {
+            return wtPath;
+        }
+    }
+
+    QString outPath;
+    bool created = false;
+    const QString baseDir = QDir(m_projectStore->baseDataDir())
+        .filePath(QStringLiteral("worktrees/") + targetId);
+    const QString err = GitClient::ensureWorktree(projPath, cleanWt, baseDir, &outPath, &created);
+    if (err.isEmpty() && !outPath.isEmpty() && QDir(outPath).exists()) {
+        return outPath;
+    }
+    return projPath;
+}
+
+QString AgentBridge::startNewTask(const QString &projectId,
+                                  const QString &provider,
+                                  const QString &worktreeName)
+{
+    const QString targetId = projectId.isEmpty() ? m_projectStore->activeProjectId() : projectId;
+    QString effectiveWtName = worktreeName.trimmed();
+    QString effectiveWtPath;
+    if (!effectiveWtName.isEmpty() && !targetId.isEmpty()) {
+        const QString projPath = projectPathForId(targetId);
+        if (!projPath.isEmpty()) {
+            const QString baseDir = QDir(m_projectStore->baseDataDir())
+                .filePath(QStringLiteral("worktrees/") + targetId);
+            bool created = false;
+            const QString err = GitClient::ensureWorktree(
+                projPath, effectiveWtName, baseDir, &effectiveWtPath, &created);
+            if (!err.isEmpty()) {
+                effectiveWtPath.clear();
+            }
+        }
+    }
+
+    const QString sid = m_runtime->startNewTask(targetId, provider, effectiveWtName, effectiveWtPath);
     if (!sid.isEmpty()) {
         const QString hint = !provider.trimmed().isEmpty()
             ? provider
@@ -179,6 +397,152 @@ QString AgentBridge::startNewTask(const QString &projectId, const QString &provi
         m_projectStore->setSessionVendor(sid, hint);
     }
     return sid;
+}
+
+void AgentBridge::refreshAgentCatalog()
+{
+    m_discovery->refreshAsync();
+}
+
+void AgentBridge::selectModelConfig(const QString &providerId,
+                                    const QString &modelId,
+                                    const QString &modelLabel,
+                                    const QString &effort)
+{
+    const QVariantList catalog = m_discovery->catalog();
+    QString resolvedLabel = modelLabel;
+    QStringList efforts;
+    QString defaultEffort;
+    int contextWindow = kDefaultContextLimitTokens;
+    const bool found = lookupCatalogModel(
+        catalog, providerId, modelId, &resolvedLabel, &efforts, &defaultEffort, &contextWindow);
+    if (!found) {
+        if (resolvedLabel.isEmpty()) resolvedLabel = modelId;
+        efforts = {QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
+        defaultEffort = QStringLiteral("high");
+    }
+    const QString chosenEffort = effort.trimmed().isEmpty() ? defaultEffort : effort.trimmed();
+    m_runtime->applyModelConfig(providerId, modelId, resolvedLabel, chosenEffort, efforts, contextWindow);
+}
+
+QString AgentBridge::agentPrefsPath() const
+{
+    const QString base = m_dataDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : m_dataDir;
+    return QDir(base).filePath(QStringLiteral("agent-prefs.json"));
+}
+
+void AgentBridge::loadAgentPrefs()
+{
+    QFile f(agentPrefsPath());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return;
+    }
+    const QString policy = normalizeApprovalPolicyValue(
+        doc.object().value(QStringLiteral("approvalPolicy")).toString());
+    if (!policy.isEmpty()) {
+        m_approvalPolicy = policy;
+        m_hasPersistedApprovalPolicy = true;
+    }
+}
+
+void AgentBridge::saveAgentPrefs() const
+{
+    const QString path = agentPrefsPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return;
+    }
+    QJsonObject obj;
+    obj.insert(QStringLiteral("version"), 1);
+    obj.insert(QStringLiteral("approvalPolicy"), m_approvalPolicy);
+    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+    file.commit();
+}
+
+void AgentBridge::applyDefaultDiscoveredModelIfUnset()
+{
+    const QString curModel = m_runtime->activeModel().trimmed();
+    const bool isGenericDefault = curModel.isEmpty()
+        || curModel == QLatin1String("codex app-server")
+        || curModel == QLatin1String("claude code")
+        || curModel == QLatin1String("antigravity")
+        || curModel == QLatin1String("opencode")
+        || curModel == QLatin1String("cursor");
+    if (!isGenericDefault) {
+        return;
+    }
+
+    const QVariantList catalog = m_discovery->catalog();
+    if (catalog.isEmpty()) {
+        return;
+    }
+
+    QVariantMap targetProv;
+    const QString preferredProv = m_runtime->activeProvider();
+    for (const QVariant &pv : catalog) {
+        const QVariantMap pm = pv.toMap();
+        if (pm.value(QStringLiteral("id")).toString() == preferredProv) {
+            targetProv = pm;
+            break;
+        }
+    }
+    if (targetProv.isEmpty()) {
+        targetProv = catalog.first().toMap();
+    }
+
+    const QString provId = targetProv.value(QStringLiteral("id")).toString();
+    const QString modelId = targetProv.value(QStringLiteral("defaultModel")).toString();
+    const QString effort = targetProv.value(QStringLiteral("defaultEffort")).toString();
+    if (modelId.isEmpty()) {
+        return;
+    }
+
+    QString label = modelId;
+    QStringList efforts;
+    QString defaultEffort = effort;
+    int contextWindow = kDefaultContextLimitTokens;
+    lookupCatalogModel(catalog, provId, modelId, &label, &efforts, &defaultEffort, &contextWindow);
+    m_runtime->applyModelConfig(
+        provId,
+        modelId,
+        label,
+        effort.isEmpty() ? defaultEffort : effort,
+        efforts,
+        contextWindow);
+}
+
+void AgentBridge::recalculateContextUsage()
+{
+    const QVariantList msgs = m_runtime->messages();
+    int used = 0;
+    if (!msgs.isEmpty()) {
+        used = kBaselineSystemOverheadTokens;
+        for (const QVariant &mv : msgs) {
+            const QVariantMap mm = mv.toMap();
+            used += estimateTextTokens(mm.value(QStringLiteral("text")).toString());
+            used += estimateTextTokens(mm.value(QStringLiteral("codeBody")).toString());
+            used += estimateTextTokens(mm.value(QStringLiteral("toolName")).toString());
+        }
+    }
+
+    const int limit = qMax(1, m_runtime->activeContextLimitTokens());
+    const double ratio = std::clamp(static_cast<double>(used) / static_cast<double>(limit), 0.0, 1.0);
+    if (m_contextUsedTokens != used
+        || m_contextLimitTokens != limit
+        || std::abs(m_contextUsageRatio - ratio) > 1e-6) {
+        m_contextUsedTokens = used;
+        m_contextLimitTokens = limit;
+        m_contextUsageRatio = ratio;
+        emit contextUsageChanged();
+    }
 }
 void AgentBridge::setSessionStatus(const QString &sessionId, const QString &status)
 {
@@ -215,6 +579,10 @@ void AgentBridge::copyToClipboard(const QString &text) const
 
 void AgentBridge::sendUserMessage(const QString &prompt) { m_runtime->sendUserMessage(prompt); }
 void AgentBridge::stopStreaming() { m_runtime->stopStreaming(); }
+void AgentBridge::injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines)
+{
+    m_runtime->injectSyntheticStreamTurnForTesting(prompt, ndjsonLines);
+}
 
 bool AgentBridge::ensureRuntimeDaemon()
 {

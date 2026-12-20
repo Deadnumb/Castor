@@ -11,6 +11,8 @@ enum class IncomingKind {
     Response,
     ReverseRequest,
     AgentMessageDelta,
+    ReasoningDelta,
+    ToolOutputDelta,
     TurnStarted,
     ItemStarted,
     ItemCompleted,
@@ -28,9 +30,15 @@ struct IncomingMessage {
     std::string errorJson;
     std::string turnId;
     std::string delta;
+    std::string itemId;
     std::string itemType;
+    std::string itemStatus;
     std::string itemCommand;
+    std::string itemDetail;
     std::string itemText;
+    std::string itemOutput;
+    int itemExitCode = 0;
+    bool hasItemExitCode = false;
     std::string turnStatus;
     std::string errorMessage;
     bool willRetry = false;
@@ -55,5 +63,7 @@ std::string encodeThreadOpenRequest(int id, std::string_view cwd, std::string_vi
 std::string encodeTurnStartRequest(int id, std::string_view threadId, std::string_view text);
 std::string encodeTurnInterruptRequest(int id, std::string_view threadId, std::string_view turnId);
 std::string encodeReverseDeclineReply(std::string_view rawIdJson);
+std::string encodeReverseAcceptReply(std::string_view rawIdJson);
+std::string formatElapsedSeconds(std::int64_t ms);
 
 } // namespace castor::codex

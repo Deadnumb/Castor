@@ -28,6 +28,19 @@ class CodexDriver {
 public:
     using LineWriter = std::function<bool(std::string_view lineWithNewline)>;
 
+    struct ToolCallEvent {
+        std::string id;
+        std::string kind;   // "command" | "file" | "mcp" | "search" | "tool"
+        std::string title;
+        std::string detail;
+        std::string output;
+        std::string outputDelta;
+        std::string status; // "running" | "completed" | "failed"
+        std::string durationText;
+        int exitCode = 0;
+        bool hasExitCode = false;
+    };
+
     CodexDriver();
     explicit CodexDriver(LineWriter customWriter);
     ~CodexDriver();
@@ -42,6 +55,8 @@ public:
         onTraceUpdated;
     std::function<void(const std::string &threadId, const std::string &modelName)> onThreadOpened;
     std::function<void(const std::string &deltaText)> onDeltaReceived;
+    std::function<void(const std::string &reasoningDelta)> onReasoningDelta;
+    std::function<void(const ToolCallEvent &event)> onToolCallUpdated;
     std::function<void(const std::string &finalStatus, const std::string &errorDetail)>
         onTurnCompleted;
     std::function<void(const std::string &message)> onErrorOccurred;
@@ -53,6 +68,7 @@ public:
     std::string reportedModel() const;
 
     void setCustomCommand(std::string program, std::vector<std::string> args);
+    void setApprovalPolicy(std::string policy);
     bool ensureStarted(const std::string &workingDir);
     void sendPrompt(const std::string &workingDir,
                     const std::string &resumeThreadId,
@@ -114,6 +130,8 @@ private:
     std::string m_stdoutBuf;
     std::string m_stderrTail;
     std::unordered_map<int, ReplyHandler> m_pendingReplies;
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_toolStartTimes;
+    std::string m_approvalPolicy = "on-request";
     int m_nextId = 1;
 
     bool m_initialized = false;

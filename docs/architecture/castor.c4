@@ -1,0 +1,359 @@
+specification {
+  element person {
+    style {
+      shape person
+      color slate
+    }
+  }
+  element desktop {
+    style {
+      shape browser
+      color indigo
+    }
+  }
+  element runtime {
+    style {
+      shape component
+      color sky
+    }
+  }
+  element cli {
+    style {
+      shape rectangle
+      color green
+    }
+  }
+  element agent {
+    style {
+      shape component
+      color amber
+    }
+  }
+  element storage {
+    style {
+      shape storage
+      color slate
+    }
+  }
+  element module {
+    style {
+      shape rectangle
+      color indigo
+    }
+  }
+  element runtime_module {
+    style {
+      shape rectangle
+      color sky
+    }
+  }
+  element ipc {
+    style {
+      shape queue
+      color blue
+    }
+  }
+  element planned_system {
+    style {
+      shape browser
+      color muted
+      border dashed
+      opacity 85%
+    }
+  }
+  element planned_module {
+    style {
+      shape rectangle
+      color muted
+      border dashed
+      opacity 90%
+    }
+  }
+  element gpu_resource {
+    style {
+      shape storage
+      color amber
+      border dashed
+      opacity 90%
+    }
+  }
+
+  relationship ipc {
+    line solid
+    color blue
+  }
+  relationship planned {
+    line dashed
+    color muted
+  }
+  relationship gpu_zero_copy {
+    line solid
+    color amber
+  }
+
+  tag implemented
+  tag planned
+  tag gpu
+}
+
+model {
+  user = person '开发者' {
+    description '在桌面端同时管理多路 AI Agent 对话、原生终端和代码预览'
+  }
+
+  desktop_shell = desktop 'Castor Qt 6 桌面壳' {
+    #implemented
+    technology 'Qt 6 Quick / C++20 / D3D11'
+    description '原生桌面窗口（目标 castor）。负责画面渲染、递归分屏、GPU 终端和代码/Markdown 阅读；不直接托管 AI 子进程核心逻辑'
+    metadata {
+      target 'castor'
+      entry 'src/app/main.cpp'
+      bootstrap 'src/app/app_bootstrap.cpp'
+      ui 'resources/qml/Main.qml'
+    }
+
+    qml_ui = module 'QML 界面与递归分屏池' {
+      #implemented
+      technology 'Qt 6 Quick / QML'
+      description '通过递归二叉树 SplitNodeView 渲染标签组 TabGroupView 和可拖拽分割线；复用 resources/qml/ui 统一基础控件与矢量图标提供器'
+      metadata {
+        files 'resources/qml/Main.qml, resources/qml/panels/SplitNodeView.qml, resources/qml/panels/TabGroupView.qml, src/app/ui/icon_provider.h'
+      }
+    }
+
+    desktop_bridge = module '桌面桥接与会话适配' {
+      #implemented
+      technology 'QObject / C++20'
+      description '把后端线程回调安全转到界面主线程，维护当前会话状态、流式输出和本地项目列表同步'
+      metadata {
+        files 'src/app/bridge/agent_bridge.h, src/app/bridge/desktop_session_adapter.h'
+      }
+    }
+
+    gpu_terminal = module '2-Draw-Call GPU 终端' {
+      #implemented
+      #gpu
+      technology 'TerminalSGNode + libghostty-vt + ConPTY'
+      description '终端内容由 libghostty-vt 解析，字形写入共享图集 SharedGlyphAtlas（DirectWrite 光栅化）。每帧通常只需 1 次背景批次 + 1 次字形批次即可完成渲染'
+      metadata {
+        files 'src/app/terminal/terminal_sg_node.h, src/app/terminal/terminal_buffer.h, src/app/terminal/shared_glyph_atlas.h, src/platform/pty/conpty_process.h'
+      }
+    }
+
+    text_engine = module '文本与代码引擎' {
+      #implemented
+      technology 'md4c + tree-sitter'
+      description 'Markdown 由 md4c 拆成可渲染块给 QML 展示；代码高亮由 tree-sitter 配合静态编译的内置语法解析器（castor_ts_grammars）完成'
+      metadata {
+        files 'src/core/text/markdown_renderer.h, src/core/text/treesitter_highlighter.h, src/app/viewer/code_document_model.h'
+      }
+    }
+
+    window_rhi = module '窗口与渲染底座' {
+      #implemented
+      #gpu
+      technology 'Qt 6 QRhi / D3D11 / DWM Acrylic'
+      description '启动时锁定 Direct3D 11 与 8 位透明交换链，配合 Win32 无边框窗口、DWM 亚克力材质和系统托盘；负责真实工作集内存采样'
+      metadata {
+        files 'src/app/app_bootstrap.cpp, src/platform/desktop/window_host.h, src/platform/desktop/win_backdrop.cpp'
+      }
+    }
+
+    qrhi_compositor = planned_module 'Qt 6 QRhi 共享纹理合成节点' {
+      #planned
+      #gpu
+      technology 'Qt 6 QRhi / ID3D11Texture2D'
+      description '规划中的桌面壳接收端：直接打开浏览器子进程传来的显存共享句柄，在同一张 D3D11 画布里合成网页画面，全程不经过 CPU 搬运'
+    }
+
+    qml_ui -> desktop_bridge '绑定会话与流式消息'
+    qml_ui -> gpu_terminal '嵌入原生终端视图'
+    qml_ui -> text_engine '渲染 Markdown 与高亮代码'
+    qml_ui -> window_rhi '挂载到无边框 D3D11 窗口'
+    gpu_terminal -> window_rhi '提交场景图批次与字形纹理'
+    qrhi_compositor -[gpu_zero_copy]-> window_rhi '作为纹理节点参与每帧合成'
+  }
+
+  runtime_core = runtime 'castor-runtime 本地运行时' {
+    #implemented
+    technology 'C++20 / Standalone Asio / 零 Qt 依赖'
+    description '无界面后台守护进程（目标 castor-runtime）。独立于窗口存活，集中管理会话事件、终端流控、AI 驱动、Git 操作与子进程编排'
+    metadata {
+      target 'castor-runtime'
+      entry 'src/runtime/main.cpp'
+    }
+
+    asio_scheduler = runtime_module 'Asio 调度器' {
+      #implemented
+      technology 'Standalone Asio 协程 + 有界线程池'
+      description '主事件循环用协程处理异步网络与管道收发，阻塞型的磁盘写入或 Git 计算丢进 4 线程工作池（runBlocking），绝不卡住收发主线'
+      metadata {
+        files 'src/runtime/scheduler.h, src/runtime/scheduler.cpp'
+      }
+    }
+
+    ipc_contracts = ipc 'Protobuf 契约 IPC 管道' {
+      #implemented
+      technology 'Protocol v2 (CST2) + Protobuf Lite + Named Pipe'
+      description '对外提供本机命名管道，带能力令牌鉴权。控制面采用 contracts/castor/v1/*.proto（6 份契约，Lite Arena 零碎片解析），终端原始字节流直接走原生二进制帧'
+      metadata {
+        files 'src/runtime/ipc_server.h, src/core/protocol/protocol_v2.h, src/core/contracts/proto_wire.h, contracts/castor/v1/'
+      }
+    }
+
+    session_store = runtime_module '会话注册表与 glaze 持久化' {
+      #implemented
+      technology 'SessionRegistry + RuntimeStore + glaze (castor_json)'
+      description '为每个对话和终端维护单调递增序号（断线重连可回放），终端数据流按额度做背压流控；数据经 AsyncFileWriter 与平台文件层原子落盘，结构化 JSON 编解码隔离在 glaze 静态库'
+      metadata {
+        files 'src/runtime/session_registry.h, src/core/storage/runtime_store.h, src/core/storage/async_writer.h, src/core/json/storage_codec.cpp, src/platform/fs/'
+      }
+    }
+
+    agent_driver = runtime_module 'Agent 驱动层 (codex_driver)' {
+      #implemented
+      technology '纯 C++20 stdio JSON-RPC'
+      description '拉起并驱动本地 codex app-server，负责握手、会话创建/恢复、流式增量聚合和干净打断，不依赖任何 Qt 或系统私有头文件'
+      metadata {
+        files 'src/runtime/drivers/codex_driver.h, src/runtime/drivers/codex_protocol.cpp'
+      }
+    }
+
+    orchestrator = runtime_module '编排器与子进程托管' {
+      #implemented
+      technology 'Orchestrator + WinJobObject + OwnershipJournal'
+      description '限制最多 1 层子任务派发（防止失控套娃）并用限定令牌授权；所有衍生进程绑定 Win32 Job Object，退出时内核自动连坐清理，并记录启动时间戳防止误杀复用 PID'
+      metadata {
+        files 'src/runtime/orchestration/orchestrator.h, src/runtime/orchestration/child_worker_registry.h, src/platform/process/win_job_object.h'
+      }
+    }
+
+    git_service = runtime_module '内置 Git 服务' {
+      #implemented
+      technology 'libgit2 1.9.1'
+      description '进程内直接读取仓库状态、提交历史、分支和 worktree，不靠反复启动 git.exe 命令行'
+      metadata {
+        files 'src/core/git/libgit2_service.h'
+      }
+    }
+
+    ipc_contracts -> asio_scheduler '派发异步协程 RPC'
+    asio_scheduler -> session_store '调度会话事件与异步落盘'
+    asio_scheduler -> git_service '丢进工作池执行仓库查询'
+    asio_scheduler -> orchestrator '执行 orch.* 编排指令'
+    orchestrator -> session_store '绑定子任务会话与终端流'
+    orchestrator -> agent_driver '按任务拉起并流式驱动'
+  }
+
+  castor_cli = cli 'castor-cli 极轻命令行' {
+    #implemented
+    technology 'C++20 / CLI11 / Win Pipe Client'
+    description '不带界面、秒级启动的原生命令行工具（目标 castor-cli）。支持 spawn/send/wait/status/stop/kill 等编排子命令和运行状态查询，并可输出机器可读 JSON'
+    metadata {
+      target 'castor-cli'
+      entry 'src/cli/main.cpp'
+      pipe 'src/platform/ipc/win_pipe_client.cpp'
+    }
+  }
+
+  external_agents = agent '外部 AI Agent 进程' {
+    #implemented
+    technology 'Codex (codex app-server) / Claude Code'
+    description '用户本机运行的外部 AI 编码助手进程。既可由 Castor 拉起驱动，也可通过 castor-cli 调用编排接口'
+  }
+
+  local_storage = storage '本地文件系统与 Git 仓库' {
+    #implemented
+    technology '磁盘文件 / JSON 持久化 / .git'
+    description '存放项目源码、Git 仓库元数据、以及 %LOCALAPPDATA%/Castor 下的会话历史、实例清册与子进程归属日志'
+  }
+
+  browser_worker = planned_system '规划：懒启动 CEF 浏览器子进程' {
+    #planned
+    #gpu
+    technology 'castor-browser-worker / CEF OSR / D3D11'
+    description '仅在需要网页预览或自动化验收时按需启动，平时零内存占用；渲染画面通过显卡显存句柄直接共享给桌面壳，不占用主界面进程内存'
+
+    cef_process = planned_module 'castor-browser-worker 独立子进程' {
+      #planned
+      technology 'CEF 离屏渲染 (OSR) / 懒启动 + 空闲回收'
+      description '与主窗口完全进程隔离。平时不驻留；被标签页或 Agent 唤醒后才启动，所有网页标签关闭或空闲超时后自动销毁回收内存'
+    }
+
+    shared_texture = gpu_resource 'RTX 4060 显存共享纹理' {
+      #planned
+      #gpu
+      technology 'D3D11 Shared Handle (0 CPU 拷贝)'
+      description 'CEF 在独立进程内把网页画进一块 D3D11 显存纹理，只把轻量级共享句柄和同步信号传给桌面壳，画面字节完全不经过 CPU 内存复制'
+    }
+
+    cdp_bridge = planned_module 'CDP 自动调试闭环' {
+      #planned
+      technology 'Chrome DevTools Protocol (本地回环)'
+      description '向外部 AI Agent 暴露受控的调试端口，支持打开本地预览页、点击元素、读取控制台报错和截图对比，形成“改代码 → 浏览器自检”闭环'
+    }
+
+    cef_process -[gpu_zero_copy]-> shared_texture '直接写入离屏 GPU 纹理'
+    cef_process -[planned]-> cdp_bridge '暴露网页操控与状态查询'
+  }
+
+  // Top-level relationships
+  user -> desktop_shell '操作多路会话、分屏、终端与代码视图'
+  user -> castor_cli '执行脚本或命令行编排指令'
+  desktop_shell -[ipc]-> runtime_core '经本机命名管道收发 Protobuf 控制帧与终端字节流'
+  castor_cli -[ipc]-> runtime_core '经命名管道下发 orch.* / runtime.* 指令'
+  runtime_core -> external_agents '通过 stdio JSON-RPC 或托管子进程驱动'
+  external_agents -> castor_cli '在工作流中发起子任务派发与等待'
+  runtime_core -> local_storage '异步写入会话数据，进程内读取 Git'
+  desktop_shell -> local_storage '直接读取代码、Markdown 与项目配置'
+
+  // Planned browser integration relationships
+  desktop_shell -[planned]-> browser_worker '按需唤醒并接收显存共享纹理'
+  external_agents -[planned]-> browser_worker '通过 CDP 自动操控与截图验收'
+
+  // Cross-boundary drill-down relationships
+  desktop_shell.desktop_bridge -[ipc]-> runtime_core.ipc_contracts '订阅会话事件与控制 RPC'
+  desktop_shell.gpu_terminal -[ipc]-> runtime_core.ipc_contracts '复用同一管道传输终端字节流'
+  runtime_core.agent_driver -> external_agents 'stdio JSON-RPC 握手与流式交互'
+  runtime_core.git_service -> local_storage 'libgit2 直接读写仓库状态'
+  runtime_core.session_store -> local_storage 'AsyncFileWriter 原子落盘 JSON'
+  runtime_core.orchestrator -> local_storage '记录子进程 PID 与启动时间日志'
+  castor_cli -[ipc]-> runtime_core.ipc_contracts '携带令牌连接命名管道'
+  browser_worker.shared_texture -[gpu_zero_copy]-> desktop_shell.qrhi_compositor '传递 D3D11 共享句柄，0 CPU 拷贝合成'
+  external_agents -[planned]-> browser_worker.cdp_bridge '下发导航、交互与截图断言'
+}
+
+views {
+  view index {
+    title 'Castor 全景架构图'
+    description '点击「Castor Qt 6 桌面壳」、「castor-runtime 本地运行时」或「规划：懒启动 CEF 浏览器子进程」可下钻查看内部解剖图。虚线框表示规划中能力。'
+    include *
+  }
+
+  view desktop_shell of desktop_shell {
+    title '桌面壳内部解剖（Qt 6 Quick）'
+    description '展示 QML 递归分屏池、2-Draw-Call GPU 终端、md4c/tree-sitter 文本引擎与 D3D11 渲染底座的真实分工。'
+    include *
+    include runtime_core.ipc_contracts
+    include browser_worker.shared_texture
+  }
+
+  view runtime_core of runtime_core {
+    title '本地运行时内部（castor-runtime）'
+    description '零 Qt 依赖的后台守护进程：Asio 协程调度、Protobuf 契约 IPC 管道、会话持久化、Agent 驱动与 Job Object 托管。'
+    include *
+    include desktop_shell
+    include castor_cli
+    include external_agents
+    include local_storage
+  }
+
+  view browser_gpu of browser_worker {
+    title '规划：懒启动 CEF 显存零拷贝'
+    description '虚线规划视图：平时不驻留内存，按需拉起独立浏览器进程，借由 D3D11 Shared Handle 在 RTX 4060 显存内零拷贝合成进 Qt 6 画面，并向 AI Agent 开放 CDP 调试闭环。'
+    include *
+    include desktop_shell.qrhi_compositor
+    include desktop_shell.window_rhi
+    include external_agents
+  }
+}

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QFont>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -16,6 +18,7 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(QString terminalTheme READ terminalTheme WRITE setTerminalTheme NOTIFY terminalThemeChanged)
     Q_PROPERTY(QString uiFont READ uiFont WRITE setUiFont NOTIFY uiFontChanged)
     Q_PROPERTY(QString resolvedUiFont READ resolvedUiFont NOTIFY uiFontChanged)
+    Q_PROPERTY(QString resolvedCodeFont READ resolvedCodeFont CONSTANT)
     Q_PROPERTY(QStringList availableUiFonts READ availableUiFonts CONSTANT)
     Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(double terminalScale READ terminalScale WRITE setTerminalScale NOTIFY categoryScalesChanged)
@@ -35,6 +38,7 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(QString activeTabId READ activeTabId NOTIFY layoutChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY layoutChanged)
     Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
+    Q_PROPERTY(int dirtyRevision READ dirtyRevision NOTIFY dirtyTabsChanged)
 
 public:
     explicit WorkspaceLayoutStore(const QString &dataDir = QString(), QObject *parent = nullptr);
@@ -49,6 +53,8 @@ public:
     QString uiFont() const { return m_uiFont; }
     void setUiFont(const QString &font);
     QString resolvedUiFont() const;
+    QString resolvedCodeFont() const { return m_defaultCodeFont; }
+    Q_INVOKABLE QFont codeEditorFont(int pixelSize) const;
     QStringList availableUiFonts() const { return m_availableUiFonts; }
 
     double uiScale() const { return m_uiScale; }
@@ -88,6 +94,10 @@ public:
     QString activeTabId() const;
     int groupCount() const;
     int layoutRevision() const { return m_layoutRevision; }
+    int dirtyRevision() const { return m_dirtyRevision; }
+    Q_INVOKABLE void setTabDirty(const QString &tabId, bool dirty);
+    Q_INVOKABLE bool isTabDirty(const QString &tabId) const;
+    Q_INVOKABLE QStringList dirtyTabIds() const;
 
     Q_INVOKABLE void cycleSkin();
     Q_INVOKABLE void zoomIn();
@@ -128,6 +138,7 @@ signals:
     void sidebarChanged();
     void allTabsChanged();
     void layoutChanged();
+    void dirtyTabsChanged();
 
 private:
     QString storagePath() const;
@@ -155,6 +166,7 @@ private:
     QString m_terminalTheme = QStringLiteral("dark");
     QString m_uiFont;
     QString m_defaultUiFont;
+    QString m_defaultCodeFont;
     QStringList m_availableUiFonts;
     double m_uiScale = 1.0;
     double m_terminalScale = 1.0;
@@ -173,4 +185,6 @@ private:
     QString m_activeGroupId = QStringLiteral("grp-1");
     int m_nextId = 20;
     int m_layoutRevision = 1;
+    QSet<QString> m_dirtyTabs;
+    int m_dirtyRevision = 0;
 };

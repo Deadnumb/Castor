@@ -13,6 +13,7 @@ Rectangle {
     clip: true
 
     property int targetWidth: Theme.rightSidebarWidth
+    property var contextMenuHost: null
     property string activeView: "files" // "files" | "git"
     property bool filesExpanded: true
     property bool changesExpanded: true
@@ -222,6 +223,7 @@ Rectangle {
                 ScrollBar.vertical: CastorScrollBar {}
 
                 delegate: CastorTreeRow {
+                    id: fileRow
                     required property var modelData
                     objectName: "file_" + modelData.name
                     width: fileList.width - Math.round(12 * Theme.uiScale)
@@ -233,6 +235,36 @@ Rectangle {
                             agentBridge.browseProjectSubdir(modelData.relPath)
                         } else {
                             rightBar.fileActivated(modelData.name, modelData.path)
+                        }
+                    }
+                    onContextMenuRequested: function(mx, my) {
+                        if (!rightBar.contextMenuHost) return
+                        const isDir = Boolean(fileRow.modelData.isDir)
+                        const fName = fileRow.modelData.name || ""
+                        const fPath = fileRow.modelData.path || ""
+                        const relPath = fileRow.modelData.relPath || fName
+                        if (isDir) {
+                            rightBar.contextMenuHost.openContextMenu(fileRow, mx, my, [
+                                { id: "dir_enter", label: "进入文件夹", icon: "projects", action: function() { agentBridge.browseProjectSubdir(relPath) } },
+                                { id: "dir_open_term", label: "在此目录打开终端", icon: "terminal", enabled: fPath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", fPath) } },
+                                { separator: true },
+                                { id: "dir_copy_path", label: "复制路径", icon: "copy", enabled: fPath.length > 0, action: function() { agentBridge.copyToClipboard(fPath) } },
+                                { id: "dir_refresh", label: "刷新文件列表", icon: "refresh", action: function() { agentBridge.refreshProjectFiles() } }
+                            ])
+                        } else {
+                            rightBar.contextMenuHost.openContextMenu(fileRow, mx, my, [
+                                { id: "file_open", label: "打开文件", icon: "code", action: function() { rightBar.fileActivated(fName, fPath) } },
+                                { id: "file_split_right", label: "在右侧分屏打开", icon: "splitV", action: function() {
+                                    const tid = layoutStore.openTab("file", fName, fPath, "", agentBridge.workspacePath)
+                                    const gid = layoutStore.groupIdForTab(tid)
+                                    if (gid) layoutStore.moveOrSplitTab(tid, gid, "right")
+                                } },
+                                { separator: true },
+                                { id: "file_copy_abs", label: "复制绝对路径", icon: "copy", enabled: fPath.length > 0, action: function() { agentBridge.copyToClipboard(fPath) } },
+                                { id: "file_copy_rel", label: "复制相对路径", icon: "doc", enabled: relPath.length > 0, action: function() { agentBridge.copyToClipboard(relPath) } },
+                                { separator: true },
+                                { id: "file_refresh", label: "刷新文件列表", icon: "refresh", action: function() { agentBridge.refreshProjectFiles() } }
+                            ])
                         }
                     }
                 }
@@ -419,9 +451,24 @@ Rectangle {
                             MouseArea {
                                 id: changeRowMa
                                 anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
+                                onClicked: function(mouse) {
+                                    if (mouse.button === Qt.RightButton) {
+                                        if (!rightBar.contextMenuHost) return
+                                        const rel = modelData.path || ""
+                                        const abs = (agentBridge.workspacePath.length > 0 && rel.length > 0)
+                                                    ? (agentBridge.workspacePath + "/" + rel) : ""
+                                        const canOpen = modelData.status !== "D" && abs.length > 0 && !rel.endsWith("/")
+                                        rightBar.contextMenuHost.openContextMenu(changeRowMa, mouse.x, mouse.y, [
+                                            { id: "git_open_file", label: "打开文件", icon: "code", enabled: canOpen, action: function() { rightBar.fileActivated(modelData.name, abs) } },
+                                            { id: "git_copy_rel", label: "复制相对路径", icon: "copy", enabled: rel.length > 0, action: function() { agentBridge.copyToClipboard(rel) } },
+                                            { separator: true },
+                                            { id: "git_refresh_ctx", label: "刷新 Git 状态", icon: "refresh", action: function() { agentBridge.refreshGitStatus() } }
+                                        ])
+                                        return
+                                    }
                                     if (modelData.status !== "D" && agentBridge.workspacePath.length > 0) {
                                         if (modelData.path && modelData.path.endsWith("/")) {
                                             agentBridge.browseProjectSubdir(modelData.path.slice(0, -1))
@@ -491,11 +538,27 @@ Rectangle {
                     ScrollBar.vertical: CastorScrollBar {}
 
                     delegate: Item {
+                        id: commitRow
                         required property var modelData
                         required property int index
                         objectName: "git_commit_" + index
                         width: gitGraphList.width
                         height: Math.round(28 * Theme.uiScale)
+
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: function(eventPoint) {
+                                if (!rightBar.contextMenuHost) return
+                                const sha = commitRow.modelData.hash || commitRow.modelData.shortHash || ""
+                                const subj = commitRow.modelData.subject || ""
+                                rightBar.contextMenuHost.openContextMenu(commitRow, eventPoint.position.x, eventPoint.position.y, [
+                                    { id: "commit_copy_sha", label: "复制提交哈希", icon: "copy", enabled: sha.length > 0, action: function() { agentBridge.copyToClipboard(sha) } },
+                                    { id: "commit_copy_msg", label: "复制提交说明", icon: "doc", enabled: subj.length > 0, action: function() { agentBridge.copyToClipboard(subj) } },
+                                    { separator: true },
+                                    { id: "commit_refresh", label: "刷新提交图", icon: "refresh", action: function() { agentBridge.refreshGitStatus() } }
+                                ])
+                            }
+                        }
 
                         RowLayout {
                             anchors.fill: parent

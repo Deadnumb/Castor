@@ -1,0 +1,118 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QString>
+#include <QVariantList>
+#include <QVariantMap>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+/**
+ * Append-only list model for committed Markdown blocks within a single chat row.
+ * Emits rowsInserted on commit so mounted tables and code blocks stay alive
+ * without teardown when subsequent blocks finish streaming.
+ */
+class MarkdownBlockModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    enum Roles {
+        BlockDataRole = Qt::UserRole + 1,
+    };
+
+    explicit MarkdownBlockModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    int count() const { return static_cast<int>(m_blocks.size()); }
+    void appendBlocks(const QVariantList &blocks);
+    void resetBlocks(const QVariantList &blocks);
+    void clear();
+
+signals:
+    void countChanged();
+
+private:
+    QVariantList m_blocks;
+};
+
+/**
+ * Incremental QAbstractListModel backing the desktop chat transcript.
+ *
+ * Historical messages and completed top-level Markdown blocks of the active
+ * streaming message stay frozen in memory; streaming deltas only re-parse the
+ * tiny trailing unfinished block so high-throughput streams never stall the GUI.
+ */
+class ChatMessageModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    enum Roles {
+        RoleType = Qt::UserRole + 1,
+        KindRole,
+        TextRole,
+        TraceIconRole,
+        TraceTextRole,
+        TraceDurationRole,
+        ToolCallsRole,
+        CommittedModelRole,
+        TailBlocksRole,
+        StreamingRole,
+    };
+
+    explicit ChatMessageModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    int count() const { return static_cast<int>(m_entries.size()); }
+
+    void setRenderContext(bool darkMode, const QString &baseDir);
+    void clear();
+    void resetFromMessages(const QVariantList &messages);
+    int appendMessage(const QVariantMap &msg, bool streaming = false);
+    void removeLastMessage();
+
+    // Incremental updates targeting the active streaming assistant row (last row).
+    void appendAssistantDelta(const QString &delta, bool allowHeavyTailParse);
+    void appendReasoningDelta(const QString &delta);
+    void updateTrace(const QString &icon, const QString &text, const QString &durationText);
+    void updateLiveDuration(const QString &durationText);
+    void upsertToolCall(const QVariantMap &toolCall);
+    void finalizeStreamingRow(const QVariantMap &finalFields);
+
+    QVariantList toVariantList() const;
+    QVariantMap messageAt(int row) const;
+
+    static QString formatDurationSeconds(std::int64_t ms);
+    static QString normalizeDurationLabel(const QString &raw);
+    static int findSafeCommitBoundary(const QString &markdown, int fromOffset);
+
+signals:
+    void countChanged();
+
+private:
+    struct Entry {
+        QVariantMap raw;
+        std::unique_ptr<MarkdownBlockModel> committedModel;
+        QVariantList tailBlocks;
+        int committedOffset = 0;
+        bool streaming = false;
+        bool blocksReady = false;
+    };
+
+    MarkdownBlockModel *ensureCommittedModel(Entry &entry) const;
+    void ensureBlocksParsed(Entry &entry) const;
+    void refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse);
+    void rebuildAllParsedBlocks();
+
+    std::vector<Entry> m_entries;
+    bool m_darkMode = false;
+    QString m_baseDir;
+};

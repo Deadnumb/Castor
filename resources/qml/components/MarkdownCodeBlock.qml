@@ -11,6 +11,7 @@ Rectangle {
     property var block: null
     property real categoryScale: 1.0
     property bool copied: false
+    readonly property font codeFont: layoutStore.codeEditorFont(codeCard.sf(Theme.fontCode))
 
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
@@ -47,7 +48,7 @@ Rectangle {
 
                 Text {
                     text: (codeCard.block && codeCard.block.language) || "text"
-                    font.family: Theme.monoFont
+                    font.family: Theme.codeFont
                     font.pixelSize: codeCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.textMuted
@@ -94,8 +95,7 @@ Rectangle {
                 wrapMode: TextEdit.NoWrap
                 textFormat: TextEdit.RichText
                 text: "<pre style=\"margin:0;white-space:pre;line-height:150%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
-                font.family: Theme.monoFont
-                font.pixelSize: codeCard.sf(Theme.fontCode)
+                font: codeCard.codeFont
                 color: Theme.codeText
                 selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.codeText

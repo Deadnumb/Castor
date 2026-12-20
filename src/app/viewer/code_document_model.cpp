@@ -112,6 +112,8 @@ bool CodeDocumentModel::openFile(const QString &path)
         m_highlighter.clear();
         m_editHighlighter.clear();
         m_edits.clear();
+        m_lineBuffer.clear();
+        m_useLineBuffer = false;
         m_htmlCache.clear();
         m_filePath.clear();
         m_languageId.clear();
@@ -124,6 +126,7 @@ bool CodeDocumentModel::openFile(const QString &path)
         m_loadedFileSize = -1;
         setErrorMessage(QString());
         setExternalConflict(false);
+        setEditable(true);
         setDirtyFlag(false);
         endResetModel();
         emit fileChanged();
@@ -166,6 +169,8 @@ bool CodeDocumentModel::loadInternal(const QString &path, bool restartWatcher)
     beginResetModel();
     m_htmlCache.clear();
     m_edits.clear();
+    m_lineBuffer.clear();
+    m_useLineBuffer = false;
     m_hasHighlightTree = false;
     m_highlighter.clear();
     m_cachedLineCount = 0;
@@ -187,6 +192,7 @@ bool CodeDocumentModel::loadInternal(const QString &path, bool restartWatcher)
         m_loadedFileSize = -1;
         setErrorMessage(QString::fromStdString(err));
         setExternalConflict(false);
+        setEditable(false);
         setDirtyFlag(false);
         endResetModel();
         emit fileChanged();
@@ -208,6 +214,7 @@ bool CodeDocumentModel::loadInternal(const QString &path, bool restartWatcher)
     reparseIfEligible();
     setErrorMessage(QString());
     setExternalConflict(false);
+    setEditable(!m_mmap.isBinary());
     setDirtyFlag(false);
     endResetModel();
 
@@ -356,7 +363,27 @@ void CodeDocumentModel::setLineText(int lineIndex, const QString &text)
     QString sanitized = text;
     sanitized.remove(QLatin1Char('\r'));
     sanitized.remove(QLatin1Char('\n'));
-    m_edits.insert(lineIndex, sanitized);
+
+    if (m_useLineBuffer) {
+        if (grows) {
+            m_lineBuffer.resize(lineIndex + 1);
+        }
+        m_lineBuffer[lineIndex] = sanitized;
+    } else {
+        const int origCount = originalLineCount();
+        if (lineIndex < origCount) {
+            const std::string_view origView = m_mmap.lineView(static_cast<std::size_t>(lineIndex));
+            const QString origText = QString::fromUtf8(origView.data(), static_cast<int>(origView.size()));
+            if (sanitized == origText) {
+                m_edits.remove(lineIndex);
+            } else {
+                m_edits.insert(lineIndex, sanitized);
+            }
+        } else {
+            m_edits.insert(lineIndex, sanitized);
+        }
+    }
+
     m_htmlCache.remove(lineIndex);
     if (grows) {
         m_cachedLineCount = lineIndex + 1;
@@ -366,7 +393,62 @@ void CodeDocumentModel::setLineText(int lineIndex, const QString &text)
         const QModelIndex idx = index(lineIndex, 0);
         emit dataChanged(idx, idx, {RawTextRole, HighlightedHtmlRole});
     }
-    setDirtyFlag(true);
+    recomputeDirty();
+}
+
+int CodeDocumentModel::insertLineBreak(int lineIndex, int column)
+{
+    if (!m_editable || m_mmap.isBinary() || !m_mmap.isOpen() || lineIndex < 0 || lineIndex >= m_cachedLineCount) {
+        return -1;
+    }
+    if (!materializeLineBuffer()) {
+        return -1;
+    }
+    const QString current = m_lineBuffer.at(lineIndex);
+    const int splitCol = std::clamp(column, 0, static_cast<int>(current.size()));
+    const QString left = current.left(splitCol);
+    const QString right = current.mid(splitCol);
+
+    m_lineBuffer[lineIndex] = left;
+    m_htmlCache.clear();
+    const QModelIndex curIdx = index(lineIndex, 0);
+    emit dataChanged(curIdx, curIdx, {RawTextRole, HighlightedHtmlRole});
+
+    beginInsertRows(QModelIndex(), lineIndex + 1, lineIndex + 1);
+    m_lineBuffer.insert(lineIndex + 1, right);
+    m_cachedLineCount = static_cast<int>(m_lineBuffer.size());
+    endInsertRows();
+
+    emit fileChanged();
+    recomputeDirty();
+    return lineIndex + 1;
+}
+
+int CodeDocumentModel::joinWithPreviousLine(int lineIndex)
+{
+    if (!m_editable || m_mmap.isBinary() || !m_mmap.isOpen() || lineIndex <= 0 || lineIndex >= m_cachedLineCount) {
+        return -1;
+    }
+    if (!materializeLineBuffer()) {
+        return -1;
+    }
+    const int prevIndex = lineIndex - 1;
+    const int joinColumn = static_cast<int>(m_lineBuffer.at(prevIndex).size());
+    const QString merged = m_lineBuffer.at(prevIndex) + m_lineBuffer.at(lineIndex);
+
+    m_htmlCache.clear();
+    beginRemoveRows(QModelIndex(), lineIndex, lineIndex);
+    m_lineBuffer.removeAt(lineIndex);
+    m_cachedLineCount = static_cast<int>(m_lineBuffer.size());
+    endRemoveRows();
+
+    m_lineBuffer[prevIndex] = merged;
+    const QModelIndex prevIdx = index(prevIndex, 0);
+    emit dataChanged(prevIdx, prevIdx, {RawTextRole, HighlightedHtmlRole});
+
+    emit fileChanged();
+    recomputeDirty();
+    return joinColumn;
 }
 
 bool CodeDocumentModel::save(bool force)
@@ -447,6 +529,12 @@ void CodeDocumentModel::setPalette(const QVariantMap &colors)
 
 QString CodeDocumentModel::rawLineText(int lineIndex) const
 {
+    if (m_useLineBuffer) {
+        if (lineIndex >= 0 && lineIndex < m_lineBuffer.size()) {
+            return m_lineBuffer.at(lineIndex);
+        }
+        return QString();
+    }
     const auto it = m_edits.constFind(lineIndex);
     if (it != m_edits.constEnd()) {
         return it.value();
@@ -455,12 +543,59 @@ QString CodeDocumentModel::rawLineText(int lineIndex) const
     return QString::fromUtf8(sv.data(), static_cast<int>(sv.size()));
 }
 
+int CodeDocumentModel::originalLineCount() const
+{
+    if (!m_mmap.isOpen() || m_mmap.isBinary()) {
+        return 0;
+    }
+    return static_cast<int>(std::min<std::size_t>(
+        m_mmap.lineCount(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+}
+
+bool CodeDocumentModel::materializeLineBuffer()
+{
+    if (m_useLineBuffer) {
+        return true;
+    }
+    if (m_mmap.sizeBytes() > kMaxFullParseBytes) {
+        return false;
+    }
+    m_lineBuffer.clear();
+    m_lineBuffer.reserve(m_cachedLineCount);
+    for (int i = 0; i < m_cachedLineCount; ++i) {
+        m_lineBuffer.append(rawLineText(i));
+    }
+    m_edits.clear();
+    m_useLineBuffer = true;
+    return true;
+}
+
+void CodeDocumentModel::recomputeDirty()
+{
+    const int origCount = originalLineCount();
+    if (!m_useLineBuffer) {
+        setDirtyFlag(!m_edits.isEmpty() || m_cachedLineCount != origCount);
+        return;
+    }
+    if (m_cachedLineCount != origCount) {
+        setDirtyFlag(true);
+        return;
+    }
+    for (int i = 0; i < origCount; ++i) {
+        const std::string_view origView = m_mmap.lineView(static_cast<std::size_t>(i));
+        if (m_lineBuffer.at(i) != QString::fromUtf8(origView.data(), static_cast<int>(origView.size()))) {
+            setDirtyFlag(true);
+            return;
+        }
+    }
+    setDirtyFlag(false);
+}
+
 QString CodeDocumentModel::renderLineHtml(int lineIndex) const
 {
     static constexpr castor::text::SyntaxHtmlOptions kLineOpts{true, true};
-    const auto editIt = m_edits.constFind(lineIndex);
-    if (editIt != m_edits.constEnd()) {
-        const QByteArray utf8 = editIt.value().toUtf8();
+    auto highlightDynamicLine = [this](const QString &text) -> QString {
+        const QByteArray utf8 = text.toUtf8();
         const std::string_view line(utf8.constData(), static_cast<std::size_t>(utf8.size()));
         if (line.empty()) {
             return QString();
@@ -472,6 +607,14 @@ QString CodeDocumentModel::renderLineHtml(int lineIndex) const
         }
         return castor::text::formatHighlightedLineHtml(
             line, m_editHighlighter.highlightLine(0, line.size()), m_palette, kLineOpts);
+    };
+
+    if (m_useLineBuffer) {
+        return highlightDynamicLine(rawLineText(lineIndex));
+    }
+    const auto editIt = m_edits.constFind(lineIndex);
+    if (editIt != m_edits.constEnd()) {
+        return highlightDynamicLine(editIt.value());
     }
 
     const std::string_view line = m_mmap.lineView(static_cast<std::size_t>(lineIndex));

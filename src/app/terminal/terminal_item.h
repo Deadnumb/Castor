@@ -113,6 +113,7 @@ signals:
     void colorsChanged();
     void scrollOffsetChanged();
     void processExited(int exitCode);
+    void contextMenuRequested(qreal mouseX, qreal mouseY, bool hasSelection);
 
 protected:
     void componentComplete() override;

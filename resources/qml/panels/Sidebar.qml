@@ -15,6 +15,7 @@ Rectangle {
 
     property int targetWidth: Theme.sidebarWidth
     property var themeRevealHost: null
+    property var contextMenuHost: null
     property bool showPrefsPopup: false
     property string activeActivity: "sessions" // "sessions" | "search" | "automations"
     property string searchQuery: ""
@@ -26,6 +27,7 @@ Rectangle {
 
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
+    signal requestCreateWorkspace()
     signal requestNewSession(string projectId)
 
     function isProjectCollapsed(projectId) {
@@ -202,7 +204,7 @@ Rectangle {
                     iconSize: Math.round(16 * Theme.uiScale)
                     implicitWidth: Math.round(36 * Theme.uiScale)
                     implicitHeight: Math.round(32 * Theme.uiScale)
-                    onClicked: sidebar.requestNewSession("")
+                    onClicked: sidebar.requestCreateWorkspace()
                 }
 
                 Item { Layout.fillWidth: true }
@@ -271,7 +273,7 @@ Rectangle {
                     width: parent.width - Math.round(12 * Theme.uiScale)
                     spacing: Math.round(6 * Theme.uiScale)
 
-                    // Collapsible "项目" section header with '+' to open a project folder
+                    // Collapsible "项目" section header with '+' to create a workspace
                     CastorSectionHeader {
                         toggleObjectName: "section_projects"
                         accessibleName: "Toggle Projects Section"
@@ -289,13 +291,13 @@ Rectangle {
 
                         CastorIconButton {
                             objectName: "btn_add_project"
-                            accessibleName: "Add Project Folder"
-                            tooltipText: "添加本地项目文件夹"
+                            accessibleName: "Create Workspace"
+                            tooltipText: "创建工作区"
                             iconName: "plus"
                             iconSize: Math.round(12 * Theme.uiScale)
                             implicitWidth: Math.round(22 * Theme.uiScale)
                             implicitHeight: Math.round(22 * Theme.uiScale)
-                            onClicked: sidebar.openFolderRequested()
+                            onClicked: sidebar.requestCreateWorkspace()
                         }
                     }
 
@@ -394,7 +396,7 @@ Rectangle {
                                         CastorIconButton {
                                             objectName: "btn_new_sess_" + projGroup.modelData.id
                                             accessibleName: "New Session in " + projGroup.modelData.name
-                                            tooltipText: "新建工作区 / 会话"
+                                            tooltipText: "新建会话"
                                             iconName: "plus"
                                             iconSize: Math.round(12 * Theme.uiScale)
                                             implicitWidth: Math.round(20 * Theme.uiScale)
@@ -406,10 +408,31 @@ Rectangle {
                                     }
 
                                     MouseArea {
+                                        id: projRowMa
                                         anchors.fill: parent
                                         z: -1
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: agentBridge.selectProject(projGroup.modelData.id)
+                                        onClicked: function(mouse) {
+                                            if (mouse.button === Qt.RightButton) {
+                                                if (sidebar.contextMenuHost) {
+                                                    const pid = projGroup.modelData.id
+                                                    const ppath = projGroup.modelData.path || ""
+                                                    const collapsed = projGroup.isCollapsed
+                                                    sidebar.contextMenuHost.openContextMenu(projRowMa, mouse.x, mouse.y, [
+                                                        { id: "proj_new_sess", label: "新建会话", icon: "plus", action: function() { sidebar.requestNewSession(pid) } },
+                                                        { id: "proj_open_term", label: "在此目录打开终端", icon: "terminal", enabled: ppath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", ppath) } },
+                                                        { separator: true },
+                                                        { id: "proj_copy_path", label: "复制项目路径", icon: "copy", enabled: ppath.length > 0, action: function() { agentBridge.copyToClipboard(ppath) } },
+                                                        { id: "proj_toggle", label: collapsed ? "展开项目" : "折叠项目", icon: "layers", action: function() { sidebar.toggleProjectCollapsed(pid) } },
+                                                        { separator: true },
+                                                        { id: "proj_remove", label: "从列表移除项目", icon: "close", danger: true, action: function() { agentBridge.removeProject(pid) } }
+                                                    ])
+                                                }
+                                                return
+                                            }
+                                            agentBridge.selectProject(projGroup.modelData.id)
+                                        }
                                         onDoubleClicked: sidebar.toggleProjectCollapsed(projGroup.modelData.id)
                                     }
                                 }
@@ -465,6 +488,7 @@ Rectangle {
                                             }
 
                                             CastorTreeRow {
+                                                id: sessRow
                                                 readonly property var vendor: Theme.vendorMeta(sessWrap.modelData.vendor)
                                                 objectName: "sess_" + sessWrap.modelData.id
                                                 Layout.fillWidth: true
@@ -478,6 +502,30 @@ Rectangle {
                                                 onClicked: {
                                                     agentBridge.selectSession(sessWrap.modelData.id)
                                                     sidebar.openSessionRequested(sessWrap.modelData.id, sessWrap.modelData.title)
+                                                }
+                                                onContextMenuRequested: function(mx, my) {
+                                                    if (!sidebar.contextMenuHost) return
+                                                    const sid = sessWrap.modelData.id
+                                                    const title = sessWrap.modelData.title || sid
+                                                    const pid = projGroup.modelData.id
+                                                    const ppath = projGroup.modelData.path || agentBridge.workspacePath
+                                                    sidebar.contextMenuHost.openContextMenu(sessRow, mx, my, [
+                                                        { id: "sess_open", label: "打开会话", icon: "messageSquare", action: function() {
+                                                            agentBridge.selectSession(sid)
+                                                            sidebar.openSessionRequested(sid, title)
+                                                        } },
+                                                        { id: "sess_split_right", label: "在右侧分屏打开", icon: "splitV", action: function() {
+                                                            agentBridge.selectSession(sid)
+                                                            const tid = layoutStore.openTab("chat", title, "", sid, ppath)
+                                                            const gid = layoutStore.groupIdForTab(tid)
+                                                            if (gid) layoutStore.moveOrSplitTab(tid, gid, "right")
+                                                        } },
+                                                        { separator: true },
+                                                        { id: "sess_copy_id", label: "复制会话 ID", icon: "copy", action: function() { agentBridge.copyToClipboard(sid) } },
+                                                        { id: "sess_copy_title", label: "复制会话标题", icon: "doc", action: function() { agentBridge.copyToClipboard(title) } },
+                                                        { separator: true },
+                                                        { id: "sess_new_here", label: "在此项目新建会话", icon: "plus", action: function() { sidebar.requestNewSession(pid) } }
+                                                    ])
                                                 }
                                             }
                                         }

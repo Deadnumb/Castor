@@ -209,7 +209,7 @@ QVariantList CastorDebugServer::collectTree(QQuickItem *item) const {
     return out;
 }
 
-bool CastorDebugServer::clickItem(QQuickItem *item, QString &err) {
+bool CastorDebugServer::clickItem(QQuickItem *item, QString &err, Qt::MouseButton button) {
     if (!m_window || !item) {
         err = QStringLiteral("target item not found");
         return false;
@@ -222,7 +222,7 @@ bool CastorDebugServer::clickItem(QQuickItem *item, QString &err) {
     const QPoint pt(qRound(center.x()), qRound(center.y()));
     // Synthesize a full Qt6Test move -> press -> release sequence with real timestamps.
     QTest::mouseMove(m_window.data(), pt, 5);
-    QTest::mouseClick(m_window.data(), Qt::LeftButton, Qt::NoModifier, pt, 15);
+    QTest::mouseClick(m_window.data(), button, Qt::NoModifier, pt, 15);
     QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
     return true;
 }
@@ -418,11 +418,23 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line) {
             .toJson(QJsonDocument::Compact);
     }
 
+    if (cmd == QLatin1String("inject_stream_turn") && m_agentBridge) {
+        const QString prompt = req.value(QStringLiteral("prompt")).toString();
+        const QString ndjson = req.value(QStringLiteral("ndjson")).toString();
+        m_agentBridge->injectSyntheticStreamTurnForTesting(prompt, ndjson);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true}})
+            .toJson(QJsonDocument::Compact);
+    }
+
     if (cmd == QLatin1String("click")) {
         const QString target = req.value(QStringLiteral("target")).toString();
+        const QString btnName = req.value(QStringLiteral("button")).toString().toLower();
+        const Qt::MouseButton button = (btnName == QLatin1String("right"))
+                                           ? Qt::RightButton
+                                           : (btnName == QLatin1String("middle") ? Qt::MiddleButton : Qt::LeftButton);
         QQuickItem *item = findItem(target);
         QString err;
-        const bool ok = clickItem(item, err);
+        const bool ok = clickItem(item, err, button);
         return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
                                          {QStringLiteral("target"), target},
                                          {QStringLiteral("error"), err}})

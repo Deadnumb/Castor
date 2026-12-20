@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="cu-top" x1="4" y1="2" x2="20" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="cu-left" x1="3" y1="7" x2="12" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#312E81"/>
+    </linearGradient>
+    <linearGradient id="cu-right" x1="12" y1="12" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <polygon points="12,1.8 21,7 12,12.2 3,7" fill="url(#cu-top)"/>
+  <polygon points="3,7 12,12.2 12,22.2 3,17" fill="url(#cu-left)"/>
+  <polygon points="21,7 21,17 12,22.2 12,12.2" fill="url(#cu-right)"/>
+  <polygon points="12,5.6 17.4,8.7 12,16.8 6.6,8.7" fill="#FFFFFF" fill-opacity="0.92"/>
+</svg>

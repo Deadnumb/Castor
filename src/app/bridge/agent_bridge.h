@@ -1,13 +1,17 @@
 #pragma once
 
+#include <QAbstractListModel>
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <atomic>
 #include <memory>
 #include <thread>
 
+class AgentDiscovery;
 class DesktopSessionAdapter;
 class ProjectStore;
 class SessionStore;
@@ -25,7 +29,16 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QString workspacePath READ workspacePath WRITE setWorkspacePath NOTIFY workspaceChanged)
     Q_PROPERTY(QString activeProjectId READ activeProjectId NOTIFY workspaceChanged)
     Q_PROPERTY(QString activeModel READ activeModel WRITE setActiveModel NOTIFY modelChanged)
+    Q_PROPERTY(QString activeModelDisplayName READ activeModelDisplayName NOTIFY modelChanged)
+    Q_PROPERTY(QString activeEffort READ activeEffort WRITE setActiveEffort NOTIFY modelChanged)
+    Q_PROPERTY(QStringList activeModelEfforts READ activeModelEfforts NOTIFY modelChanged)
     Q_PROPERTY(QString activeProvider READ activeProvider NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantList agentCatalog READ agentCatalog NOTIFY agentCatalogChanged)
+    Q_PROPERTY(bool agentCatalogLoading READ agentCatalogLoading NOTIFY agentCatalogLoadingChanged)
+    Q_PROPERTY(QString approvalPolicy READ approvalPolicy WRITE setApprovalPolicy NOTIFY approvalPolicyChanged)
+    Q_PROPERTY(int contextUsedTokens READ contextUsedTokens NOTIFY contextUsageChanged)
+    Q_PROPERTY(int contextLimitTokens READ contextLimitTokens NOTIFY contextUsageChanged)
+    Q_PROPERTY(double contextUsageRatio READ contextUsageRatio NOTIFY contextUsageChanged)
     Q_PROPERTY(QString activeSessionId READ activeSessionId NOTIFY sessionChanged)
     Q_PROPERTY(QString activeSessionTitle READ activeSessionTitle NOTIFY sessionChanged)
     Q_PROPERTY(bool sessionLive READ sessionLive NOTIFY sessionChanged)
@@ -33,6 +46,7 @@ class AgentBridge : public QObject {
     Q_PROPERTY(bool streaming READ streaming NOTIFY streamingChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
+    Q_PROPERTY(QAbstractListModel* messageModel READ messageModel CONSTANT)
     Q_PROPERTY(QVariantList projectFiles READ projectFiles NOTIFY projectFilesChanged)
     Q_PROPERTY(QString fileBrowserRelPath READ fileBrowserRelPath NOTIFY projectFilesChanged)
     Q_PROPERTY(int gitDirtyCount READ gitDirtyCount NOTIFY gitChanged)
@@ -57,6 +71,21 @@ public:
     QString activeModel() const;
     void setActiveModel(const QString &model);
 
+    QString activeModelDisplayName() const;
+    QString activeEffort() const;
+    void setActiveEffort(const QString &effort);
+    QStringList activeModelEfforts() const;
+
+    QVariantList agentCatalog() const;
+    bool agentCatalogLoading() const;
+
+    QString approvalPolicy() const { return m_approvalPolicy; }
+    void setApprovalPolicy(const QString &policy);
+
+    int contextUsedTokens() const { return m_contextUsedTokens; }
+    int contextLimitTokens() const { return m_contextLimitTokens; }
+    double contextUsageRatio() const { return m_contextUsageRatio; }
+
     QString activeProvider() const;
     QString activeSessionId() const;
     QString activeSessionTitle() const;
@@ -68,6 +97,8 @@ public:
     bool streaming() const;
     QVariantList projects() const;
     QVariantList messages() const;
+    QAbstractListModel *messageModel() const;
+    Q_INVOKABLE QString messageTextAt(int row) const;
     QVariantList projectFiles() const;
     QString fileBrowserRelPath() const;
     int gitDirtyCount() const;
@@ -83,9 +114,18 @@ public:
     Q_INVOKABLE void setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex);
     Q_INVOKABLE void selectProject(const QString &projectId);
     Q_INVOKABLE void selectSession(const QString &sessionId);
-    Q_INVOKABLE QString startNewTask(const QString &projectId = QString(), const QString &provider = QString());
+    Q_INVOKABLE QVariantList projectWorktrees(const QString &projectId) const;
+    Q_INVOKABLE QString resolveProjectWorkDir(const QString &projectId, const QString &worktreeName = QString()) const;
+    Q_INVOKABLE QString startNewTask(const QString &projectId = QString(),
+                                     const QString &provider = QString(),
+                                     const QString &worktreeName = QString());
     Q_INVOKABLE void setSessionStatus(const QString &sessionId, const QString &status);
     Q_INVOKABLE void setSessionVendor(const QString &sessionId, const QString &vendor);
+    Q_INVOKABLE void refreshAgentCatalog();
+    Q_INVOKABLE void selectModelConfig(const QString &providerId,
+                                       const QString &modelId,
+                                       const QString &modelLabel = QString(),
+                                       const QString &effort = QString());
 
     // Lightweight native Git inspection and commit
     Q_INVOKABLE void refreshGitStatus();
@@ -102,6 +142,7 @@ public:
     // Agent turn control and headless runtime daemon bridge
     Q_INVOKABLE void sendUserMessage(const QString &prompt);
     Q_INVOKABLE void stopStreaming();
+    void injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines);
     Q_INVOKABLE bool ensureRuntimeDaemon();
     Q_INVOKABLE bool stopBackgroundRuntime();
     Q_INVOKABLE void stopBackgroundRuntimeAsync();
@@ -109,6 +150,10 @@ public:
 signals:
     void workspaceChanged();
     void modelChanged();
+    void agentCatalogChanged();
+    void agentCatalogLoadingChanged();
+    void approvalPolicyChanged();
+    void contextUsageChanged();
     void sessionChanged();
     void projectsChanged();
     void projectFilesChanged();
@@ -120,16 +165,31 @@ signals:
     void runtimeStopFinished(bool stopped);
 
 private:
+    QString agentPrefsPath() const;
+    void loadAgentPrefs();
+    void saveAgentPrefs() const;
+    void applyDefaultDiscoveredModelIfUnset();
+    void recalculateContextUsage();
+    QString projectPathForId(const QString &projectId) const;
+
     QString m_dataDir;
     std::unique_ptr<ProjectStore> m_projectStore;
     std::unique_ptr<SessionStore> m_sessionStore;
+    std::unique_ptr<AgentDiscovery> m_discovery;
     std::unique_ptr<DesktopSessionAdapter> m_runtime;
+
+    QString m_approvalPolicy = QStringLiteral("on-request");
+    bool m_hasPersistedApprovalPolicy = false;
+    int m_contextUsedTokens = 0;
+    int m_contextLimitTokens = 200000;
+    double m_contextUsageRatio = 0.0;
 
     QString m_lastStreamingSessionId;
     bool m_wasStreaming = false;
     bool m_darkMode = false;
     bool m_runtimeConnected = false;
     int m_runtimePid = 0;
+    QTimer m_contextRecalcTimer;
 
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_runtimeSpawnInFlight{false};

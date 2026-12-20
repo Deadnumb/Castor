@@ -102,6 +102,18 @@ XMAKE_PACKAGE_END_RE = re.compile(r"\bpackage_end\s*\(\s*\)")
 XMAKE_SET_LICENSE_RE = re.compile(r"""\bset_license\s*\(\s*["']([^"']+)["']\s*\)""")
 XMAKE_ADD_REQUIRES_RE = re.compile(r"\badd_requires\s*\((.*)\)")
 XMAKE_STATIC_BUILD_RE = re.compile(r"(?:-DBUILD_SHARED_LIBS=OFF|\bshared\s*=\s*false\b)", re.IGNORECASE)
+XMAKE_TARGET_START_RE = re.compile(r"""\btarget\s*\(\s*["']([^"']+)["']\s*\)""")
+XMAKE_TARGET_END_RE = re.compile(r"\btarget_end\s*\(\s*\)")
+XMAKE_SET_KIND_RE = re.compile(r"""\bset_kind\s*\(\s*["']([^"']+)["']\s*\)""")
+XMAKE_DEFAULT_FALSE_RE = re.compile(r"\bset_default\s*\(\s*false\s*\)")
+
+# LikeC4 architecture-to-code drift checks
+C4_CODE_ELEMENT_KINDS = frozenset({"desktop", "runtime", "cli", "module", "runtime_module", "ipc"})
+C4_PATH_METADATA_KEYS = frozenset({"entry", "files", "bootstrap", "ui", "pipe", "dirs"})
+C4_SUBSYSTEM_ROOTS = ("src/app", "src/core", "src/platform", "src/runtime")
+C4_ELEMENT_DECL_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s+['\"]")
+C4_METADATA_KV_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s+['\"]([^'\"]+)['\"]")
+C4_TAG_RE = re.compile(r"^\s*#([A-Za-z_][A-Za-z0-9_-]*)\b")
 
 QML_SHAPES_RE = re.compile(r"^\s*import\s+QtQuick\.Shapes\b")
 
@@ -125,6 +137,7 @@ QML_MAGIC_BEZIER_RE = re.compile(r"\bbezierCurve\s*:\s*\[")
 QML_RAW_SCROLLBAR_RE = re.compile(r"\bScrollBar\s*\{")
 QML_RAW_POPUP_RE = re.compile(r"(?<![A-Za-z0-9_])Popup\s*\{")
 QML_RAW_TOOLTIP_RE = re.compile(r"(?<![A-Za-z0-9_])ToolTip\s*\{")
+QML_RAW_MENU_RE = re.compile(r"(?<![A-Za-z0-9_])Menu\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
 
 # Interactive QML click handler check (excluding frameless window move drag handlers)
@@ -1293,6 +1306,247 @@ def check_dependency_licenses(root: Path, xmake_text: str | None) -> list[str]:
     return violations
 
 
+def _extract_xmake_production_binaries(xmake_text: str) -> set[str]:
+    targets: set[str] = set()
+    cur_name: str | None = None
+    cur_kind: str | None = None
+    cur_non_default = False
+
+    for raw in xmake_text.splitlines():
+        code = raw.split("--", 1)[0]
+        m_start = XMAKE_TARGET_START_RE.search(code)
+        if m_start:
+            cur_name = m_start.group(1).strip()
+            cur_kind = None
+            cur_non_default = False
+            continue
+        if cur_name is None:
+            continue
+        m_kind = XMAKE_SET_KIND_RE.search(code)
+        if m_kind:
+            cur_kind = m_kind.group(1).strip()
+        if XMAKE_DEFAULT_FALSE_RE.search(code):
+            cur_non_default = True
+        if XMAKE_TARGET_END_RE.search(code):
+            if (
+                cur_kind == "binary"
+                and not cur_non_default
+                and not cur_name.endswith(("_tests", "_bench"))
+            ):
+                targets.add(cur_name)
+            cur_name = None
+            cur_kind = None
+            cur_non_default = False
+    return targets
+
+
+def _strip_c4_comment(line: str) -> str:
+    in_quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            return line[:i]
+        i += 1
+    return line
+
+
+def _brace_delta(code: str) -> int:
+    in_quote: str | None = None
+    delta = 0
+    i = 0
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            in_quote = ch
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+        i += 1
+    return delta
+
+
+def check_architecture_drift(root: Path, xmake_text: str | None) -> list[str]:
+    arch_dir = root / "docs" / "architecture"
+    if not arch_dir.is_dir():
+        return []
+
+    c4_files = sorted(arch_dir.glob("*.c4"))
+    if not c4_files:
+        return [
+            "docs/architecture:1 [architecture-drift] docs/architecture/ exists without any .c4 model file."
+        ]
+
+    violations: list[str] = []
+    all_anchored_paths: set[str] = set()
+    implemented_targets: dict[str, tuple[str, int]] = {}
+
+    for c4_path in c4_files:
+        rel = c4_path.relative_to(root).as_posix()
+        lines = c4_path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+        depth = 0
+        model_depth: int | None = None
+        elem_stack: list[dict[str, object]] = []
+        meta_depth: int | None = None
+
+        for idx, raw in enumerate(lines, 1):
+            code = _strip_c4_comment(raw)
+            stripped = code.strip()
+            delta = _brace_delta(code)
+
+            if model_depth is None and re.match(r"^model\s*\{", stripped):
+                model_depth = depth + 1
+                depth += delta
+                continue
+
+            if model_depth is not None:
+                if meta_depth is not None and elem_stack:
+                    m_kv = C4_METADATA_KV_RE.match(code)
+                    if m_kv:
+                        key, val = m_kv.group(1), m_kv.group(2)
+                        cur_elem = elem_stack[-1]
+                        if key in C4_PATH_METADATA_KEYS:
+                            paths_list = cur_elem["paths"]
+                            assert isinstance(paths_list, list)
+                            for part in val.split(","):
+                                cleaned = part.strip().replace("\\", "/")
+                                if cleaned:
+                                    paths_list.append((cleaned, idx))
+                        elif key == "target":
+                            targets_list = cur_elem["targets"]
+                            assert isinstance(targets_list, list)
+                            for part in val.split(","):
+                                cleaned = part.strip()
+                                if cleaned:
+                                    targets_list.append((cleaned, idx))
+                else:
+                    if elem_stack and re.match(r"^metadata\s*\{", stripped):
+                        meta_depth = depth + 1
+                    else:
+                        m_elem = C4_ELEMENT_DECL_RE.match(code)
+                        if m_elem and "{" in code:
+                            elem_stack.append(
+                                {
+                                    "id": m_elem.group(1),
+                                    "kind": m_elem.group(2),
+                                    "line": idx,
+                                    "depth": depth + 1,
+                                    "tags": set(),
+                                    "paths": [],
+                                    "targets": [],
+                                }
+                            )
+                        elif elem_stack:
+                            m_tag = C4_TAG_RE.match(code)
+                            if m_tag:
+                                tags_set = elem_stack[-1]["tags"]
+                                assert isinstance(tags_set, set)
+                                tags_set.add(m_tag.group(1))
+
+            depth += delta
+
+            if meta_depth is not None and depth < meta_depth:
+                meta_depth = None
+
+            while elem_stack and depth < int(elem_stack[-1]["depth"]):
+                elem = elem_stack.pop()
+                elem_id = str(elem["id"])
+                elem_kind = str(elem["kind"])
+                elem_line = int(elem["line"])
+                tags = elem["tags"]
+                paths = elem["paths"]
+                targets = elem["targets"]
+                assert isinstance(tags, set) and isinstance(paths, list) and isinstance(targets, list)
+
+                for path_str, line_no in paths:
+                    norm = path_str.rstrip("/")
+                    target_path = root / norm
+                    if not target_path.exists():
+                        violations.append(
+                            f"{rel}:{line_no} [architecture-drift] Stale path '{path_str}' on element "
+                            f"'{elem_id}' does not exist; update docs/architecture/*.c4 to match the codebase."
+                        )
+                    else:
+                        all_anchored_paths.add(norm)
+
+                if "implemented" in tags:
+                    if elem_kind in C4_CODE_ELEMENT_KINDS and not paths:
+                        violations.append(
+                            f"{rel}:{elem_line} [architecture-drift] Implemented element '{elem_id}' ({elem_kind}) "
+                            f"must anchor to real repo files in metadata {{ files/entry '...' }}."
+                        )
+                    for t_name, line_no in targets:
+                        implemented_targets[t_name] = (rel, line_no)
+
+            if model_depth is not None and depth < model_depth:
+                model_depth = None
+
+    if xmake_text is not None:
+        prod_bins = _extract_xmake_production_binaries(xmake_text)
+        for bin_name in sorted(prod_bins):
+            if bin_name not in implemented_targets:
+                violations.append(
+                    f"xmake.lua:1 [architecture-drift] Production binary target '{bin_name}' is not anchored in "
+                    f"docs/architecture/*.c4; add metadata {{ target '{bin_name}' }} to an #implemented element."
+                )
+        for t_name, (t_rel, t_line) in sorted(implemented_targets.items()):
+            if t_name not in prod_bins:
+                violations.append(
+                    f"{t_rel}:{t_line} [architecture-drift] Architecture target '{t_name}' does not match any "
+                    f"production binary target in xmake.lua."
+                )
+
+    for sub_root_rel in C4_SUBSYSTEM_ROOTS:
+        sub_root = root / sub_root_rel
+        if not sub_root.is_dir():
+            continue
+        for child in sorted(sub_root.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or child.name == "__pycache__":
+                continue
+            has_source = any(
+                p.is_file() and p.suffix in {".h", ".hpp", ".cpp", ".cc"}
+                for p in child.rglob("*")
+            )
+            if not has_source:
+                continue
+            sub_rel = child.relative_to(root).as_posix()
+            covered = any(
+                ap == sub_rel or ap.startswith(sub_rel + "/")
+                for ap in all_anchored_paths
+            )
+            if not covered:
+                violations.append(
+                    f"{sub_rel}:1 [architecture-drift] Source subsystem '{sub_rel}' is not mapped in "
+                    f"docs/architecture/*.c4; anchor it under metadata {{ files '...' }}."
+                )
+
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
@@ -1406,6 +1660,11 @@ def lint_repo(root: Path) -> list[str]:
                             f"{rel}:{idx} [qml-no-raw-tooltip] Raw ToolTip is banned outside resources/qml/ui/; "
                             f"use CastorTooltip or CastorIconButton.tooltipText."
                         )
+                    if QML_RAW_MENU_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-raw-menu] Raw Menu is banned outside resources/qml/ui/; "
+                            f"use Main.qml's shared CastorContextMenu via contextMenuHost.openContextMenu()."
+                        )
                     if QML_RAW_SCRIM_RE.search(code):
                         violations.append(
                             f"{rel}:{idx} [qml-no-raw-popup-backdrop] Manual modalScrim overlay is banned outside "
@@ -1434,6 +1693,7 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_canonical_terms(rel, text, term_rules))
 
     violations.extend(check_dependency_licenses(root, xmake_text))
+    violations.extend(check_architecture_drift(root, xmake_text))
     violations.extend(check_theme_codegen(root))
     violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))
