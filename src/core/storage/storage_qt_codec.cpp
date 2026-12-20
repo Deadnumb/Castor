@@ -119,6 +119,31 @@ castor::json::ProjectDoc projectMapToDoc(const QVariantMap &proj, const QString 
         }
         doc.worktrees = std::move(wts);
     }
+    if (proj.contains(QStringLiteral("workspaces"))) {
+        std::vector<castor::json::ProjectWorkspaceDoc> wsList;
+        const QVariantList rawWs = proj.value(QStringLiteral("workspaces")).toList();
+        wsList.reserve(static_cast<std::size_t>(rawWs.size()));
+        for (const QVariant &wv : rawWs) {
+            const QVariantMap wm = wv.toMap();
+            castor::json::ProjectWorkspaceDoc wsDoc;
+            wsDoc.id = wm.value(QStringLiteral("id")).toString().toStdString();
+            wsDoc.name = wm.value(QStringLiteral("name")).toString().toStdString();
+            wsDoc.path = wm.value(QStringLiteral("path")).toString().toStdString();
+            if (wm.contains(QStringLiteral("worktree"))) {
+                wsDoc.worktree = wm.value(QStringLiteral("worktree")).toString().toStdString();
+            }
+            if (wm.contains(QStringLiteral("branch"))) {
+                wsDoc.branch = wm.value(QStringLiteral("branch")).toString().toStdString();
+            }
+            wsDoc.isDefault = wm.value(QStringLiteral("isDefault")).toBool();
+            if (!wsDoc.id.empty() && !wsDoc.path.empty()) {
+                wsList.push_back(std::move(wsDoc));
+            }
+        }
+        if (!wsList.empty()) {
+            doc.workspaces = std::move(wsList);
+        }
+    }
 
     const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
     doc.sessions.reserve(static_cast<std::size_t>(sessions.size()));
@@ -169,6 +194,24 @@ QVariantMap projectDocToMap(const castor::json::ProjectDoc &projDoc)
     if (projDoc.iconName.has_value()) {
         proj.insert(QStringLiteral("iconName"), QString::fromStdString(*projDoc.iconName));
     }
+
+    QVariantList workspaces;
+    if (projDoc.workspaces.has_value()) {
+        workspaces.reserve(static_cast<qsizetype>(projDoc.workspaces->size()));
+        for (const auto &wsDoc : *projDoc.workspaces) {
+            if (wsDoc.id.empty() || wsDoc.path.empty()) continue;
+            QVariantMap ws{
+                {QStringLiteral("id"), QString::fromStdString(wsDoc.id)},
+                {QStringLiteral("name"), QString::fromStdString(wsDoc.name.empty() ? "Main" : wsDoc.name)},
+                {QStringLiteral("path"), QString::fromStdString(wsDoc.path)},
+                {QStringLiteral("worktree"), QString::fromStdString(wsDoc.worktree.value_or(""))},
+                {QStringLiteral("branch"), QString::fromStdString(wsDoc.branch.value_or(""))},
+                {QStringLiteral("isDefault"), wsDoc.isDefault},
+            };
+            workspaces.append(ws);
+        }
+    }
+    proj.insert(QStringLiteral("workspaces"), workspaces);
 
     QVariantList sessions;
     sessions.reserve(static_cast<qsizetype>(projDoc.sessions.size()));
@@ -265,6 +308,9 @@ castor::json::TabDoc tabDocFromMap(const QVariantMap &tab)
     if (tab.contains(QStringLiteral("projectPath"))) {
         doc.projectPath = tab.value(QStringLiteral("projectPath")).toString().toStdString();
     }
+    if (tab.contains(QStringLiteral("isPreview")) && tab.value(QStringLiteral("isPreview")).toBool()) {
+        doc.isPreview = true;
+    }
     return doc;
 }
 
@@ -278,6 +324,48 @@ QVariantMap tabDocToMap(const castor::json::TabDoc &tab)
         {QStringLiteral("filePath"), QString::fromStdString(tab.filePath.value_or(""))},
         {QStringLiteral("sessionId"), QString::fromStdString(tab.sessionId.value_or(""))},
         {QStringLiteral("projectPath"), QString::fromStdString(tab.projectPath.value_or(""))},
+        {QStringLiteral("isPreview"), tab.isPreview.value_or(false)},
+    };
+}
+
+castor::json::WorkspaceSplitLayoutDoc splitLayoutFromMap(const QVariantMap &rootNode,
+                                                         const QVariantList &allTabs,
+                                                         const QString &activeGroupId,
+                                                         const QString &zoomedGroupId)
+{
+    castor::json::WorkspaceSplitLayoutDoc entry;
+    entry.activeGroupId = activeGroupId.toStdString();
+    if (!zoomedGroupId.isEmpty()) entry.zoomedGroupId = zoomedGroupId.toStdString();
+    entry.rootNode = layoutNodeFromMap(rootNode);
+    entry.allTabs.reserve(static_cast<std::size_t>(allTabs.size()));
+    for (const QVariant &tv : allTabs) entry.allTabs.push_back(tabDocFromMap(tv.toMap()));
+    return entry;
+}
+
+QVariantMap splitLayoutDocToMap(const castor::json::LayoutNodeDoc &node,
+                                const std::vector<castor::json::TabDoc> &tabs,
+                                const std::string &activeGroupId,
+                                const std::optional<std::string> &zoomedGroupId)
+{
+    QVariantMap root = node.type.empty()
+        ? makeLayoutGroup(QStringLiteral("grp-1"), QVariantList{}, QString())
+        : layoutNodeToMap(node);
+    QVariantList allTabs;
+    allTabs.reserve(static_cast<qsizetype>(tabs.size()));
+    for (const auto &tab : tabs) allTabs.append(tabDocToMap(tab));
+    QString ag = QString::fromStdString(activeGroupId);
+    if (ag.isEmpty() || !layoutHasGroup(root, ag)) ag = firstLayoutGroupId(root);
+    if (ag.isEmpty()) {
+        root = makeLayoutGroup(QStringLiteral("grp-1"), QVariantList{}, QString());
+        ag = QStringLiteral("grp-1");
+    }
+    QString zg = QString::fromStdString(zoomedGroupId.value_or(""));
+    if (!zg.isEmpty() && !layoutHasGroup(root, zg)) zg.clear();
+    return QVariantMap{
+        {QStringLiteral("rootNode"), root},
+        {QStringLiteral("allTabs"), allTabs},
+        {QStringLiteral("activeGroupId"), ag},
+        {QStringLiteral("zoomedGroupId"), zg},
     };
 }
 
@@ -488,6 +576,40 @@ QVariantMap wrapLayoutGroupInSplit(const QVariantMap &node,
     return copy;
 }
 
+QVariantMap replaceTabIdInLayoutGroup(const QVariantMap &node,
+                                      const QString &groupId,
+                                      const QString &oldTabId,
+                                      const QString &newTabId,
+                                      bool &replaced)
+{
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
+        QVariantMap copy = node;
+        QVariantList ids = copy.value(QStringLiteral("tabIds")).toList();
+        for (int i = 0; i < ids.size(); ++i) {
+            if (ids[i].toString() == oldTabId) {
+                ids[i] = newTabId;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            return node;
+        }
+        copy.insert(QStringLiteral("tabIds"), ids);
+        copy.insert(QStringLiteral("activeTabId"), newTabId);
+        return copy;
+    }
+    QVariantMap copy = node;
+    copy.insert(QStringLiteral("first"),
+                replaceTabIdInLayoutGroup(node.value(QStringLiteral("first")).toMap(), groupId, oldTabId, newTabId, replaced));
+    if (!replaced) {
+        copy.insert(QStringLiteral("second"),
+                    replaceTabIdInLayoutGroup(node.value(QStringLiteral("second")).toMap(), groupId, oldTabId, newTabId, replaced));
+    }
+    return copy;
+}
+
 QVariantMap updateLayoutSplitRatio(const QVariantMap &node, const QString &splitId, double ratio)
 {
     if (node.value(QStringLiteral("type")).toString() != QLatin1String("split")) return node;
@@ -499,6 +621,89 @@ QVariantMap updateLayoutSplitRatio(const QVariantMap &node, const QString &split
     copy.insert(QStringLiteral("first"), updateLayoutSplitRatio(node.value(QStringLiteral("first")).toMap(), splitId, ratio));
     copy.insert(QStringLiteral("second"), updateLayoutSplitRatio(node.value(QStringLiteral("second")).toMap(), splitId, ratio));
     return copy;
+}
+
+QString defaultWorkspaceIdForProject(const QString &projectId)
+{
+    return QStringLiteral("ws-%1-main").arg(projectId);
+}
+
+void ensureProjectDefaultWorkspace(QVariantMap &proj)
+{
+    const QString projectId = proj.value(QStringLiteral("id")).toString();
+    const QString projectPath = proj.value(QStringLiteral("path")).toString();
+    const QString branch = proj.value(QStringLiteral("branch")).toString();
+    if (projectId.isEmpty() || projectPath.isEmpty()) return;
+
+    const QString mainId = defaultWorkspaceIdForProject(projectId);
+    QVariantList workspaces = proj.value(QStringLiteral("workspaces")).toList();
+    bool foundMain = false;
+    for (int i = 0; i < workspaces.size(); ++i) {
+        QVariantMap ws = workspaces[i].toMap();
+        if (ws.value(QStringLiteral("id")).toString() == mainId || ws.value(QStringLiteral("isDefault")).toBool()) {
+            ws.insert(QStringLiteral("id"), mainId);
+            if (ws.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                ws.insert(QStringLiteral("name"), QStringLiteral("Main"));
+            }
+            ws.insert(QStringLiteral("path"), projectPath);
+            ws.insert(QStringLiteral("worktree"), QString());
+            ws.insert(QStringLiteral("branch"), branch);
+            ws.insert(QStringLiteral("isDefault"), true);
+            workspaces[i] = ws;
+            foundMain = true;
+            break;
+        }
+    }
+    if (!foundMain) {
+        workspaces.prepend(QVariantMap{
+            {QStringLiteral("id"), mainId},
+            {QStringLiteral("name"), QStringLiteral("Main")},
+            {QStringLiteral("path"), projectPath},
+            {QStringLiteral("worktree"), QString()},
+            {QStringLiteral("branch"), branch},
+            {QStringLiteral("isDefault"), true},
+        });
+    }
+    proj.insert(QStringLiteral("workspaces"), workspaces);
+}
+
+QString inferProjectVendorHint(const QString &hint)
+{
+    const QString s = hint.trimmed().toLower();
+    if (s.isEmpty()) return QString();
+    if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) return QStringLiteral("claude");
+    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
+        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) return QStringLiteral("antigravity");
+    if (s.contains(QLatin1String("opencode"))) return QStringLiteral("opencode");
+    if (s.contains(QLatin1String("cursor"))) return QStringLiteral("cursor");
+    if (s.contains(QLatin1String("openai")) || s.contains(QLatin1String("codex")) || s.contains(QLatin1String("gpt"))) return QStringLiteral("openai");
+    return QString();
+}
+
+QString inferProjectSessionVendor(const QVariantMap &sess, const QString &fallbackHint)
+{
+    for (const QString &key : {QStringLiteral("vendor"), QStringLiteral("provider"), QStringLiteral("model")}) {
+        const QString v = inferProjectVendorHint(sess.value(key).toString());
+        if (!v.isEmpty()) return v;
+    }
+    const QString fb = inferProjectVendorHint(fallbackHint);
+    return fb.isEmpty() ? QStringLiteral("openai") : fb;
+}
+
+QString normalizeProjectSessionStatus(const QString &raw, bool liveFallback)
+{
+    const QString s = raw.trimmed().toLower();
+    if (s == QLatin1String("running") || s == QLatin1String("completed")
+        || s == QLatin1String("waiting") || s == QLatin1String("failed")
+        || s == QLatin1String("idle")) {
+        return s;
+    }
+    return liveFallback ? QStringLiteral("running") : QStringLiteral("idle");
+}
+
+QString projectMonogramLetter(const QString &name)
+{
+    return monogramLetter(name);
 }
 
 } // namespace castor::storage

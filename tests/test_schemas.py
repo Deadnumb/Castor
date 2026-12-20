@@ -211,6 +211,38 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertValid(schema, dict(nested_layout, categoryScales={"code": 1.35}))
         self.assertValid(schema, dict(empty_layout, categoryScales={}))
 
+        # Multi-workspace isolated layouts with zoomedGroupId and preview tab flag
+        multi_ws_layout = dict(
+            empty_layout,
+            activeWorkspaceId="ws-proj_1-main",
+            zoomedGroupId="grp-1",
+            layoutsByWorkspace={
+                "ws-proj_1-main": {
+                    "activeGroupId": "grp-1",
+                    "zoomedGroupId": "grp-1",
+                    "rootNode": {"type": "group", "id": "grp-1", "tabIds": ["tab_file_1"], "activeTabId": "tab_file_1"},
+                    "allTabs": [
+                        {
+                            "id": "tab_file_1",
+                            "kind": "file",
+                            "title": "main.cpp",
+                            "icon": "code",
+                            "filePath": "/workspace/castor/src/app/main.cpp",
+                            "sessionId": "",
+                            "projectPath": "/workspace/castor",
+                            "isPreview": True,
+                        }
+                    ],
+                },
+                "ws-proj_1-feat": {
+                    "activeGroupId": "grp-2",
+                    "rootNode": {"type": "group", "id": "grp-2", "tabIds": [], "activeTabId": ""},
+                    "allTabs": [],
+                },
+            },
+        )
+        self.assertValid(schema, multi_ws_layout)
+
     def test_workspace_layout_rejects_v1_and_invalid_payloads(self) -> None:
         schema = load_schema("workspace-layout.schema.json")
 
@@ -291,6 +323,18 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"browser": 1.0}))
         self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, categoryScales={"chat": "large"}))
 
+        # Invalid multi-workspace layout fields must fail validation
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, activeWorkspaceId=""))
+        self.assertInvalid(schema, dict(bad_scale, uiScale=1.0, layoutsByWorkspace={"ws-1": {"activeGroupId": "grp-1"}}))
+        self.assertInvalid(
+            schema,
+            dict(
+                bad_scale,
+                uiScale=1.0,
+                allTabs=[{"id": "t1", "kind": "file", "title": "a.cpp", "isPreview": "yes"}],
+            ),
+        )
+
     def test_projects_schema_valid_and_invalid_payloads(self) -> None:
         schema = load_schema("projects.schema.json")
 
@@ -340,7 +384,7 @@ class TestCastorSchemas(unittest.TestCase):
         }
         self.assertValid(schema, persisted_projects)
 
-        # Empty workspace registry
+        # Empty workspace registry (legacy v1 still valid for migration)
         empty_projects = {
             "version": 1,
             "activeProjectId": "",
@@ -349,8 +393,46 @@ class TestCastorSchemas(unittest.TestCase):
         }
         self.assertValid(schema, empty_projects)
 
-        # Wrong version
-        self.assertInvalid(schema, dict(empty_projects, version=2))
+        # Schema v2 registry with activeWorkspaceId and per-project workspaces
+        v2_projects = {
+            "version": 2,
+            "activeProjectId": "proj_1",
+            "activeWorkspaceId": "ws-proj_1-main",
+            "activeSessionId": "",
+            "nextSessionNum": 2,
+            "projects": [
+                {
+                    "id": "proj_1",
+                    "name": "Castor",
+                    "path": "/workspace/castor",
+                    "colorIndex": 1,
+                    "workspaces": [
+                        {
+                            "id": "ws-proj_1-main",
+                            "name": "Main",
+                            "path": "/workspace/castor",
+                            "worktree": "",
+                            "branch": "main",
+                            "isDefault": True,
+                        },
+                        {
+                            "id": "ws-proj_1-wt1",
+                            "name": "feat/ws",
+                            "path": "/workspace/castor-wt1",
+                            "worktree": "feat/ws",
+                            "branch": "feat/ws",
+                            "isDefault": False,
+                        },
+                    ],
+                    "sessions": [],
+                }
+            ],
+        }
+        self.assertValid(schema, v2_projects)
+
+        # Unsupported version
+        self.assertInvalid(schema, dict(empty_projects, version=3))
+        self.assertInvalid(schema, dict(v2_projects, projects=[dict(v2_projects["projects"][0], workspaces=[{"id": "w1"}])]))
 
         # colorIndex outside 0..7 palette bounds
         bad_color = {
