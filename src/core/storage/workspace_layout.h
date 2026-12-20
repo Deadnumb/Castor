@@ -33,6 +33,10 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarChanged)
     Q_PROPERTY(bool rightSidebarOpen READ rightSidebarOpen WRITE setRightSidebarOpen NOTIFY sidebarChanged)
     Q_PROPERTY(int rightSidebarWidth READ rightSidebarWidth WRITE setRightSidebarWidth NOTIFY sidebarChanged)
+    Q_PROPERTY(QStringList leftPanels READ leftPanels NOTIFY sidebarChanged)
+    Q_PROPERTY(QStringList rightPanels READ rightPanels NOTIFY sidebarChanged)
+    Q_PROPERTY(QString activeLeftPanel READ activeLeftPanel WRITE setActiveLeftPanel NOTIFY sidebarChanged)
+    Q_PROPERTY(QString activeRightPanel READ activeRightPanel WRITE setActiveRightPanel NOTIFY sidebarChanged)
     Q_PROPERTY(bool worktreesEnabled READ worktreesEnabled WRITE setWorktreesEnabled NOTIFY sidebarChanged)
     Q_PROPERTY(QVariantMap rootNode READ rootNode NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList allTabs READ allTabs NOTIFY allTabsChanged)
@@ -88,6 +92,15 @@ public:
 
     int rightSidebarWidth() const { return m_rightSidebarWidth; }
     void setRightSidebarWidth(int width);
+
+    QStringList leftPanels() const { return m_leftPanels; }
+    QStringList rightPanels() const { return m_rightPanels; }
+    QString activeLeftPanel() const { return m_activeLeftPanel; }
+    void setActiveLeftPanel(const QString &panelId);
+    QString activeRightPanel() const { return m_activeRightPanel; }
+    void setActiveRightPanel(const QString &panelId);
+    Q_INVOKABLE void movePanel(const QString &panelId, const QString &targetSide, int targetIndex = -1);
+    Q_INVOKABLE void focusPanel(const QString &panelId);
 
     bool worktreesEnabled() const { return m_worktreesEnabled; }
     void setWorktreesEnabled(bool enabled);
@@ -195,6 +208,10 @@ private:
     int m_sidebarWidth = 252;
     bool m_rightSidebarOpen = true;
     int m_rightSidebarWidth = 272;
+    QStringList m_leftPanels{QStringLiteral("sessions")};
+    QStringList m_rightPanels{QStringLiteral("files"), QStringLiteral("git")};
+    QString m_activeLeftPanel = QStringLiteral("sessions");
+    QString m_activeRightPanel = QStringLiteral("files");
     bool m_worktreesEnabled = false;
     QTimer m_saveTimer;
     QString m_activeWorkspaceId = QStringLiteral("default");

@@ -116,6 +116,10 @@ struct WorkspaceLayoutDoc {
     std::optional<int> sidebarWidth;
     bool rightSidebarOpen = true;
     std::optional<int> rightSidebarWidth;
+    std::optional<std::vector<std::string>> leftPanels;
+    std::optional<std::vector<std::string>> rightPanels;
+    std::optional<std::string> activeLeftPanel;
+    std::optional<std::string> activeRightPanel;
     bool worktreesEnabled = false;
     std::string activeGroupId = "grp-1";
     std::optional<std::string> activeWorkspaceId;

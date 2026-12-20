@@ -84,6 +84,7 @@ Rectangle {
                 visible: groupRoot.isTopEdge
                 anchors.fill: parent
                 onPressed: {
+                    if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                     if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                     windowHost.startSystemMove()
                 }
@@ -94,6 +95,7 @@ Rectangle {
                 visible: !groupRoot.isTopEdge
                 anchors.fill: parent
                 onPressed: {
+                    if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                     if (groupRoot.groupId.length > 0) {
                         layoutStore.activeGroupId = groupRoot.groupId
                     }
@@ -117,6 +119,7 @@ Rectangle {
                         visible: groupRoot.isTopEdge
                         anchors.fill: parent
                         onPressed: {
+                            if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                             if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                             windowHost.startSystemMove()
                         }
@@ -129,6 +132,7 @@ Rectangle {
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: function(mouse) {
+                            if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                             if (groupRoot.groupId.length > 0) {
                                 layoutStore.activeGroupId = groupRoot.groupId
                             }
@@ -178,6 +182,7 @@ Rectangle {
                                         const _d = layoutStore.dirtyRevision
                                         return layoutStore.isTabDirty(tabSlot.modelData)
                                     }
+                                    readonly property bool isPreview: Boolean(meta && meta.isPreview)
                                     readonly property bool nextIsActive: (index + 1 < groupRoot.tabIds.length)
                                         && (groupRoot.tabIds[index + 1] === groupRoot.activeTabId)
                                     readonly property bool showTrailingDivider: (index + 1 < groupRoot.tabIds.length)
@@ -252,6 +257,7 @@ Rectangle {
                                                 font.family: Theme.uiFont
                                                 font.pixelSize: Theme.fontSm
                                                 font.weight: tabSlot.isActive ? Font.Medium : Font.Normal
+                                                font.italic: tabSlot.isPreview
                                                 color: tabSlot.isActive ? Theme.textPrimary : Theme.textSecondary
                                                 elide: Text.ElideRight
                                                 renderType: Text.NativeRendering
@@ -302,7 +308,7 @@ Rectangle {
                                             id: tabMa
                                             anchors.fill: parent
                                             z: -1
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                             preventStealing: true
                                             cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
@@ -311,6 +317,14 @@ Rectangle {
                                             property bool dragging: false
 
                                             onPressed: function(mouse) {
+                                                if (mouse.button === Qt.MiddleButton) {
+                                                    if (groupRoot.dragHost && groupRoot.dragHost.requestCloseTab) {
+                                                        groupRoot.dragHost.requestCloseTab(tabSlot.modelData)
+                                                    } else {
+                                                        Qt.callLater(function() { layoutStore.closeTab(tabSlot.modelData) })
+                                                    }
+                                                    return
+                                                }
                                                 if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                                                 if (mouse.button === Qt.RightButton) {
                                                     if (groupRoot.dragHost) {
@@ -343,6 +357,12 @@ Rectangle {
                                                     && tabSlot.meta.sessionId && tabSlot.meta.sessionId.length > 0
                                                     && tabSlot.meta.sessionId !== agentBridge.activeSessionId) {
                                                     agentBridge.selectSession(tabSlot.meta.sessionId)
+                                                }
+                                            }
+
+                                            onDoubleClicked: function(mouse) {
+                                                if (mouse.button === Qt.LeftButton && tabSlot.isPreview) {
+                                                    layoutStore.promotePreviewTab(tabSlot.modelData)
                                                 }
                                             }
 
@@ -454,6 +474,20 @@ Rectangle {
                         implicitHeight: Math.round(24 * Theme.uiScale)
                         onClicked: Qt.callLater(function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) })
                     }
+
+                    CastorIconButton {
+                        objectName: "btn_zoom_group_" + groupRoot.groupId
+                        accessibleName: layoutStore.isGroupZoomed ? "Restore Pane" : "Maximize Pane"
+                        tooltipText: layoutStore.isGroupZoomed ? "退出放大" : "放大窗格"
+                        tooltipShortcut: "Ctrl+Shift+M"
+                        iconName: layoutStore.isGroupZoomed ? "restore" : "maximize"
+                        iconSize: Math.round(13 * Theme.uiScale)
+                        implicitWidth: Math.round(24 * Theme.uiScale)
+                        implicitHeight: Math.round(24 * Theme.uiScale)
+                        visible: layoutStore.groupCount > 1 || layoutStore.isGroupZoomed
+                        active: layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === groupRoot.groupId
+                        onClicked: layoutStore.toggleZoomGroup(groupRoot.groupId)
+                    }
                 }
             }
 
@@ -486,6 +520,7 @@ Rectangle {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onPressed: {
+                    if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                     if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                 }
                 onClicked: function(mouse) {

@@ -122,5 +122,31 @@ int runWorkspaceCoreQtTests()
     WS_CHECK(layout.zoomedGroupId().isEmpty());
     WS_CHECK(!layout.isGroupZoomed());
 
+    // 6. Atomic panel moves, empty-side auto-collapse, focusPanel, and reload persistence.
+    WS_CHECK(layout.leftPanels() == QStringList({QStringLiteral("sessions")}));
+    WS_CHECK(layout.rightPanels() == QStringList({QStringLiteral("files"), QStringLiteral("git")}));
+    layout.movePanel(QStringLiteral("sessions"), QStringLiteral("right"), 0);
+    WS_CHECK(layout.leftPanels().isEmpty());
+    WS_CHECK(layout.sidebarCollapsed());
+    WS_CHECK(layout.activeLeftPanel().isEmpty());
+    WS_CHECK(layout.rightPanels() == QStringList({QStringLiteral("sessions"), QStringLiteral("files"), QStringLiteral("git")}));
+    WS_CHECK(layout.activeRightPanel() == QLatin1String("sessions"));
+    WS_CHECK(layout.rightSidebarOpen());
+
+    layout.focusPanel(QStringLiteral("git"));
+    WS_CHECK(layout.activeRightPanel() == QLatin1String("git"));
+
+    layout.movePanel(QStringLiteral("files"), QStringLiteral("left"), -1);
+    WS_CHECK(layout.leftPanels() == QStringList({QStringLiteral("files")}));
+    WS_CHECK(layout.activeLeftPanel() == QLatin1String("files"));
+    WS_CHECK(!layout.sidebarCollapsed());
+    layout.saveNow();
+
+    WorkspaceLayoutStore reloaded(dataDir);
+    WS_CHECK(reloaded.leftPanels() == QStringList({QStringLiteral("files")}));
+    WS_CHECK(reloaded.activeLeftPanel() == QLatin1String("files"));
+    WS_CHECK(reloaded.rightPanels() == QStringList({QStringLiteral("sessions"), QStringLiteral("git")}));
+    WS_CHECK(reloaded.activeRightPanel() == QLatin1String("git"));
+
     return 0;
 }

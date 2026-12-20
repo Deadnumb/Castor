@@ -398,13 +398,11 @@ void TerminalSGNode::rebuildRow(int row,
                 }
             } else {
                 const float t = invDpr;
-                const uint8_t hr = lightThemeBg ? 88 : 180;
-                const uint8_t hg = lightThemeBg ? 98 : 188;
-                const uint8_t hb = lightThemeBg ? 116 : 200;
-                appendBgQuad(cache.bgVerts, x, y + t, singleW, t, hr, hg, hb, 175);
-                appendBgQuad(cache.bgVerts, x, y + ch - 2.0f * t, singleW, t, hr, hg, hb, 175);
-                appendBgQuad(cache.bgVerts, x, y + t, t, ch - 2.0f * t, hr, hg, hb, 175);
-                appendBgQuad(cache.bgVerts, x + singleW - t, y + t, t, ch - 2.0f * t, hr, hg, hb, 175);
+                const uint8_t ha = 191;
+                appendBgQuad(cache.bgVerts, x, y, singleW, t, curR, curG, curB, ha);
+                appendBgQuad(cache.bgVerts, x, y + ch - t, singleW, t, curR, curG, curB, ha);
+                appendBgQuad(cache.bgVerts, x, y + t, t, std::max(0.0f, ch - 2.0f * t), curR, curG, curB, ha);
+                appendBgQuad(cache.bgVerts, x + singleW - t, y + t, t, std::max(0.0f, ch - 2.0f * t), curR, curG, curB, ha);
                 hasOverlayDecoration = true;
             }
         }
@@ -559,7 +557,7 @@ void TerminalSGNode::syncFrame(QQuickWindow *win, const TermRenderSnapshot &snap
                       dpr, state.cellW, state.cellH, state.baseline);
 
     const int rowCount = std::min(snap.rows, static_cast<int>(snap.visibleLines.size()));
-    const bool cursorBlinkVisible = !snap.cursorBlink || state.cursorBlinkOn;
+    const bool cursorBlinkVisible = !state.hasFocus || !snap.cursorBlink || state.cursorBlinkOn;
     const uint64_t atlasGen = m_atlas->generation();
 
     const bool metricsOrThemeChanged =
