@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFont>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -9,7 +10,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// Recursive binary tab-group split tree paired with a flat live-tab metadata pool.
+// Recursive binary tab-group split tree paired with a flat live-tab metadata pool,
+// isolated per workspace id inside layoutsByWorkspace[workspaceId].
 // Layout-only mutations (splitting, dragging tabs across groups, or switching active tabs)
 // emit layoutChanged() without allTabsChanged(), keeping live terminals and chats alive.
 class WorkspaceLayoutStore : public QObject {
@@ -34,7 +36,10 @@ class WorkspaceLayoutStore : public QObject {
     Q_PROPERTY(bool worktreesEnabled READ worktreesEnabled WRITE setWorktreesEnabled NOTIFY sidebarChanged)
     Q_PROPERTY(QVariantMap rootNode READ rootNode NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList allTabs READ allTabs NOTIFY allTabsChanged)
+    Q_PROPERTY(QString activeWorkspaceId READ activeWorkspaceId NOTIFY activeWorkspaceChanged)
     Q_PROPERTY(QString activeGroupId READ activeGroupId WRITE setActiveGroupId NOTIFY layoutChanged)
+    Q_PROPERTY(QString zoomedGroupId READ zoomedGroupId NOTIFY zoomedGroupChanged)
+    Q_PROPERTY(bool isGroupZoomed READ isGroupZoomed NOTIFY zoomedGroupChanged)
     Q_PROPERTY(QString activeTabId READ activeTabId NOTIFY layoutChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY layoutChanged)
     Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
@@ -89,8 +94,11 @@ public:
 
     QVariantMap rootNode() const { return m_rootNode; }
     QVariantList allTabs() const { return m_allTabs; }
+    QString activeWorkspaceId() const { return m_activeWorkspaceId; }
     QString activeGroupId() const { return m_activeGroupId; }
     void setActiveGroupId(const QString &groupId);
+    QString zoomedGroupId() const { return m_zoomedGroupId; }
+    bool isGroupZoomed() const { return !m_zoomedGroupId.isEmpty(); }
     QString activeTabId() const;
     int groupCount() const;
     int layoutRevision() const { return m_layoutRevision; }
@@ -108,6 +116,18 @@ public:
     Q_INVOKABLE void setCategoryScale(const QString &category, double scale);
     Q_INVOKABLE void adjustCategoryZoom(const QString &category, int steps);
     Q_INVOKABLE void resetCategoryZoom(const QString &category);
+
+    Q_INVOKABLE bool switchWorkspace(const QString &workspaceId);
+    Q_INVOKABLE QStringList knownWorkspaceIds() const;
+    Q_INVOKABLE bool removeWorkspaceLayout(const QString &workspaceId);
+    Q_INVOKABLE void toggleZoomGroup(const QString &groupId = QString());
+    Q_INVOKABLE QString openFileTab(const QString &filePath,
+                                    const QString &title = QString(),
+                                    const QString &groupId = QString(),
+                                    bool preview = true,
+                                    const QString &projectPath = QString());
+    Q_INVOKABLE bool promotePreviewTab(const QString &tabId);
+    Q_INVOKABLE QString findOrFocusSessionTab(const QString &sessionId);
 
     Q_INVOKABLE QString openTab(const QString &kind,
                                 const QString &title = QString(),
@@ -136,30 +156,27 @@ signals:
     void uiScaleChanged();
     void categoryScalesChanged();
     void sidebarChanged();
+    void activeWorkspaceChanged();
+    void zoomedGroupChanged();
     void allTabsChanged();
     void layoutChanged();
     void dirtyTabsChanged();
 
 private:
+    struct WorkspaceSplitState {
+        QVariantMap rootNode;
+        QVariantList allTabs;
+        QString activeGroupId = QStringLiteral("grp-1");
+        QString zoomedGroupId;
+    };
+
     QString storagePath() const;
     void scheduleSave();
     void loadOrInit();
     void initEmptyLayout();
-    int countGroups(const QVariantMap &node) const;
-    bool hasGroup(const QVariantMap &node, const QString &groupId) const;
-    QString firstGroupId(const QVariantMap &node) const;
-    QVariantMap findGroup(const QVariantMap &node, const QString &groupId) const;
-    QString findGroupContainingTab(const QVariantMap &node, const QString &tabId) const;
-    QVariantMap addTabToGroupRec(const QVariantMap &node, const QString &groupId, const QString &tabId, bool &added);
-    QVariantMap setGroupActiveTabRec(const QVariantMap &node, const QString &groupId, const QString &tabId);
-    QVariantMap removeTabFromTreeRec(const QVariantMap &node, const QString &tabId, bool collapseEmpty, bool &removed);
-    QVariantMap wrapGroupInSplitRec(const QVariantMap &node,
-                                    const QString &targetGroupId,
-                                    const QString &orientation,
-                                    bool placeFirst,
-                                    const QVariantMap &newGroup,
-                                    bool &wrapped);
-    QVariantMap updateSplitRatioRec(const QVariantMap &node, const QString &splitId, double ratio);
+    void stashActiveWorkspaceState();
+    void sanitizeZoomedGroup();
+    bool promotePreviewTabInternal(const QString &tabId, bool emitAndSave);
 
     QString m_dataDir;
     QString m_skin = QStringLiteral("light");
@@ -180,9 +197,12 @@ private:
     int m_rightSidebarWidth = 272;
     bool m_worktreesEnabled = false;
     QTimer m_saveTimer;
+    QString m_activeWorkspaceId = QStringLiteral("default");
+    QHash<QString, WorkspaceSplitState> m_layoutsByWorkspace;
     QVariantMap m_rootNode;
     QVariantList m_allTabs;
     QString m_activeGroupId = QStringLiteral("grp-1");
+    QString m_zoomedGroupId;
     int m_nextId = 20;
     int m_layoutRevision = 1;
     QSet<QString> m_dirtyTabs;

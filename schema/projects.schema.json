@@ -6,10 +6,11 @@
   "type": "object",
   "required": ["version", "activeProjectId", "activeSessionId", "projects"],
   "properties": {
-    "version": { "const": 1 },
+    "version": { "enum": [1, 2] },
     "activeProjectId": { "type": "string" },
     "activeSessionId": { "type": "string" },
     "nextSessionNum": { "type": "integer", "minimum": 1 },
+    "activeWorkspaceId": { "type": "string" },
     "projects": {
       "type": "array",
       "items": { "$ref": "#/$defs/projectEntry" }
@@ -17,6 +18,19 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "workspaceEntry": {
+      "type": "object",
+      "required": ["id", "name", "path"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "worktree": { "type": "string" },
+        "branch": { "type": "string" },
+        "isDefault": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "sessionSummary": {
       "type": "object",
       "required": ["id", "title"],
@@ -46,6 +60,10 @@
         "worktrees": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "workspaces": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/workspaceEntry" }
         },
         "sessions": {
           "type": "array",

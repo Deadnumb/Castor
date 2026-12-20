@@ -140,6 +140,8 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         emit workspaceChanged();
     });
     connect(m_projectStore.get(), &ProjectStore::projectsChanged, this, &AgentBridge::projectsChanged);
+    connect(m_projectStore.get(), &ProjectStore::activeWorkspaceChanged, this, &AgentBridge::activeWorkspaceChanged);
+    connect(m_projectStore.get(), &ProjectStore::workspacesChanged, this, &AgentBridge::workspacesChanged);
     connect(m_projectStore.get(), &ProjectStore::projectFilesChanged, this, &AgentBridge::projectFilesChanged);
     connect(m_projectStore.get(), &ProjectStore::gitChanged, this, &AgentBridge::gitChanged);
 
@@ -256,6 +258,8 @@ QString AgentBridge::workspacePath() const { return m_projectStore->activeProjec
 void AgentBridge::setWorkspacePath(const QString &path) { m_projectStore->setActiveProjectPath(path); }
 
 QString AgentBridge::activeProjectId() const { return m_projectStore->activeProjectId(); }
+QString AgentBridge::activeWorkspaceId() const { return m_projectStore->activeWorkspaceId(); }
+QVariantList AgentBridge::activeProjectWorkspaces() const { return m_projectStore->activeProjectWorkspaces(); }
 
 QString AgentBridge::activeModel() const { return m_runtime->activeModel(); }
 void AgentBridge::setActiveModel(const QString &model) { m_runtime->setActiveModel(model); }
@@ -315,6 +319,29 @@ void AgentBridge::setProjectAppearance(const QString &projectId, const QString &
 }
 void AgentBridge::selectProject(const QString &projectId) { m_projectStore->selectProject(projectId); }
 void AgentBridge::selectSession(const QString &sessionId) { m_runtime->selectSession(sessionId); }
+
+QVariantList AgentBridge::projectWorkspaces(const QString &projectId) const
+{
+    return m_projectStore->projectWorkspaces(projectId);
+}
+
+bool AgentBridge::setActiveWorkspace(const QString &workspaceId)
+{
+    return m_projectStore->setActiveWorkspace(workspaceId, true);
+}
+
+QString AgentBridge::createWorkspace(const QString &projectId,
+                                     const QString &name,
+                                     const QString &worktreePath,
+                                     const QString &branch)
+{
+    return m_projectStore->createWorkspace(projectId, name, worktreePath, branch);
+}
+
+bool AgentBridge::removeWorkspace(const QString &workspaceId)
+{
+    return m_projectStore->removeWorkspace(workspaceId);
+}
 
 QVariantList AgentBridge::projectWorktrees(const QString &projectId) const
 {

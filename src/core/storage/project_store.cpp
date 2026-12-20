@@ -20,106 +20,29 @@
 #include <filesystem>
 
 namespace {
-
-constexpr int kProjectsSchemaVersion = 1;
+constexpr int kProjectsSchemaVersion = 2;
 constexpr qint64 kMaxDocumentReadBytes = 256 * 1024;
-
-QString inferVendorFromHint(const QString &hint)
-{
-    const QString s = hint.trimmed().toLower();
-    if (s.isEmpty()) return QString();
-    if (s.contains(QLatin1String("claude")) || s.contains(QLatin1String("anthropic"))) {
-        return QStringLiteral("claude");
-    }
-    if (s.contains(QLatin1String("antigravity")) || s.contains(QLatin1String("agy"))
-        || s.contains(QLatin1String("gemini")) || s.contains(QLatin1String("google"))) {
-        return QStringLiteral("antigravity");
-    }
-    if (s.contains(QLatin1String("opencode"))) {
-        return QStringLiteral("opencode");
-    }
-    if (s.contains(QLatin1String("cursor"))) {
-        return QStringLiteral("cursor");
-    }
-    if (s.contains(QLatin1String("openai")) || s.contains(QLatin1String("codex")) || s.contains(QLatin1String("gpt"))) {
-        return QStringLiteral("openai");
-    }
-    return QString();
-}
-
-QString inferSessionVendor(const QVariantMap &sess, const QString &fallbackHint = QString())
-{
-    const QString fromVendor = inferVendorFromHint(sess.value(QStringLiteral("vendor")).toString());
-    if (!fromVendor.isEmpty()) return fromVendor;
-    const QString fromProvider = inferVendorFromHint(sess.value(QStringLiteral("provider")).toString());
-    if (!fromProvider.isEmpty()) return fromProvider;
-    const QString fromModel = inferVendorFromHint(sess.value(QStringLiteral("model")).toString());
-    if (!fromModel.isEmpty()) return fromModel;
-    const QString fromFallback = inferVendorFromHint(fallbackHint);
-    if (!fromFallback.isEmpty()) return fromFallback;
-    return QStringLiteral("openai");
-}
-
-QString normalizeSessionStatus(const QString &raw, bool liveFallback = false)
-{
-    const QString s = raw.trimmed().toLower();
-    if (s == QLatin1String("running")
-        || s == QLatin1String("completed")
-        || s == QLatin1String("waiting")
-        || s == QLatin1String("failed")
-        || s == QLatin1String("idle")) {
-        return s;
-    }
-    return liveFallback ? QStringLiteral("running") : QStringLiteral("idle");
-}
-
-QString monogramLetter(const QString &name)
-{
-    const QString clean = name.trimmed();
-    for (const QChar ch : clean) {
-        if (ch.isLetterOrNumber()) {
-            return QString(ch.toUpper());
-        }
-    }
-    return clean.isEmpty() ? QStringLiteral("?") : clean.left(1).toUpper();
-}
-
-int stableColorIndex(const QString &seed)
-{
-    // 32-bit FNV-1a hash maps project names deterministically onto the 8-color badge palette.
+QString inferVendorFromHint(const QString &h) { return castor::storage::inferProjectVendorHint(h); }
+QString inferSessionVendor(const QVariantMap &s, const QString &fb = QString()) { return castor::storage::inferProjectSessionVendor(s, fb); }
+QString normalizeSessionStatus(const QString &r, bool live = false) { return castor::storage::normalizeProjectSessionStatus(r, live); }
+QString monogramLetter(const QString &n) { return castor::storage::projectMonogramLetter(n); }
+int stableColorIndex(const QString &seed) {
     uint32_t h = 2166136261u;
-    for (const QChar ch : seed) {
-        h ^= static_cast<uint32_t>(ch.unicode());
-        h *= 16777619u;
-    }
+    for (const QChar ch : seed) { h ^= static_cast<uint32_t>(ch.unicode()); h *= 16777619u; }
     return static_cast<int>(h % 8u);
 }
-
-bool isIgnoredEntry(const QString &name)
-{
+bool isIgnoredEntry(const QString &name) {
     static const QSet<QString> kIgnored = {
-        QStringLiteral(".git"),
-        QStringLiteral(".xmake"),
-        QStringLiteral(".audit"),
-        QStringLiteral("build"),
-        QStringLiteral("node_modules"),
-        QStringLiteral("__pycache__"),
-        QStringLiteral(".vs"),
-        QStringLiteral(".vscode"),
-        QStringLiteral("dist"),
-        QStringLiteral("target"),
+        QStringLiteral(".git"), QStringLiteral(".xmake"), QStringLiteral(".audit"),
+        QStringLiteral("build"), QStringLiteral("node_modules"), QStringLiteral("__pycache__"),
+        QStringLiteral(".vs"), QStringLiteral(".vscode"), QStringLiteral("dist"), QStringLiteral("target"),
     };
     return kIgnored.contains(name);
 }
-
-bool isMarkdownPath(const QString &filePath)
-{
-    const QString ext = QFileInfo(filePath).suffix().toLower();
-    return ext == QLatin1String("md")
-        || ext == QLatin1String("markdown")
-        || ext == QLatin1String("mdx");
+bool isMarkdownPath(const QString &p) {
+    const QString ext = QFileInfo(p).suffix().toLower();
+    return ext == QLatin1String("md") || ext == QLatin1String("markdown") || ext == QLatin1String("mdx");
 }
-
 } // namespace
 
 ProjectStore::ProjectStore(const QString &dataDir, QObject *parent)
@@ -145,12 +68,23 @@ QString ProjectStore::projectsStorePath() const
     return QDir(baseDataDir()).filePath(QStringLiteral("projects.json"));
 }
 
+QString ProjectStore::defaultWorkspaceId(const QString &projectId)
+{
+    return castor::storage::defaultWorkspaceIdForProject(projectId);
+}
+
+void ProjectStore::ensureDefaultWorkspace(QVariantMap &proj) const
+{
+    castor::storage::ensureProjectDefaultWorkspace(proj);
+}
+
 void ProjectStore::refreshGitMetadata(QVariantMap &proj) const
 {
     const QString path = proj.value(QStringLiteral("path")).toString();
     const QString branch = GitClient::readBranchDirect(path);
     proj.insert(QStringLiteral("branch"), branch);
     proj.insert(QStringLiteral("worktrees"), GitClient::readWorktreesDirect(path, branch));
+    ensureDefaultWorkspace(proj);
 }
 
 void ProjectStore::load()
@@ -159,6 +93,7 @@ void ProjectStore::load()
     m_activeProjectId.clear();
     m_activeProjectName.clear();
     m_activeProjectPath.clear();
+    m_activeWorkspaceId.clear();
     m_activeSessionId.clear();
     m_projectFiles.clear();
     m_fileBrowserRelPath.clear();
@@ -183,14 +118,23 @@ void ProjectStore::load()
             m_activeSessionId.clear();
         }
 
+        const QString savedWsId = QString::fromStdString(doc.activeWorkspaceId.value_or(""));
         const QString savedProjId = QString::fromStdString(doc.activeProjectId);
-        const bool restored = !savedProjId.isEmpty() && selectProjectInternal(savedProjId, false);
+        bool restored = false;
+        if (!savedWsId.isEmpty() && !findWorkspace(savedWsId).isEmpty()) {
+            restored = setActiveWorkspace(savedWsId, false);
+        }
+        if (!restored && !savedProjId.isEmpty()) {
+            restored = selectProjectInternal(savedProjId, false);
+        }
         if (!restored && !m_projects.isEmpty()) {
             selectProjectInternal(m_projects.first().toMap().value(QStringLiteral("id")).toString(), false);
         }
     }
 
     emit projectsChanged();
+    emit workspacesChanged();
+    emit activeWorkspaceChanged();
 }
 
 void ProjectStore::save() const
@@ -200,10 +144,15 @@ void ProjectStore::save() const
     doc.activeProjectId = m_activeProjectId.toStdString();
     doc.activeSessionId = m_activeSessionId.toStdString();
     doc.nextSessionNum = qMax(1, m_nextSessionNum);
+    if (!m_activeWorkspaceId.isEmpty()) {
+        doc.activeWorkspaceId = m_activeWorkspaceId.toStdString();
+    }
     doc.projects.reserve(static_cast<std::size_t>(m_projects.size()));
 
     for (const QVariant &pv : m_projects) {
-        doc.projects.push_back(castor::storage::projectMapToDoc(pv.toMap()));
+        QVariantMap proj = pv.toMap();
+        ensureDefaultWorkspace(proj);
+        doc.projects.push_back(castor::storage::projectMapToDoc(proj));
     }
     castor::storage::saveProjectsDoc(projectsStorePath(), doc);
 }
@@ -260,13 +209,9 @@ QString ProjectStore::openProjectFolder(const QString &folderPath)
     const QString id = QStringLiteral("proj_") + QUuid::createUuid().toString(QUuid::Id128).left(8);
 
     QVariantMap proj{
-        {QStringLiteral("id"), id},
-        {QStringLiteral("name"), name},
-        {QStringLiteral("path"), clean},
-        {QStringLiteral("badgeLetter"), monogramLetter(name)},
-        {QStringLiteral("iconName"), QString()},
-        {QStringLiteral("colorIndex"), stableColorIndex(name)},
-        {QStringLiteral("sessions"), QVariantList{}},
+        {QStringLiteral("id"), id}, {QStringLiteral("name"), name}, {QStringLiteral("path"), clean},
+        {QStringLiteral("badgeLetter"), monogramLetter(name)}, {QStringLiteral("iconName"), QString()},
+        {QStringLiteral("colorIndex"), stableColorIndex(name)}, {QStringLiteral("sessions"), QVariantList{}},
     };
     refreshGitMetadata(proj);
     m_projects.prepend(proj);
@@ -290,6 +235,7 @@ void ProjectStore::removeProject(const QString &projectId)
             m_activeProjectId.clear();
             m_activeProjectName.clear();
             m_activeProjectPath.clear();
+            m_activeWorkspaceId.clear();
             m_projectFiles.clear();
             m_fileBrowserRelPath.clear();
             if (!m_projects.isEmpty()) {
@@ -297,10 +243,12 @@ void ProjectStore::removeProject(const QString &projectId)
             } else {
                 clearGitState();
                 emit workspaceChanged();
+                emit activeWorkspaceChanged();
                 emit projectFilesChanged();
             }
         }
         save();
+        emit workspacesChanged();
         emit projectsChanged();
         return;
     }
@@ -341,6 +289,15 @@ bool ProjectStore::selectProjectInternal(const QString &projectId, bool persist)
         m_activeProjectId = projectId;
         m_activeProjectName = proj.value(QStringLiteral("name")).toString();
         m_activeProjectPath = proj.value(QStringLiteral("path")).toString();
+        const QString mainWsId = defaultWorkspaceId(projectId);
+        const bool wsInProject = (findWorkspace(m_activeWorkspaceId).value(QStringLiteral("projectId")).toString() == projectId);
+        const QString nextWsId = wsInProject ? m_activeWorkspaceId : mainWsId;
+        const bool wsChanged = (m_activeWorkspaceId != nextWsId);
+        m_activeWorkspaceId = nextWsId;
+        if (wsInProject) {
+            const QString wsPath = findWorkspace(m_activeWorkspaceId).value(QStringLiteral("path")).toString();
+            if (!wsPath.isEmpty()) m_activeProjectPath = wsPath;
+        }
         m_fileBrowserRelPath.clear();
         refreshFiles();
         m_gitBranch = proj.value(QStringLiteral("branch")).toString();
@@ -350,11 +307,144 @@ bool ProjectStore::selectProjectInternal(const QString &projectId, bool persist)
         emit gitChanged();
         scheduleGitRefresh();
         emit workspaceChanged();
+        if (wsChanged) emit activeWorkspaceChanged();
+        emit workspacesChanged();
         emit projectsChanged();
         if (persist) {
             save();
         }
         return true;
+    }
+    return false;
+}
+
+QVariantList ProjectStore::activeProjectWorkspaces() const
+{
+    return projectWorkspaces(m_activeProjectId);
+}
+
+QVariantList ProjectStore::projectWorkspaces(const QString &projectId) const
+{
+    const QString targetId = projectId.isEmpty() ? m_activeProjectId : projectId;
+    for (const QVariant &pv : m_projects) {
+        const QVariantMap proj = pv.toMap();
+        if (proj.value(QStringLiteral("id")).toString() == targetId) {
+            return proj.value(QStringLiteral("workspaces")).toList();
+        }
+    }
+    return {};
+}
+
+QVariantMap ProjectStore::findWorkspace(const QString &workspaceId) const
+{
+    if (workspaceId.isEmpty()) return {};
+    for (const QVariant &pv : m_projects) {
+        const QVariantMap proj = pv.toMap();
+        const QString pid = proj.value(QStringLiteral("id")).toString();
+        for (const QVariant &wv : proj.value(QStringLiteral("workspaces")).toList()) {
+            QVariantMap ws = wv.toMap();
+            if (ws.value(QStringLiteral("id")).toString() == workspaceId) {
+                ws.insert(QStringLiteral("projectId"), pid);
+                return ws;
+            }
+        }
+    }
+    return {};
+}
+
+bool ProjectStore::setActiveWorkspace(const QString &workspaceId, bool persist)
+{
+    const QVariantMap ws = findWorkspace(workspaceId);
+    if (ws.isEmpty()) return false;
+    const QString projId = ws.value(QStringLiteral("projectId")).toString();
+    const QString wsPath = ws.value(QStringLiteral("path")).toString();
+    const bool wsChanged = (m_activeWorkspaceId != workspaceId);
+    const bool switchingProject = (projId != m_activeProjectId);
+    m_activeWorkspaceId = workspaceId;
+    if (switchingProject) {
+        selectProjectInternal(projId, false);
+    }
+    if (!wsPath.isEmpty() && m_activeProjectPath != wsPath) {
+        m_activeProjectPath = wsPath;
+        m_fileBrowserRelPath.clear();
+        refreshFiles();
+        m_gitBranch = GitClient::readBranchDirect(m_activeProjectPath);
+        m_gitDirtyCount = 0;
+        m_gitChangedFiles.clear();
+        m_gitCommits.clear();
+        emit gitChanged();
+        scheduleGitRefresh();
+    }
+    if (persist) save();
+    if (wsChanged) emit activeWorkspaceChanged();
+    if (!switchingProject) emit workspaceChanged();
+    return true;
+}
+
+QString ProjectStore::createWorkspace(const QString &projectId,
+                                      const QString &name,
+                                      const QString &worktreePath,
+                                      const QString &branch)
+{
+    const QString targetProjId = projectId.isEmpty() ? m_activeProjectId : projectId;
+    const QString cleanName = name.trimmed();
+    if (targetProjId.isEmpty() || cleanName.isEmpty()) return {};
+
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        if (proj.value(QStringLiteral("id")).toString() != targetProjId) continue;
+        ensureDefaultWorkspace(proj);
+        const QString projPath = proj.value(QStringLiteral("path")).toString();
+        const QString effectivePath = worktreePath.trimmed().isEmpty()
+            ? projPath
+            : QDir::cleanPath(worktreePath.trimmed());
+        const QString wsId = QStringLiteral("ws-%1-%2")
+            .arg(targetProjId, QUuid::createUuid().toString(QUuid::Id128).left(8));
+        const QString wtLabel = worktreePath.trimmed().isEmpty() ? QString() : cleanName;
+        QVariantList workspaces = proj.value(QStringLiteral("workspaces")).toList();
+        workspaces.append(QVariantMap{
+            {QStringLiteral("id"), wsId},
+            {QStringLiteral("name"), cleanName},
+            {QStringLiteral("path"), effectivePath},
+            {QStringLiteral("worktree"), wtLabel},
+            {QStringLiteral("branch"), branch.trimmed()},
+            {QStringLiteral("isDefault"), false},
+        });
+        proj.insert(QStringLiteral("workspaces"), workspaces);
+        m_projects[i] = proj;
+        save();
+        emit workspacesChanged();
+        emit projectsChanged();
+        return wsId;
+    }
+    return {};
+}
+
+bool ProjectStore::removeWorkspace(const QString &workspaceId)
+{
+    if (workspaceId.isEmpty()) return false;
+    for (int i = 0; i < m_projects.size(); ++i) {
+        QVariantMap proj = m_projects[i].toMap();
+        QVariantList workspaces = proj.value(QStringLiteral("workspaces")).toList();
+        for (int j = 0; j < workspaces.size(); ++j) {
+            const QVariantMap ws = workspaces[j].toMap();
+            if (ws.value(QStringLiteral("id")).toString() != workspaceId) continue;
+            if (ws.value(QStringLiteral("isDefault")).toBool()
+                || workspaceId == defaultWorkspaceId(proj.value(QStringLiteral("id")).toString())) {
+                return false;
+            }
+            workspaces.removeAt(j);
+            proj.insert(QStringLiteral("workspaces"), workspaces);
+            m_projects[i] = proj;
+            if (m_activeWorkspaceId == workspaceId) {
+                setActiveWorkspace(defaultWorkspaceId(proj.value(QStringLiteral("id")).toString()), true);
+            } else {
+                save();
+            }
+            emit workspacesChanged();
+            emit projectsChanged();
+            return true;
+        }
     }
     return false;
 }
@@ -384,20 +474,19 @@ ProjectSessionInfo ProjectStore::findSession(const QString &sessionId) const
         const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
         for (const QVariant &sv : sessions) {
             const QVariantMap sess = sv.toMap();
-            if (sess.value(QStringLiteral("id")).toString() == sessionId) {
-                info.found = true;
-                info.projectId = proj.value(QStringLiteral("id")).toString();
-                info.projectName = proj.value(QStringLiteral("name")).toString();
-                info.projectPath = proj.value(QStringLiteral("path")).toString();
-                info.sessionId = sessionId;
-                info.title = sess.value(QStringLiteral("title")).toString();
-                info.vendor = inferSessionVendor(sess);
-                info.worktree = sess.value(QStringLiteral("worktree")).toString();
-                info.worktreePath = sess.value(QStringLiteral("worktreePath")).toString();
-                info.live = sess.value(QStringLiteral("live")).toBool();
-                info.status = normalizeSessionStatus(sess.value(QStringLiteral("status")).toString(), info.live);
-                return info;
-            }
+            if (sess.value(QStringLiteral("id")).toString() != sessionId) continue;
+            info.found = true;
+            info.projectId = proj.value(QStringLiteral("id")).toString();
+            info.projectName = proj.value(QStringLiteral("name")).toString();
+            info.projectPath = proj.value(QStringLiteral("path")).toString();
+            info.sessionId = sessionId;
+            info.title = sess.value(QStringLiteral("title")).toString();
+            info.vendor = inferSessionVendor(sess);
+            info.worktree = sess.value(QStringLiteral("worktree")).toString();
+            info.worktreePath = sess.value(QStringLiteral("worktreePath")).toString();
+            info.live = sess.value(QStringLiteral("live")).toBool();
+            info.status = normalizeSessionStatus(sess.value(QStringLiteral("status")).toString(), info.live);
+            return info;
         }
     }
     return info;
@@ -436,29 +525,25 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
         const QString effectiveWtPath = worktreePath.trimmed();
 
         QVariantMap sessEntry{
-            {QStringLiteral("id"), id},
-            {QStringLiteral("title"), title},
-            {QStringLiteral("worktree"), effectiveWorktree},
-            {QStringLiteral("vendor"), vendor},
-            {QStringLiteral("status"), QStringLiteral("idle")},
-            {QStringLiteral("live"), false},
+            {QStringLiteral("id"), id}, {QStringLiteral("title"), title},
+            {QStringLiteral("worktree"), effectiveWorktree}, {QStringLiteral("vendor"), vendor},
+            {QStringLiteral("status"), QStringLiteral("idle")}, {QStringLiteral("live"), false},
             {QStringLiteral("updatedAt"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))},
         };
-        if (!effectiveWtPath.isEmpty()) {
-            sessEntry.insert(QStringLiteral("worktreePath"), effectiveWtPath);
-        }
+        if (!effectiveWtPath.isEmpty()) sessEntry.insert(QStringLiteral("worktreePath"), effectiveWtPath);
 
         QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
         sessions.prepend(sessEntry);
         proj.insert(QStringLiteral("sessions"), sessions);
-        if (!worktreeName.trimmed().isEmpty()) {
-            refreshGitMetadata(proj);
-        }
+        if (!worktreeName.trimmed().isEmpty()) refreshGitMetadata(proj);
         m_projects[i] = proj;
 
         m_activeProjectId = targetProjId;
         m_activeProjectName = proj.value(QStringLiteral("name")).toString();
         m_activeProjectPath = proj.value(QStringLiteral("path")).toString();
+        if (switchingProject) {
+            m_activeWorkspaceId = defaultWorkspaceId(targetProjId);
+        }
         m_activeSessionId = id;
 
         info.found = true;
@@ -475,9 +560,7 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
         break;
     }
 
-    if (!info.found) {
-        return info;
-    }
+    if (!info.found) return info;
 
     if (switchingProject) {
         m_fileBrowserRelPath.clear();
@@ -488,6 +571,7 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
         m_gitCommits.clear();
         emit gitChanged();
         scheduleGitRefresh();
+        emit activeWorkspaceChanged();
     }
 
     save();
@@ -496,35 +580,25 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
     return info;
 }
 
-QString ProjectStore::updateSessionMetadata(const QString &sessionId,
-                                            bool live,
-                                            const QString &titleIfDefault)
+QString ProjectStore::updateSessionMetadata(const QString &sessionId, bool live, const QString &titleIfDefault)
 {
     if (sessionId.isEmpty()) return QString();
-
     const QString nowStr = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"));
     for (int i = 0; i < m_projects.size(); ++i) {
         QVariantMap proj = m_projects[i].toMap();
         QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
         for (int j = 0; j < sessions.size(); ++j) {
             QVariantMap sess = sessions[j].toMap();
-            if (sess.value(QStringLiteral("id")).toString() != sessionId) {
-                continue;
-            }
+            if (sess.value(QStringLiteral("id")).toString() != sessionId) continue;
             sess.insert(QStringLiteral("live"), live);
             sess.insert(QStringLiteral("updatedAt"), nowStr);
-            if (!sess.contains(QStringLiteral("vendor"))) {
-                sess.insert(QStringLiteral("vendor"), inferSessionVendor(sess));
-            }
+            if (!sess.contains(QStringLiteral("vendor"))) sess.insert(QStringLiteral("vendor"), inferSessionVendor(sess));
             if (live) {
                 sess.insert(QStringLiteral("status"), QStringLiteral("running"));
             } else {
                 const QString curStatus = sess.value(QStringLiteral("status")).toString();
-                if (curStatus.isEmpty() || curStatus == QLatin1String("running")) {
-                    sess.insert(QStringLiteral("status"), QStringLiteral("idle"));
-                }
+                if (curStatus.isEmpty() || curStatus == QLatin1String("running")) sess.insert(QStringLiteral("status"), QStringLiteral("idle"));
             }
-
             QString effectiveTitle = sess.value(QStringLiteral("title")).toString();
             if (!titleIfDefault.isEmpty() && effectiveTitle.startsWith(QStringLiteral("新对话 "))) {
                 effectiveTitle = titleIfDefault.left(28).trimmed();
@@ -546,24 +620,16 @@ void ProjectStore::setSessionStatus(const QString &sessionId, const QString &sta
     if (sessionId.isEmpty()) return;
     const QString norm = normalizeSessionStatus(status, false);
     const bool isRunning = (norm == QLatin1String("running"));
-
     for (int i = 0; i < m_projects.size(); ++i) {
         QVariantMap proj = m_projects[i].toMap();
         QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
         for (int j = 0; j < sessions.size(); ++j) {
             QVariantMap sess = sessions[j].toMap();
-            if (sess.value(QStringLiteral("id")).toString() != sessionId) {
-                continue;
-            }
-            if (sess.value(QStringLiteral("status")).toString() == norm
-                && sess.value(QStringLiteral("live")).toBool() == isRunning) {
-                return;
-            }
+            if (sess.value(QStringLiteral("id")).toString() != sessionId) continue;
+            if (sess.value(QStringLiteral("status")).toString() == norm && sess.value(QStringLiteral("live")).toBool() == isRunning) return;
             sess.insert(QStringLiteral("status"), norm);
             sess.insert(QStringLiteral("live"), isRunning);
-            if (!sess.contains(QStringLiteral("vendor"))) {
-                sess.insert(QStringLiteral("vendor"), inferSessionVendor(sess));
-            }
+            if (!sess.contains(QStringLiteral("vendor"))) sess.insert(QStringLiteral("vendor"), inferSessionVendor(sess));
             sessions[j] = sess;
             proj.insert(QStringLiteral("sessions"), sessions);
             m_projects[i] = proj;
@@ -578,18 +644,13 @@ void ProjectStore::setSessionVendor(const QString &sessionId, const QString &ven
     if (sessionId.isEmpty()) return;
     const QString inferred = inferVendorFromHint(vendorOrProvider);
     const QString vendor = inferred.isEmpty() ? QStringLiteral("openai") : inferred;
-
     for (int i = 0; i < m_projects.size(); ++i) {
         QVariantMap proj = m_projects[i].toMap();
         QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
         for (int j = 0; j < sessions.size(); ++j) {
             QVariantMap sess = sessions[j].toMap();
-            if (sess.value(QStringLiteral("id")).toString() != sessionId) {
-                continue;
-            }
-            if (sess.value(QStringLiteral("vendor")).toString() == vendor) {
-                return;
-            }
+            if (sess.value(QStringLiteral("id")).toString() != sessionId) continue;
+            if (sess.value(QStringLiteral("vendor")).toString() == vendor) return;
             sess.insert(QStringLiteral("vendor"), vendor);
             sessions[j] = sess;
             proj.insert(QStringLiteral("sessions"), sessions);
@@ -688,17 +749,14 @@ void ProjectStore::refreshFiles()
     const QFileInfoList entries = dir.entryInfoList(
         QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
         QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-
     const QDir rootDir(m_activeProjectPath);
     for (const QFileInfo &fi : entries) {
         if (isIgnoredEntry(fi.fileName())) continue;
         const bool isDir = fi.isDir();
         const QString rel = QDir::cleanPath(rootDir.relativeFilePath(fi.absoluteFilePath()));
         m_projectFiles.append(QVariantMap{
-            {QStringLiteral("name"), fi.fileName()},
-            {QStringLiteral("path"), QDir::cleanPath(fi.absoluteFilePath())},
-            {QStringLiteral("relPath"), rel},
-            {QStringLiteral("isDir"), isDir},
+            {QStringLiteral("name"), fi.fileName()}, {QStringLiteral("path"), QDir::cleanPath(fi.absoluteFilePath())},
+            {QStringLiteral("relPath"), rel}, {QStringLiteral("isDir"), isDir},
             {QStringLiteral("isMarkdown"), !isDir && isMarkdownPath(fi.fileName())},
         });
     }
@@ -707,32 +765,22 @@ void ProjectStore::refreshFiles()
 
 QVariantMap ProjectStore::readFileDocument(const QString &absFilePath, bool dark) const
 {
-    QVariantMap result;
     const QFileInfo fi(absFilePath);
-    result.insert(QStringLiteral("path"), QDir::cleanPath(absFilePath));
-    result.insert(QStringLiteral("title"), fi.fileName());
-    result.insert(QStringLiteral("exists"), fi.exists() && fi.isFile());
-
-    if (!fi.exists() || !fi.isFile()) {
-        result.insert(QStringLiteral("blocks"), QVariantList{});
-        return result;
-    }
-
+    QVariantMap result{
+        {QStringLiteral("path"), QDir::cleanPath(absFilePath)},
+        {QStringLiteral("title"), fi.fileName()},
+        {QStringLiteral("exists"), fi.exists() && fi.isFile()},
+    };
     QFile f(absFilePath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!fi.exists() || !fi.isFile() || !f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         result.insert(QStringLiteral("blocks"), QVariantList{});
         return result;
     }
-
-    QTextStream ts(&f);
-    const QString content = ts.read(kMaxDocumentReadBytes);
+    const QString content = QTextStream(&f).read(kMaxDocumentReadBytes);
     const bool isMd = isMarkdownPath(absFilePath);
     result.insert(QStringLiteral("isMarkdown"), isMd);
-    result.insert(QStringLiteral("language"),
-                  isMd ? QStringLiteral("markdown")
-                       : MarkdownRenderer::detectLanguageFromPath(absFilePath));
-    result.insert(QStringLiteral("blocks"),
-                  isMd ? MarkdownRenderer::parseMarkdownBlocks(content, dark, fi.absolutePath())
-                       : MarkdownRenderer::renderSourceCodeBlocks(absFilePath, content, dark));
+    result.insert(QStringLiteral("language"), isMd ? QStringLiteral("markdown") : MarkdownRenderer::detectLanguageFromPath(absFilePath));
+    result.insert(QStringLiteral("blocks"), isMd ? MarkdownRenderer::parseMarkdownBlocks(content, dark, fi.absolutePath())
+                                                  : MarkdownRenderer::renderSourceCodeBlocks(absFilePath, content, dark));
     return result;
 }

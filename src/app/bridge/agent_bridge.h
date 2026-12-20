@@ -28,6 +28,8 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QString workspaceName READ workspaceName WRITE setWorkspaceName NOTIFY workspaceChanged)
     Q_PROPERTY(QString workspacePath READ workspacePath WRITE setWorkspacePath NOTIFY workspaceChanged)
     Q_PROPERTY(QString activeProjectId READ activeProjectId NOTIFY workspaceChanged)
+    Q_PROPERTY(QString activeWorkspaceId READ activeWorkspaceId NOTIFY activeWorkspaceChanged)
+    Q_PROPERTY(QVariantList activeProjectWorkspaces READ activeProjectWorkspaces NOTIFY workspacesChanged)
     Q_PROPERTY(QString activeModel READ activeModel WRITE setActiveModel NOTIFY modelChanged)
     Q_PROPERTY(QString activeModelDisplayName READ activeModelDisplayName NOTIFY modelChanged)
     Q_PROPERTY(QString activeEffort READ activeEffort WRITE setActiveEffort NOTIFY modelChanged)
@@ -67,6 +69,8 @@ public:
     void setWorkspacePath(const QString &path);
 
     QString activeProjectId() const;
+    QString activeWorkspaceId() const;
+    QVariantList activeProjectWorkspaces() const;
 
     QString activeModel() const;
     void setActiveModel(const QString &model);
@@ -114,6 +118,13 @@ public:
     Q_INVOKABLE void setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex);
     Q_INVOKABLE void selectProject(const QString &projectId);
     Q_INVOKABLE void selectSession(const QString &sessionId);
+    Q_INVOKABLE QVariantList projectWorkspaces(const QString &projectId = QString()) const;
+    Q_INVOKABLE bool setActiveWorkspace(const QString &workspaceId);
+    Q_INVOKABLE QString createWorkspace(const QString &projectId,
+                                        const QString &name,
+                                        const QString &worktreePath = QString(),
+                                        const QString &branch = QString());
+    Q_INVOKABLE bool removeWorkspace(const QString &workspaceId);
     Q_INVOKABLE QVariantList projectWorktrees(const QString &projectId) const;
     Q_INVOKABLE QString resolveProjectWorkDir(const QString &projectId, const QString &worktreeName = QString()) const;
     Q_INVOKABLE QString startNewTask(const QString &projectId = QString(),
@@ -149,6 +160,8 @@ public:
 
 signals:
     void workspaceChanged();
+    void activeWorkspaceChanged();
+    void workspacesChanged();
     void modelChanged();
     void agentCatalogChanged();
     void agentCatalogLoadingChanged();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,7 +26,17 @@ struct ProjectSessionDoc {
     std::optional<std::string> threadId;
 };
 
-// Persisted project entry in projects.json (schema v1).
+// Persisted workspace entry nested under a project in projects.json (schema v2).
+struct ProjectWorkspaceDoc {
+    std::string id;
+    std::string name;
+    std::string path;
+    std::optional<std::string> worktree;
+    std::optional<std::string> branch;
+    bool isDefault = false;
+};
+
+// Persisted project entry in projects.json (schema v1/v2).
 struct ProjectDoc {
     std::string id;
     std::string name;
@@ -36,15 +47,17 @@ struct ProjectDoc {
     int colorIndex = 0;
     std::optional<std::string> branch;
     std::optional<std::vector<std::string>> worktrees;
+    std::optional<std::vector<ProjectWorkspaceDoc>> workspaces;
     std::vector<ProjectSessionDoc> sessions;
 };
 
 // Root document for <dataDir>/projects.json (schema/projects.schema.json).
 struct ProjectRegistryDoc {
-    int version = 1;
+    int version = 2;
     std::string activeProjectId;
     std::string activeSessionId;
     std::optional<int> nextSessionNum;
+    std::optional<std::string> activeWorkspaceId;
     std::vector<ProjectDoc> projects;
 };
 
@@ -66,6 +79,7 @@ struct TabDoc {
     std::optional<std::string> filePath;
     std::optional<std::string> sessionId;
     std::optional<std::string> projectPath;
+    std::optional<bool> isPreview;
 };
 
 // Recursive binary tree node in workspace-layout.json (type "group" or "split").
@@ -82,6 +96,14 @@ struct LayoutNodeDoc {
     std::shared_ptr<LayoutNodeDoc> second;
 };
 
+// Isolated per-workspace split tree and tab pool snapshot.
+struct WorkspaceSplitLayoutDoc {
+    std::string activeGroupId = "grp-1";
+    std::optional<std::string> zoomedGroupId;
+    LayoutNodeDoc rootNode;
+    std::vector<TabDoc> allTabs;
+};
+
 // Root document for <dataDir>/workspace-layout.json (schema/workspace-layout.schema.json).
 struct WorkspaceLayoutDoc {
     int version = 2;
@@ -96,9 +118,12 @@ struct WorkspaceLayoutDoc {
     std::optional<int> rightSidebarWidth;
     bool worktreesEnabled = false;
     std::string activeGroupId = "grp-1";
+    std::optional<std::string> activeWorkspaceId;
+    std::optional<std::string> zoomedGroupId;
     std::optional<int> nextId;
     LayoutNodeDoc rootNode;
     std::vector<TabDoc> allTabs;
+    std::optional<std::map<std::string, WorkspaceSplitLayoutDoc>> layoutsByWorkspace;
 };
 
 // Append-only JSONL record in <dataDir>/sessions/<id>.jsonl (schema/session-event.schema.json).

@@ -210,7 +210,72 @@ int testStorageCodecs()
     GLZ_CHECK(prefsBack.fontSizePx == 14);
     GLZ_CHECK(prefsBack.cursorShape == "block");
 
-    // 5. Verify glz::write_json_schema<T>() property parity against schema/*.schema.json.
+    // 5. projects.json v1 -> v2 migration + workspaces round-trip.
+    const std::string legacyProjV1 = R"({
+        "version": 1,
+        "activeProjectId": "proj_v1",
+        "activeSessionId": "",
+        "projects": [
+            { "id": "proj_v1", "name": "Legacy", "path": "/repo/legacy", "colorIndex": 1, "sessions": [] }
+        ]
+    })";
+    castor::json::ProjectRegistryDoc migReg;
+    GLZ_CHECK(castor::json::decodeProjectsJson(legacyProjV1, migReg).ok);
+    GLZ_CHECK(migReg.version == 1);
+    GLZ_CHECK(!migReg.activeWorkspaceId.has_value());
+    GLZ_CHECK(migReg.projects.size() == 1 && !migReg.projects[0].workspaces.has_value());
+
+    migReg.version = 2;
+    migReg.activeWorkspaceId = "ws-proj_v1-main";
+    migReg.projects[0].workspaces = std::vector<castor::json::ProjectWorkspaceDoc>{
+        {"ws-proj_v1-main", "Main", "/repo/legacy", std::string(""), std::string("main"), true},
+        {"ws-proj_v1-feat", "feat", "/repo/legacy-feat", std::string("feat"), std::string("feat"), false},
+    };
+    const std::string migJson = castor::json::encodeProjectsJson(migReg, true);
+    castor::json::ProjectRegistryDoc migBack;
+    GLZ_CHECK(castor::json::decodeProjectsJson(migJson, migBack).ok);
+    GLZ_CHECK(migBack.version == 2);
+    GLZ_CHECK(migBack.activeWorkspaceId == "ws-proj_v1-main");
+    GLZ_CHECK(migBack.projects[0].workspaces.has_value() && migBack.projects[0].workspaces->size() == 2);
+    GLZ_CHECK((*migBack.projects[0].workspaces)[0].isDefault);
+    GLZ_CHECK(!(*migBack.projects[0].workspaces)[1].isDefault);
+
+    // 6. workspace-layout.json multi-workspace isolation, zoomedGroupId, and isPreview round-trip.
+    castor::json::WorkspaceLayoutDoc multiLayout;
+    multiLayout.version = 2;
+    multiLayout.activeWorkspaceId = "ws-a";
+    multiLayout.zoomedGroupId = "grp-1";
+    castor::json::WorkspaceSplitLayoutDoc wsA;
+    wsA.activeGroupId = "grp-1";
+    wsA.zoomedGroupId = "grp-1";
+    wsA.rootNode.type = "group";
+    wsA.rootNode.id = "grp-1";
+    wsA.rootNode.tabIds = std::vector<std::string>{"tab_file_1"};
+    wsA.rootNode.activeTabId = "tab_file_1";
+    wsA.allTabs.push_back({"tab_file_1", "file", "a.cpp", "code", "/repo/a.cpp", "", "/repo", true});
+    castor::json::WorkspaceSplitLayoutDoc wsB;
+    wsB.activeGroupId = "grp-2";
+    wsB.rootNode.type = "group";
+    wsB.rootNode.id = "grp-2";
+    wsB.rootNode.tabIds = std::vector<std::string>{"term_2"};
+    wsB.rootNode.activeTabId = "term_2";
+    wsB.allTabs.push_back({"term_2", "terminal", "pwsh 7", "terminal", "", "", "/repo-b", false});
+    multiLayout.rootNode = wsA.rootNode;
+    multiLayout.allTabs = wsA.allTabs;
+    multiLayout.layoutsByWorkspace = std::map<std::string, castor::json::WorkspaceSplitLayoutDoc>{
+        {"ws-a", wsA},
+        {"ws-b", wsB},
+    };
+    const std::string multiJson = castor::json::encodeWorkspaceLayoutJson(multiLayout, true);
+    castor::json::WorkspaceLayoutDoc multiBack;
+    GLZ_CHECK(castor::json::decodeWorkspaceLayoutJson(multiJson, multiBack).ok);
+    GLZ_CHECK(multiBack.activeWorkspaceId == "ws-a");
+    GLZ_CHECK(multiBack.zoomedGroupId == "grp-1");
+    GLZ_CHECK(multiBack.layoutsByWorkspace.has_value() && multiBack.layoutsByWorkspace->size() == 2);
+    GLZ_CHECK(multiBack.layoutsByWorkspace->at("ws-a").allTabs[0].isPreview == true);
+    GLZ_CHECK(multiBack.layoutsByWorkspace->at("ws-b").allTabs[0].id == "term_2");
+
+    // 7. Verify glz::write_json_schema<T>() property parity against schema/*.schema.json.
     const auto schemaDir = findRepoSchemaDir();
     GLZ_CHECK(schemaKeysMatch(castor::json::writeProjectsJsonSchema(false),
                               schemaDir / "projects.schema.json", "projects"));

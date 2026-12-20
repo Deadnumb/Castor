@@ -26,7 +26,7 @@ struct ProjectSessionInfo {
  * Local project registry, workspace file browser, document loader, and
  * lightweight native Git repository inspector.
  *
- * Persists registered workspaces to `<dataDir>/projects.json` (schema v1)
+ * Persists registered workspaces to `<dataDir>/projects.json` (schema v2, migrating v1)
  * via AsyncFileWriter, inspects Git status/worktrees/commits in-process via
  * libgit2, and exposes file-tree browsing and Markdown/source document loading.
  */
@@ -43,8 +43,10 @@ public:
     QString activeProjectId() const { return m_activeProjectId; }
     QString activeProjectName() const { return m_activeProjectName; }
     QString activeProjectPath() const { return m_activeProjectPath; }
+    QString activeWorkspaceId() const { return m_activeWorkspaceId; }
     QString activeSessionId() const { return m_activeSessionId; }
     QVariantList projects() const { return m_projects; }
+    QVariantList activeProjectWorkspaces() const;
     QVariantList projectFiles() const { return m_projectFiles; }
     QString fileBrowserRelPath() const { return m_fileBrowserRelPath; }
 
@@ -68,6 +70,17 @@ public:
     void removeProject(const QString &projectId);
     void setProjectAppearance(const QString &projectId, const QString &iconName, int colorIndex);
     bool selectProject(const QString &projectId);
+
+    // Per-project workspace registry helpers
+    static QString defaultWorkspaceId(const QString &projectId);
+    QVariantList projectWorkspaces(const QString &projectId) const;
+    QVariantMap findWorkspace(const QString &workspaceId) const;
+    bool setActiveWorkspace(const QString &workspaceId, bool persist = true);
+    QString createWorkspace(const QString &projectId,
+                            const QString &name,
+                            const QString &worktreePath = QString(),
+                            const QString &branch = QString());
+    bool removeWorkspace(const QString &workspaceId);
 
     // Per-project session metadata helpers
     QVariantList projectWorktrees(const QString &projectId) const;
@@ -101,11 +114,14 @@ public:
 signals:
     void projectsChanged();
     void workspaceChanged();
+    void activeWorkspaceChanged();
+    void workspacesChanged();
     void projectFilesChanged();
     void gitChanged();
 
 private:
     bool selectProjectInternal(const QString &projectId, bool persist);
+    void ensureDefaultWorkspace(QVariantMap &proj) const;
     void refreshGitMetadata(QVariantMap &proj) const;
     void scheduleGitRefresh();
     void clearGitState();
@@ -114,6 +130,7 @@ private:
     QString m_activeProjectId;
     QString m_activeProjectName;
     QString m_activeProjectPath;
+    QString m_activeWorkspaceId;
     QString m_activeSessionId;
     QVariantList m_projects;
     QVariantList m_projectFiles;
