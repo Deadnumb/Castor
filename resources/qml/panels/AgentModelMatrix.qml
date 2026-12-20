@@ -94,7 +94,11 @@ Rectangle {
         return hits
     }
 
-    implicitHeight: Math.round(252 * Theme.uiScale)
+    readonly property int fixedMatrixHeight: Math.round(252 * Theme.uiScale)
+    implicitHeight: fixedMatrixHeight
+    Layout.preferredHeight: fixedMatrixHeight
+    Layout.minimumHeight: fixedMatrixHeight
+    Layout.maximumHeight: fixedMatrixHeight
     radius: Theme.radiusCard
     color: Theme.inputBg
     border.width: 1
@@ -115,7 +119,7 @@ Rectangle {
                 Layout.fillWidth: true
                 inputObjectName: "dialog_model_search"
                 leadingIcon: "search"
-                placeholderText: "搜索所有代理与模型..."
+                placeholderText: "搜索模型..."
                 accessibleName: "Search Agents and Models"
                 onTextChanged: matrix.searchQuery = text
             }
@@ -128,7 +132,7 @@ Rectangle {
                     objectName: "btn_matrix_refresh"
                     anchors.fill: parent
                     accessibleName: "Refresh Discovered Models"
-                    tooltipText: "刷新本机模型"
+                    tooltipText: "刷新模型"
                     iconName: "refresh"
                     iconSize: Math.round(14 * Theme.uiScale)
                     opacity: matrix.catalogLoading ? 0.0 : 1.0
@@ -289,7 +293,7 @@ Rectangle {
                         wrapMode: Text.WordWrap
                         text: matrix.catalogLoading
                               ? "正在扫描本机模型..."
-                              : (matrix.searchQuery.trim().length > 0 ? "没有匹配的模型" : "暂无可用模型，请点击刷新")
+                              : (matrix.searchQuery.trim().length > 0 ? "没有匹配的模型" : "暂无可用模型")
                         font.family: Theme.uiFont
                         font.pixelSize: Theme.fontXs
                         color: Theme.textMuted

@@ -5,8 +5,8 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Dual-mode launcher dialog:
-//   "workspace" — create a workspace across any local project (+ folder picker)
+// Dual-mode launcher dialog sharing local Git Worktree autocomplete and an always-expanded AgentModelMatrix:
+//   "workspace" — create a workspace across any local project (+ folder picker + local Worktree autocomplete)
 //   "session"   — start a new session bound to a specific project (+ local Worktree autocomplete)
 CastorPopup {
     id: dialog
@@ -15,6 +15,9 @@ CastorPopup {
     anchors.centerIn: Overlay.overlay
     padding: Math.round(18 * Theme.uiScale)
     width: Math.min(parent ? (parent.width - Math.round(48 * Theme.uiScale)) : 560, Math.round(556 * Theme.uiScale))
+    closePolicy: worktreeMenu.isLogicallyOpen
+        ? Popup.CloseOnPressOutside
+        : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
     property string dialogMode: "workspace" // "workspace" | "session"
     property string selectedProjectId: ""
@@ -25,10 +28,17 @@ CastorPopup {
     property string selectedEffort: ""
     property string openMode: "chat" // "chat" | "terminal"
     property bool projectDropdownOpen: false
-    property bool pickerExpanded: true
     property bool _awaitingNewFolder: false
     property bool _userPickedAgent: false
     property var projectWorktreeList: []
+
+    onSelectedProjectIdChanged: {
+        reloadProjectWorktrees(selectedProjectId)
+        worktreeMenu.highlightedIndex = 0
+        if (worktreeMenu.isLogicallyOpen && worktreeDropdownItems.length === 0) {
+            worktreeMenu.close()
+        }
+    }
 
     readonly property var terminalCatalogEntry: ({
         id: "terminal",
@@ -82,8 +92,6 @@ CastorPopup {
             if (list[i] && list[i].name && !list[i].isMain) out.push(list[i])
         return out
     }
-
-    readonly property var quickWorktreeChips: nonMainWorktrees.slice(0, 4)
 
     function worktreeCandidates(entry) {
         const out = []
@@ -180,7 +188,7 @@ CastorPopup {
             const nameStr = String(item.name)
             const sub = (item.dirName && String(item.dirName) !== nameStr)
                         ? String(item.dirName)
-                        : (item.branch && String(item.branch) !== nameStr ? String(item.branch) : "本地分支")
+                        : (item.branch && String(item.branch) !== nameStr ? String(item.branch) : "")
             out.push({
                 id: "wt_" + nameStr,
                 label: nameStr,
@@ -197,7 +205,7 @@ CastorPopup {
             out.push({
                 id: "wt_create_new",
                 label: "新建 Worktree: " + trimmedWorktree,
-                subtitle: "基于当前分支创建独立目录",
+                subtitle: "",
                 icon: "plus",
                 iconColor: Theme.calloutWarningAccent,
                 badge: "新建",
@@ -210,12 +218,21 @@ CastorPopup {
     }
 
     function openWorktreeMenu() {
-        if (!dialog.opened || dialog.dialogMode !== "session") return
+        if (!dialog.opened) return
         if (worktreeDropdownItems.length === 0) {
             worktreeMenu.close()
             return
         }
         worktreeMenu.openAnchored(worktreeBox, false)
+    }
+
+    function toggleWorktreeMenu() {
+        if (!dialog.opened) return
+        if (worktreeMenu.isLogicallyOpen) {
+            worktreeMenu.close()
+        } else {
+            openWorktreeMenu()
+        }
     }
 
     function applyWorktreeChoice(item) {
@@ -231,8 +248,12 @@ CastorPopup {
     signal openFolderRequested()
     signal launchRequested(string projectId, string groupId, string agentId, string modelId, string modelLabel, string effort, string openMode, string workspaceTitle, string worktreeName)
 
-    function reloadProjectWorktrees() {
-        const pid = activeProjectObj ? activeProjectObj.id : selectedProjectId
+    function reloadProjectWorktrees(explicitPid) {
+        const pid = (explicitPid && explicitPid.length > 0)
+            ? explicitPid
+            : ((selectedProjectId && selectedProjectId.length > 0)
+                ? selectedProjectId
+                : (activeProjectObj ? activeProjectObj.id : ""))
         projectWorktreeList = (pid && pid.length > 0) ? (agentBridge.projectWorktrees(pid) || []) : []
     }
 
@@ -287,7 +308,8 @@ CastorPopup {
     function _resetCommonState(groupId) {
         targetGroupId = groupId || ""
         projectDropdownOpen = false
-        pickerExpanded = true
+        worktreeMenu.close()
+        worktreeMenu.highlightedIndex = 0
         _awaitingNewFolder = false
         _userPickedAgent = false
         agentMatrix.clearSearch()
@@ -301,6 +323,7 @@ CastorPopup {
         dialogMode = "workspace"
         selectedProjectId = agentBridge.activeProjectId || (activeProjectObj ? activeProjectObj.id : "")
         _resetCommonState(groupId)
+        reloadProjectWorktrees(selectedProjectId)
         open()
     }
 
@@ -308,7 +331,7 @@ CastorPopup {
         dialogMode = "session"
         selectedProjectId = (projectId && projectId.length > 0) ? projectId : agentBridge.activeProjectId
         _resetCommonState(groupId)
-        reloadProjectWorktrees()
+        reloadProjectWorktrees(selectedProjectId)
         open()
         Qt.callLater(function() { worktreeInput.forceActiveFocus() })
     }
@@ -321,14 +344,14 @@ CastorPopup {
     function _adoptNewActiveProject() {
         if (!_awaitingNewFolder || !agentBridge.activeProjectId || agentBridge.activeProjectId.length === 0) return
         selectedProjectId = agentBridge.activeProjectId
-        reloadProjectWorktrees()
+        reloadProjectWorktrees(selectedProjectId)
         _awaitingNewFolder = false
     }
 
     function submitDialog() {
         const pid = activeProjectObj ? activeProjectObj.id : selectedProjectId
         const title = workspaceNameField.text.trim()
-        const wtName = (dialogMode === "session") ? worktreeInput.text.trim() : ""
+        const wtName = worktreeInput.text.trim()
         close()
         launchRequested(pid, targetGroupId, selectedAgentId, selectedModelId, selectedModel, selectedEffort, openMode, title, wtName)
     }
@@ -483,7 +506,11 @@ CastorPopup {
                                     Layout.fillWidth: true; leftIndent: 8; iconName: "projects"
                                     label: modelData.name; meta: modelData.branch || ""
                                     active: dialog.activeProjectObj && dialog.activeProjectObj.id === modelData.id
-                                    onClicked: { dialog.selectedProjectId = modelData.id; dialog.projectDropdownOpen = false }
+                                    onClicked: {
+                                        dialog.selectedProjectId = modelData.id
+                                        dialog.reloadProjectWorktrees(modelData.id)
+                                        dialog.projectDropdownOpen = false
+                                    }
                                 }
                             }
                         }
@@ -493,39 +520,42 @@ CastorPopup {
 
             ColumnLayout {
                 Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
-                RowLayout {
-                    Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
-                    Text { text: "工作区名称"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
-                    Text { text: "[可选]"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; color: Theme.textMuted; renderType: Text.NativeRendering }
-                }
+                Text { text: "工作区名称"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
                 CastorTextField {
                     id: workspaceNameField; Layout.fillWidth: true
                     inputObjectName: "workspace_name_input"; leadingText: "Aa"
-                    placeholderText: "工作区名称"; accessibleName: "Workspace Name"
+                    placeholderText: "工作区名称（可选）"; accessibleName: "Workspace Name"
                     onAccepted: dialog.submitDialog()
                 }
             }
         }
 
-        // Session mode: Optional local Worktree input with Tab prefix autocomplete & reuse/create indicator
+        // Shared local Worktree input with prefix autocomplete (both workspace and session modes)
         ColumnLayout {
-            visible: dialog.dialogMode === "session"
             Layout.fillWidth: true
-            spacing: Math.round(6 * Theme.uiScale)
+            spacing: Math.round(5 * Theme.uiScale)
 
-            RowLayout {
-                Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
-                Text { text: "本地 Worktree"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
-                Text { text: "[可选]"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; color: Theme.textMuted; renderType: Text.NativeRendering }
-            }
+            Text { text: "Worktree"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
 
             Rectangle {
                 id: worktreeBox
+                objectName: "worktree_input_box"
+                Accessible.role: Accessible.ComboBox
+                Accessible.name: "Local Worktree Selector"
                 Layout.fillWidth: true
                 implicitHeight: Math.round(34 * Theme.uiScale)
                 radius: Theme.radiusControl; color: Theme.inputBg
-                border.width: 1; border.color: (worktreeInput.activeFocus || worktreeMenu.opened) ? Theme.borderStrong : Theme.border
+                border.width: 1; border.color: (worktreeInput.activeFocus || worktreeMenu.isLogicallyOpen) ? Theme.borderStrong : Theme.border
                 Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.IBeamCursor
+                    onClicked: {
+                        worktreeInput.forceActiveFocus()
+                        dialog.toggleWorktreeMenu()
+                    }
+                }
 
                 RowLayout {
                     anchors.fill: parent
@@ -541,7 +571,7 @@ CastorPopup {
                         Text {
                             visible: worktreeInput.text.length === 0
                             anchors.fill: parent; verticalAlignment: Text.AlignVCenter
-                            text: "Worktree"
+                            text: "Worktree 名称（可选）"
                             font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; color: Theme.textMuted
                             elide: Text.ElideRight; renderType: Text.NativeRendering
                         }
@@ -562,44 +592,37 @@ CastorPopup {
                             font.family: Theme.monoFont; font.pixelSize: Theme.fontSm; color: Theme.textPrimary
                             selectionColor: Theme.accentSelection; selectedTextColor: Theme.textPrimary
                             selectByMouse: true; clip: true
-                            onActiveFocusChanged: {
-                                if (activeFocus && dialog.dialogMode === "session" && dialog.opened) {
-                                    Qt.callLater(dialog.openWorktreeMenu)
-                                }
-                            }
-                            onTextChanged: {
-                                if (dialog.dialogMode === "session" && dialog.opened) {
+                            onTextEdited: {
+                                if (dialog.opened) {
                                     worktreeMenu.highlightedIndex = 0
-                                    if (activeFocus || text.length > 0) {
-                                        Qt.callLater(dialog.openWorktreeMenu)
-                                    }
+                                    dialog.openWorktreeMenu()
                                 }
                             }
                             onAccepted: {
-                                if (worktreeMenu.opened && worktreeMenu.currentItem()) {
+                                if (worktreeMenu.isLogicallyOpen && worktreeMenu.currentItem()) {
                                     dialog.applyWorktreeChoice(worktreeMenu.currentItem())
                                 } else {
                                     dialog.submitDialog()
                                 }
                             }
                             Keys.onDownPressed: function(event) {
-                                if (!worktreeMenu.opened) dialog.openWorktreeMenu()
+                                if (!worktreeMenu.isLogicallyOpen) dialog.openWorktreeMenu()
                                 else worktreeMenu.moveDown()
                                 event.accepted = true
                             }
                             Keys.onUpPressed: function(event) {
-                                if (!worktreeMenu.opened) dialog.openWorktreeMenu()
+                                if (!worktreeMenu.isLogicallyOpen) dialog.openWorktreeMenu()
                                 else worktreeMenu.moveUp()
                                 event.accepted = true
                             }
                             Keys.onEscapePressed: function(event) {
-                                if (worktreeMenu.opened) {
+                                if (worktreeMenu.isLogicallyOpen) {
                                     worktreeMenu.close()
                                     event.accepted = true
                                 }
                             }
                             Keys.onTabPressed: function(event) {
-                                if (worktreeMenu.opened) {
+                                if (worktreeMenu.isLogicallyOpen) {
                                     const cur = worktreeMenu.currentItem()
                                     if (cur && cur.payload && cur.payload.name) {
                                         dialog.applyWorktreeChoice(cur)
@@ -612,6 +635,21 @@ CastorPopup {
                                     worktreeInput.cursorPosition = worktreeInput.text.length
                                     worktreeMenu.close()
                                     event.accepted = true
+                                } else if (dialog.trimmedWorktree.length === 0 && dialog.nonMainWorktrees.length > 0) {
+                                    worktreeInput.text = String(dialog.nonMainWorktrees[0].name)
+                                    worktreeInput.cursorPosition = worktreeInput.text.length
+                                    worktreeMenu.close()
+                                    event.accepted = true
+                                }
+                            }
+
+                            TapHandler {
+                                acceptedButtons: Qt.LeftButton
+                                gesturePolicy: TapHandler.DragThreshold
+                                grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                                onTapped: {
+                                    worktreeInput.forceActiveFocus()
+                                    dialog.toggleWorktreeMenu()
                                 }
                             }
                         }
@@ -623,19 +661,26 @@ CastorPopup {
                         accessibleName: "Clear Worktree Name"
                         iconName: "close"; iconSize: Math.round(10 * Theme.uiScale)
                         implicitWidth: Math.round(20 * Theme.uiScale); implicitHeight: Math.round(20 * Theme.uiScale)
-                        onClicked: { worktreeInput.text = ""; worktreeInput.forceActiveFocus() }
+                        onClicked: {
+                            worktreeInput.text = ""
+                            worktreeMenu.highlightedIndex = 0
+                            worktreeInput.forceActiveFocus()
+                            if (worktreeMenu.isLogicallyOpen && dialog.worktreeDropdownItems.length === 0) {
+                                worktreeMenu.close()
+                            }
+                        }
                     }
 
                     CastorIconButton {
                         visible: dialog.worktreeDropdownItems.length > 0
                         objectName: "btn_worktree_dropdown"
                         accessibleName: "Toggle Local Worktree List"
-                        tooltipText: "展开本地 Worktree 列表"
+                        tooltipText: "Worktree 列表"
                         iconName: "chevronDown"; iconSize: Math.round(11 * Theme.uiScale)
                         implicitWidth: Math.round(22 * Theme.uiScale); implicitHeight: Math.round(22 * Theme.uiScale)
                         onClicked: {
-                            if (worktreeMenu.opened) worktreeMenu.close()
-                            else { worktreeInput.forceActiveFocus(); dialog.openWorktreeMenu() }
+                            worktreeInput.forceActiveFocus()
+                            dialog.toggleWorktreeMenu()
                         }
                     }
                 }
@@ -643,39 +688,37 @@ CastorPopup {
 
             CastorAutocompleteMenu {
                 id: worktreeMenu
+                parent: worktreeBox
                 objectName: "worktree_autocomplete_menu"
-                sectionTitle: "本地 Worktree"
+                sectionTitle: "Worktree"
                 query: dialog.trimmedWorktree
                 items: dialog.worktreeDropdownItems
                 onItemSelected: function(item) { dialog.applyWorktreeChoice(item) }
             }
-        }
 
-        // Agent Summary Header
-        ColumnLayout {
-            Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "代理"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
-                Item { Layout.fillWidth: true }
-                CastorIconButton {
-                    objectName: "btn_toggle_agent_matrix"
-                    accessibleName: "Toggle Agent Matrix"
-                    tooltipText: dialog.pickerExpanded ? "收起模型列表" : "展开模型列表"
-                    iconName: "slidersHorizontal"; iconSize: Math.round(13 * Theme.uiScale)
-                    implicitWidth: Math.round(22 * Theme.uiScale); implicitHeight: Math.round(22 * Theme.uiScale)
-                    onClicked: dialog.pickerExpanded = !dialog.pickerExpanded
+            Shortcut {
+                sequences: ["Escape"]
+                enabled: dialog.opened && worktreeMenu.isLogicallyOpen
+                context: Qt.WindowShortcut
+                onActivated: {
+                    worktreeMenu.close()
+                    worktreeInput.forceActiveFocus()
                 }
             }
+        }
+
+        // Agent Summary Header (read-only; model matrix stays permanently expanded)
+        ColumnLayout {
+            Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
+            Text { text: "代理"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
 
             Rectangle {
                 objectName: "btn_dialog_agent_summary"
-                Accessible.role: Accessible.Button
+                Accessible.role: Accessible.StaticText
                 Accessible.name: "Selected Agent " + dialog.activeAgentEntry.name
                 Layout.fillWidth: true; implicitHeight: Math.round(36 * Theme.uiScale)
-                radius: Theme.radiusControl; color: sumMa.containsMouse ? Theme.sidebarHover : Theme.inputBg
-                border.width: 1; border.color: dialog.pickerExpanded ? Theme.borderStrong : Theme.border
-                Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                radius: Theme.radiusControl; color: Theme.inputBg
+                border.width: 1; border.color: Theme.border
 
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: Math.round(10 * Theme.uiScale); anchors.rightMargin: Math.round(10 * Theme.uiScale); spacing: Math.round(8 * Theme.uiScale)
@@ -683,17 +726,13 @@ CastorPopup {
                     Text { text: dialog.activeAgentEntry.name; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; font.weight: Font.DemiBold; color: Theme.textPrimary; renderType: Text.NativeRendering }
                     Text { Layout.fillWidth: true; text: dialog.selectedModel.length > 0 ? ("· " + dialog.selectedModel) : ""; font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
                     VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: dialog.openMode === "terminal" ? "terminal" : "messageSquare"; color: Theme.textSecondary }
-                    VectorIcon { Layout.preferredWidth: Math.round(12 * Theme.uiScale); Layout.preferredHeight: Math.round(12 * Theme.uiScale); name: dialog.pickerExpanded ? "chevronDown" : "chevronRight"; color: Theme.textMuted }
                 }
-
-                MouseArea { id: sumMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: dialog.pickerExpanded = !dialog.pickerExpanded }
             }
         }
 
-        // Reusable 3-column Agent & Model Matrix
+        // Permanently expanded 3-column Agent & Model Matrix (constant height)
         AgentModelMatrix {
             id: agentMatrix
-            visible: dialog.pickerExpanded
             Layout.fillWidth: true
             agentCatalog: dialog.effectiveCatalog
             selectedAgentId: dialog.selectedAgentId
