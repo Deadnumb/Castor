@@ -682,6 +682,92 @@ int runRuntimeCoreTests()
         }
         RT_CHECK(sawTerminalState);
         RT_CHECK(sawExitEvent);
+
+        // Verify ConPTY merges fresh registry env with process env and deduplicates PATH segments.
+        const auto envDir = makeTempDir("conpty_env");
+        const auto outFile = envDir / "env_out.txt";
+        const auto probeFile = envDir / "probe.cmd";
+        writeAllFile(
+            probeFile,
+            "@echo off\r\n"
+            "echo TERM=%TERM%>env_out.txt\r\n"
+            "echo COLORTERM=%COLORTERM%>>env_out.txt\r\n"
+            "echo TERM_PROGRAM=%TERM_PROGRAM%>>env_out.txt\r\n"
+            "echo FORCE_COLOR=%FORCE_COLOR%>>env_out.txt\r\n"
+            "echo WT_SESSION=%WT_SESSION%>>env_out.txt\r\n"
+            "echo INJECTED=%CASTOR_TEST_INJECTED%>>env_out.txt\r\n"
+            "echo PATH_VAL=%PATH%>>env_out.txt\r\n");
+
+        const DWORD savedPathLen = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+        std::wstring savedPath(savedPathLen > 0 ? savedPathLen : 1, L'\0');
+        if (savedPathLen > 0) {
+            const DWORD w = GetEnvironmentVariableW(L"PATH", savedPath.data(), savedPathLen);
+            savedPath.resize(w);
+        } else {
+            savedPath.clear();
+        }
+        struct EnvGuard {
+            std::wstring prevPath;
+            bool hadPath;
+            ~EnvGuard() {
+                SetEnvironmentVariableW(L"CASTOR_TEST_INJECTED", nullptr);
+                SetEnvironmentVariableW(L"PATH", hadPath ? prevPath.c_str() : nullptr);
+            }
+        } envGuard{savedPath, savedPathLen > 0};
+
+        const std::string tag = "C:\\castor_env_merge_" + std::to_string(GetCurrentProcessId());
+        const std::wstring tagW(tag.begin(), tag.end());
+        const std::wstring reducedPath = L"C:\\Windows\\System32;" + tagW + L";" + tagW + L"\\";
+        SetEnvironmentVariableW(L"CASTOR_TEST_INJECTED", L"castor-survives-merge");
+        SetEnvironmentVariableW(L"PATH", reducedPath.c_str());
+
+        std::string envErr;
+        const auto envTerm = reg.createTerminalSession(
+            "EnvProbe", envDir.string(), 120, 30, "cmd.exe /c probe.cmd", true, envErr, "env-probe-term");
+        RT_CHECK(!envTerm.id.empty() && envErr.empty());
+
+        const auto envDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (std::chrono::steady_clock::now() < envDeadline) {
+            const auto rec = reg.getSession(envTerm.id);
+            std::error_code ec;
+            if (rec.has_value() && rec->status != "starting" && rec->status != "running" &&
+                std::filesystem::exists(outFile, ec)) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+
+        const std::string envOut = readAllFile(outFile);
+        RT_CHECK(envOut.find("TERM=xterm-256color") != std::string::npos);
+        RT_CHECK(envOut.find("COLORTERM=truecolor") != std::string::npos);
+        RT_CHECK(envOut.find("TERM_PROGRAM=Castor") != std::string::npos);
+        RT_CHECK(envOut.find("FORCE_COLOR=1") != std::string::npos);
+        RT_CHECK(envOut.find("INJECTED=castor-survives-merge") != std::string::npos);
+        const std::size_t wtPos = envOut.find("WT_SESSION=");
+        RT_CHECK(wtPos != std::string::npos);
+        const std::size_t wtEnd = envOut.find_first_of("\r\n", wtPos);
+        const std::string wtVal = envOut.substr(wtPos + 11, wtEnd == std::string::npos ? wtEnd : wtEnd - (wtPos + 11));
+        RT_CHECK(wtVal.size() >= 32);
+
+        const std::size_t pathPos = envOut.find("PATH_VAL=");
+        RT_CHECK(pathPos != std::string::npos);
+        std::string pathVal = envOut.substr(pathPos + 9);
+        for (char &ch : pathVal) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        std::string tagLower = tag;
+        for (char &ch : tagLower) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        std::size_t tagCount = 0;
+        for (std::size_t pos = pathVal.find(tagLower); pos != std::string::npos;
+             pos = pathVal.find(tagLower, pos + tagLower.size())) {
+            ++tagCount;
+        }
+        RT_CHECK(tagCount == 1);
+
+        std::error_code rmEc;
+        std::filesystem::remove_all(envDir, rmEc);
 #endif
         return true;
     };
