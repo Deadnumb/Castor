@@ -36,6 +36,7 @@ Item {
         id: blockLoader
         width: root.width
         sourceComponent: {
+            if (root.kind === "prose") return proseComp
             if (root.kind === "rule") return ruleComp
             if (root.kind === "heading") return headingComp
             if (root.kind === "image") return imageComp
@@ -44,6 +45,29 @@ Item {
             if (root.kind === "diff") return diffComp
             if (root.kind === "code") return codeComp
             return richTextComp
+        }
+    }
+
+    // Coalesced consecutive prose run (headings, paragraphs, lists, plain quotes, rules)
+    // enabling continuous cross-paragraph drag selection inside a single TextEdit.
+    Component {
+        id: proseComp
+        TextEdit {
+            objectName: "markdown_prose_text"
+            width: root.width
+            readOnly: true
+            selectByMouse: true
+            wrapMode: TextEdit.Wrap
+            textFormat: TextEdit.RichText
+            text: (root.block && root.block.html) || ""
+            color: Theme.textPrimary
+            selectionColor: Theme.accentSelection
+            selectedTextColor: Theme.textPrimary
+            font.family: Theme.uiFont
+            font.pixelSize: root.sf(Theme.fontMd)
+            font.weight: Font.Normal
+            renderType: Text.NativeRendering
+            onLinkActivated: function(link) { root.openSafeLink(link) }
         }
     }
 

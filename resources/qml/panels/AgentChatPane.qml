@@ -174,12 +174,28 @@ Rectangle {
                 ScrollBar.vertical: CastorScrollBar {}
 
                 WheelHandler {
+                    target: null
+                    blocking: false
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: function(event) {
-                        if (event.angleDelta.y > 0) {
+                        const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                        if (dy > 0) {
                             msgList.stickToBottom = false
                             autoScrollTimer.stop()
                         }
+                        event.accepted = false
+                    }
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                    onTapped: function(eventPoint) {
+                        const contentPt = msgList.contentItem.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
+                        if (msgList.indexAt(contentPt.x, contentPt.y) < 0) {
+                            chatPane.forceActiveFocus()
+                        }
+                        chatPane.paneActivated()
                     }
                 }
 

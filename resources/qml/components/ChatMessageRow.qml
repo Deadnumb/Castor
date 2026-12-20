@@ -43,6 +43,37 @@ Item {
     property bool userPromptExpanded: false
     property bool copied: false
     property bool userCopied: false
+    property int committedVersion: 0
+
+    // MarkdownBlockModel::BlockDataRole (Qt::UserRole + 1)
+    readonly property int blockDataRole: 257
+    readonly property var mergedFinalBlocks: {
+        if (rowRoot.isUser || rowRoot.streaming) return []
+        const _ver = rowRoot.committedVersion
+        const _cnt = rowRoot.committedModel ? rowRoot.committedModel.count : 0
+        const flat = []
+        if (rowRoot.committedModel && _cnt > 0) {
+            for (let i = 0; i < _cnt; ++i) {
+                const idx = rowRoot.committedModel.index(i, 0)
+                const blk = rowRoot.committedModel.data(idx, rowRoot.blockDataRole)
+                if (blk) flat.push(blk)
+            }
+        }
+        const tail = rowRoot.tailBlocks || []
+        for (let j = 0; j < tail.length; ++j) {
+            if (tail[j]) flat.push(tail[j])
+        }
+        return flat
+    }
+
+    Connections {
+        target: rowRoot.committedModel || null
+        ignoreUnknownSignals: true
+        function onModelReset() { rowRoot.committedVersion += 1 }
+        function onRowsInserted() { rowRoot.committedVersion += 1 }
+        function onRowsRemoved() { rowRoot.committedVersion += 1 }
+        function onDataChanged() { rowRoot.committedVersion += 1 }
+    }
 
     implicitHeight: msgCol.implicitHeight
 
@@ -358,14 +389,14 @@ Item {
             }
         }
 
-        // Frozen append-only committed Markdown blocks (existing delegates stay mounted on append)
+        // Frozen append-only committed Markdown blocks while streaming (existing delegates stay mounted on append)
         ColumnLayout {
-            visible: !rowRoot.isUser && rowRoot.hasCommitted
+            visible: !rowRoot.isUser && rowRoot.streaming && rowRoot.hasCommitted
             Layout.fillWidth: true
             spacing: Math.round(6 * Theme.uiScale)
 
             Repeater {
-                model: rowRoot.committedModel
+                model: rowRoot.streaming ? rowRoot.committedModel : null
                 delegate: MarkdownBlockView {
                     required property var blockData
                     required property int index
@@ -378,12 +409,20 @@ Item {
             }
         }
 
-        // Live streaming tail block (only the tiny unfinished trailing block reflows)
+        // Live streaming tail block (consecutive prose coalesced inside the trailing chunk)
         MarkdownBlockList {
-            visible: !rowRoot.isUser && rowRoot.hasTail
+            visible: !rowRoot.isUser && rowRoot.streaming && rowRoot.hasTail
             Layout.fillWidth: true
             compact: true
             blocks: rowRoot.tailBlocks
+        }
+
+        // Finalized assistant turn: committed + tail flattened so prose runs merge for cross-paragraph selection
+        MarkdownBlockList {
+            visible: !rowRoot.isUser && !rowRoot.streaming && rowRoot.hasBody
+            Layout.fillWidth: true
+            compact: true
+            blocks: rowRoot.mergedFinalBlocks
         }
 
         // Minimal assistant footer (Copy + clean seconds duration)
