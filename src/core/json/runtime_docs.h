@@ -98,6 +98,11 @@ std::string encodeGitCommitInfo(const GitCommitInfoDoc &doc);
 JsonDecodeResult decodeGitCommitInfo(std::string_view input, GitCommitInfoDoc &out);
 std::string encodeGitCommitList(const std::vector<GitCommitInfoDoc> &items);
 JsonDecodeResult decodeGitCommitList(std::string_view input, std::vector<GitCommitInfoDoc> &out);
+bool encodeGitCommitListTo(const std::vector<GitCommitInfoDoc> &items, std::string &outBuffer);
+bool decodeGitCommitListInto(std::string_view input, std::vector<GitCommitInfoDoc> &out);
+
+bool encodeSessionEventListTo(const std::vector<SessionEventDoc> &items, std::string &outBuffer);
+bool decodeSessionEventListInto(std::string_view input, std::vector<SessionEventDoc> &out);
 
 std::string encodeGitBranchInfo(const GitBranchInfoDoc &doc);
 JsonDecodeResult decodeGitBranchInfo(std::string_view input, GitBranchInfoDoc &out);

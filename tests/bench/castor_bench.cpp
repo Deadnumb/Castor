@@ -1,6 +1,7 @@
 #include "app/terminal/shared_glyph_atlas.h"
 #include "app/terminal/terminal_buffer.h"
 #include "core/ring_buffer.h"
+#include "serialization_bench.h"
 
 #include <QEvent>
 #include <QEventLoop>
@@ -342,7 +343,27 @@ int main(int argc, char *argv[])
     const AtlasBenchResult atlasRes = measureSharedGlyphAtlas();
     const DirtySyncResult dirtyRes = measureDirtyRowSync();
     const LatencyResult latRes = measureKeystrokeLatency();
+    const castor::bench::SerializationBenchReport serRes = castor::bench::runSerializationBench();
     const IdleResult idleRes = measureIdleWakeups(app);
+
+    const std::size_t serErrors = serRes.nlohmannDom.errorCount
+        + serRes.glazeReflected.errorCount
+        + serRes.protobufHeap.errorCount
+        + serRes.protobufArena.errorCount;
+    if (!serRes.checksumMatched || serErrors != 0) {
+        std::fprintf(stderr,
+                     "FAIL castor_bench: serialization verification failed (checksumMatched=%d, errors=%zu)\n",
+                     serRes.checksumMatched ? 1 : 0,
+                     serErrors);
+        return 1;
+    }
+
+    const double glazeVsNlohmannSpeedup = serRes.nlohmannDom.medianRecordsPerSec > 0.0
+        ? serRes.glazeReflected.medianRecordsPerSec / serRes.nlohmannDom.medianRecordsPerSec
+        : 0.0;
+    const double protoArenaVsNlohmannSpeedup = serRes.nlohmannDom.medianRecordsPerSec > 0.0
+        ? serRes.protobufArena.medianRecordsPerSec / serRes.nlohmannDom.medianRecordsPerSec
+        : 0.0;
 
     std::fprintf(stdout,
         "\n=== Castor Native Benchmark ===\n"
@@ -357,7 +378,14 @@ int main(int argc, char *argv[])
         "full_screen_sync_us             %.2f us (%.0f sim FPS, 120x40)\n"
         "keystroke_to_buffer_us_p50      %.2f us\n"
         "keystroke_to_buffer_us_p99      %.2f us\n"
-        "idle_wakeups_2s                 %d (cpu %.2f ms)\n\n",
+        "idle_wakeups_2s                 %d (cpu %.2f ms)\n"
+        "\n=== Serialization & Arena Benchmark (%d runs x %d batches x %d records) ===\n"
+        "Codec               Median krec/s [min..max]        Wire MB/s   Allocs/batch (per rec)   Alloc KB/batch\n"
+        "------------------  ------------------------------  ----------  -----------------------  --------------\n"
+        "nlohmann_json_dom   %7.1f [%7.1f..%7.1f]          %7.1f     %6zu (%6.2f)          %8.2f\n"
+        "glaze_reflected     %7.1f [%7.1f..%7.1f] (%4.2fx)  %7.1f     %6zu (%6.2f)          %8.2f\n"
+        "protobuf_lite_heap  %7.1f [%7.1f..%7.1f]          %7.1f     %6zu (%6.2f)          %8.2f\n"
+        "protobuf_lite_arena %7.1f [%7.1f..%7.1f] (%4.2fx)  %7.1f     %6zu (%6.2f)          %8.2f\n\n",
         idleMem.rssMb, idleMem.privateUsageMb,
         ringMbS,
         atlasRes.shared10TermsKb, atlasRes.sharedAtlasCount, atlasRes.sharedPages, atlasRes.sharedGlyphs,
@@ -367,7 +395,38 @@ int main(int argc, char *argv[])
         dirtyRes.fullScreenUs, dirtyRes.fullScreenFps,
         latRes.p50Us,
         latRes.p99Us,
-        idleRes.wakeups2s, idleRes.cpuMs2s);
+        idleRes.wakeups2s, idleRes.cpuMs2s,
+        serRes.sampleCount, serRes.batchesPerSample, serRes.recordsPerBatch,
+        serRes.nlohmannDom.medianRecordsPerSec / 1000.0,
+        serRes.nlohmannDom.minRecordsPerSec / 1000.0,
+        serRes.nlohmannDom.maxRecordsPerSec / 1000.0,
+        serRes.nlohmannDom.medianMbPerSec,
+        serRes.nlohmannDom.allocsPerBatch,
+        serRes.nlohmannDom.allocsPerRecord,
+        static_cast<double>(serRes.nlohmannDom.allocBytesPerBatch) / 1024.0,
+        serRes.glazeReflected.medianRecordsPerSec / 1000.0,
+        serRes.glazeReflected.minRecordsPerSec / 1000.0,
+        serRes.glazeReflected.maxRecordsPerSec / 1000.0,
+        glazeVsNlohmannSpeedup,
+        serRes.glazeReflected.medianMbPerSec,
+        serRes.glazeReflected.allocsPerBatch,
+        serRes.glazeReflected.allocsPerRecord,
+        static_cast<double>(serRes.glazeReflected.allocBytesPerBatch) / 1024.0,
+        serRes.protobufHeap.medianRecordsPerSec / 1000.0,
+        serRes.protobufHeap.minRecordsPerSec / 1000.0,
+        serRes.protobufHeap.maxRecordsPerSec / 1000.0,
+        serRes.protobufHeap.medianMbPerSec,
+        serRes.protobufHeap.allocsPerBatch,
+        serRes.protobufHeap.allocsPerRecord,
+        static_cast<double>(serRes.protobufHeap.allocBytesPerBatch) / 1024.0,
+        serRes.protobufArena.medianRecordsPerSec / 1000.0,
+        serRes.protobufArena.minRecordsPerSec / 1000.0,
+        serRes.protobufArena.maxRecordsPerSec / 1000.0,
+        protoArenaVsNlohmannSpeedup,
+        serRes.protobufArena.medianMbPerSec,
+        serRes.protobufArena.allocsPerBatch,
+        serRes.protobufArena.allocsPerRecord,
+        static_cast<double>(serRes.protobufArena.allocBytesPerBatch) / 1024.0);
 
     std::fprintf(stdout,
         "{\n"
@@ -384,7 +443,20 @@ int main(int argc, char *argv[])
         "  \"keystroke_to_buffer_us_p50\": %.2f,\n"
         "  \"keystroke_to_buffer_us_p99\": %.2f,\n"
         "  \"idle_wakeups_2s\": %d,\n"
-        "  \"idle_cpu_ms_2s\": %.2f\n"
+        "  \"idle_cpu_ms_2s\": %.2f,\n"
+        "  \"serialization_bench\": {\n"
+        "    \"samples\": %d,\n"
+        "    \"batches_per_sample\": %d,\n"
+        "    \"records_per_batch\": %d,\n"
+        "    \"checksum_matched\": true,\n"
+        "    \"error_count\": %zu,\n"
+        "    \"glaze_vs_nlohmann_speedup\": %.2f,\n"
+        "    \"protobuf_arena_vs_nlohmann_speedup\": %.2f,\n"
+        "    \"nlohmann_json_dom\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
+        "    \"glaze_reflected\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
+        "    \"protobuf_lite_heap\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
+        "    \"protobuf_lite_arena\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu}\n"
+        "  }\n"
         "}\n",
         idleMem.rssMb,
         idleMem.privateUsageMb,
@@ -399,7 +471,29 @@ int main(int argc, char *argv[])
         latRes.p50Us,
         latRes.p99Us,
         idleRes.wakeups2s,
-        idleRes.cpuMs2s);
+        idleRes.cpuMs2s,
+        serRes.sampleCount,
+        serRes.batchesPerSample,
+        serRes.recordsPerBatch,
+        serErrors,
+        glazeVsNlohmannSpeedup,
+        protoArenaVsNlohmannSpeedup,
+        serRes.nlohmannDom.medianRecordsPerSec / 1000.0,
+        serRes.nlohmannDom.medianMbPerSec,
+        serRes.nlohmannDom.allocsPerBatch,
+        serRes.nlohmannDom.allocBytesPerBatch,
+        serRes.glazeReflected.medianRecordsPerSec / 1000.0,
+        serRes.glazeReflected.medianMbPerSec,
+        serRes.glazeReflected.allocsPerBatch,
+        serRes.glazeReflected.allocBytesPerBatch,
+        serRes.protobufHeap.medianRecordsPerSec / 1000.0,
+        serRes.protobufHeap.medianMbPerSec,
+        serRes.protobufHeap.allocsPerBatch,
+        serRes.protobufHeap.allocBytesPerBatch,
+        serRes.protobufArena.medianRecordsPerSec / 1000.0,
+        serRes.protobufArena.medianMbPerSec,
+        serRes.protobufArena.allocsPerBatch,
+        serRes.protobufArena.allocBytesPerBatch);
 
     return 0;
 }

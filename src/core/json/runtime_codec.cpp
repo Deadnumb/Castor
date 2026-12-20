@@ -94,6 +94,26 @@ JsonDecodeResult decodeGitCommitList(std::string_view input, std::vector<GitComm
     return readLenient(input, out);
 }
 
+bool encodeGitCommitListTo(const std::vector<GitCommitInfoDoc> &items, std::string &outBuffer)
+{
+    return !static_cast<bool>(glz::write<kCompactOpts>(items, outBuffer));
+}
+
+bool decodeGitCommitListInto(std::string_view input, std::vector<GitCommitInfoDoc> &out)
+{
+    return !static_cast<bool>(glz::read<kReadOpts>(out, input));
+}
+
+bool encodeSessionEventListTo(const std::vector<SessionEventDoc> &items, std::string &outBuffer)
+{
+    return !static_cast<bool>(glz::write<kCompactOpts>(items, outBuffer));
+}
+
+bool decodeSessionEventListInto(std::string_view input, std::vector<SessionEventDoc> &out)
+{
+    return !static_cast<bool>(glz::read<kReadOpts>(out, input));
+}
+
 std::string encodeGitBranchInfo(const GitBranchInfoDoc &doc)
 {
     return writeCompact(doc);

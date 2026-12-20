@@ -21,6 +21,7 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | No internal workflow jargon or opaque shorthand in comments or docs | `xmake lint` (`[no-internal-jargon]`) |
 | No hand-maintained directory trees in docs | `xmake lint` (`[no-dir-tree]`) |
 | Canonical short domain terms only (`schema/glossary.json`, no ambiguous aliases) | `xmake lint` (`[canonical-terms]`) |
+| Control-plane `.proto` contracts pass `buf lint`, `buf breaking`, and `gen/` codegen parity | `xmake lint` (`[buf-lint]`, `[buf-breaking]`, `[buf-codegen-drift]`) |
 | Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json` | `python -m unittest discover -s tests -p "test_schemas.py"` |
 
 ## Approved Libraries (Reuse First)
@@ -32,7 +33,9 @@ Check this table and `xmake.lua` before writing >80 lines of non-domain infrastr
 | CLI parsing | `CLI11` (`<CLI/CLI.hpp>`) |
 | Logging & formatting | `spdlog` / `fmt` (`<spdlog/spdlog.h>`, `<spdlog/fmt/fmt.h>`) |
 | Async & coroutines | `Asio` (standalone, `<asio.hpp>`) |
-| JSON | `nlohmann_json` (`<nlohmann/json.hpp>`) |
+| Control-plane contracts & RPC wire | `Buf` + `protobuf-cpp` (`libprotobuf-lite`, `<google/protobuf/arena.h>`) |
+| Typed JSON & NDJSON reflection | `glaze` (`<glaze/glaze.hpp>`, isolated to `castor_json`) |
+| Dynamic/unstructured JSON | `nlohmann_json` (`<nlohmann/json.hpp>`) |
 | Git operations | `libgit2` (`<git2.h>`) |
 | Syntax highlighting | `tree-sitter` (`<tree_sitter/api.h>`) |
 | Markdown parsing | `md4c` (`<md4c.h>`) |
