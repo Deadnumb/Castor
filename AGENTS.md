@@ -4,43 +4,49 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 
 ## Enforced Checks
 
-| Rule | Enforcer |
-| :--- | :--- |
-| Build with `xmake` only (no `CMakeLists.txt`); LGPLv3 Qt 6 modules only | `xmake lint` (`[no-cmake]`, `[no-gpl-qt]`) |
-| No Qt headers in core, platform, runtime, or CLI modules | `xmake lint` (`[no-qt-in-core]`) |
-| Single Win32 UTF-8 conversion boundary (`src/platform/win_utf8.h`) | `xmake lint` (`[single-win-utf8]`) |
+
+| Rule                                                                                                                                                                                               | Enforcer                                                                                                         |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| Build with `xmake` only (no `CMakeLists.txt`); LGPLv3 Qt 6 modules only                                                                                                                            | `xmake lint` (`[no-cmake]`, `[no-gpl-qt]`)                                                                       |
+| Every third-party dependency registered in `schema/dependency-licenses.json` (no GPL/AGPL/SSPL/proprietary; LGPL/MPL dynamic-only)                                                                 | `xmake lint` (`[dependency-license]`)                                                                            |
+| No Qt headers in core, platform, runtime, or CLI modules                                                                                                                                           | `xmake lint` (`[no-qt-in-core]`)                                                                                 |
+| Single Win32 UTF-8 conversion boundary (`src/platform/win_utf8.h`)                                                                                                                                 | `xmake lint` (`[single-win-utf8]`)                                                                               |
 | OS headers, `#ifdef` OS guards, and `win_*`/`posix_*`/`conpty_*` imports stay inside `src/platform/` (ratcheted for existing debt; zero tolerance in new code and neutral `src/platform/` headers) | `xmake lint` (`[no-platform-impl-import]`, `[no-os-headers-outside-platform]`, `[no-os-ifdef-outside-platform]`) |
-| Entrypoints `src/*/main.cpp` stay <= 220 lines and use `CLI::App` (no `argv[i]` loops) | `xmake lint` (`[slim-entrypoint]`, `[no-handrolled-cli]`) |
-| Source and QML files stay <= 800 lines (capped ratchet for oversized files) | `xmake lint` (`[file-size-budget]`) |
-| Runtime modules under `src/runtime/` log via `spdlog` (no raw `printf`/`fprintf`/`puts`) | `xmake lint` (`[no-raw-fprintf-in-runtime]`) |
-| No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths | `xmake lint` (`[banned-api]`) |
-| No `QtQuick.Shapes`, no Emoji UI icons | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`) |
-| All QML colors defined in `resources/qml/Theme.qml` (pure numeric tokens) | `xmake lint` (`[theme-tokens-only]`) |
-| Interactive QML controls expose `objectName` and `Accessible.name` (or use `resources/qml/ui/`) | `xmake lint` (`[qml-a11y]`) |
-| No tombstone comments or stage/changelog narration in comments or docs (ZH+EN) | `xmake lint` (`[no-tombstones]`) |
-| No internal workflow jargon or opaque shorthand in comments or docs | `xmake lint` (`[no-internal-jargon]`) |
-| No hand-maintained directory trees in docs | `xmake lint` (`[no-dir-tree]`) |
-| Canonical short domain terms only (`schema/glossary.json`, no ambiguous aliases) | `xmake lint` (`[canonical-terms]`) |
-| Control-plane `.proto` contracts pass `buf lint`, `buf breaking`, and `gen/` codegen parity | `xmake lint` (`[buf-lint]`, `[buf-breaking]`, `[buf-codegen-drift]`) |
-| Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json` | `python -m unittest discover -s tests -p "test_schemas.py"` |
+| Entrypoints `src/*/main.cpp` stay &lt;= 220 lines and use `CLI::App` (no `argv[i]` loops)                                                                                                          | `xmake lint` (`[slim-entrypoint]`, `[no-handrolled-cli]`)                                                        |
+| Source and QML files stay &lt;= 800 lines (capped ratchet for oversized files)                                                                                                                     | `xmake lint` (`[file-size-budget]`)                                                                              |
+| Runtime modules under `src/runtime/` log via `spdlog` (no raw `printf`/`fprintf`/`puts`)                                                                                                           | `xmake lint` (`[no-raw-fprintf-in-runtime]`)                                                                     |
+| No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths                                                                                                              | `xmake lint` (`[banned-api]`)                                                                                    |
+| No `QtQuick.Shapes`, no Emoji UI icons                                                                                                                                                             | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`)                                                            |
+| All QML colors, font families, and animation durations come from `resources/qml/Theme.qml` (compiled from `resources/themes/vercel.css`)                                                             | `xmake lint` (`[theme-tokens-only]`, `[theme-codegen-drift]`, `[qml-no-hardcoded-font]`, `[qml-no-magic-motion]`) |
+| Panels reuse `resources/qml/ui/` primitives (`CastorScrollBar`, `CastorPopup`) and pass Qt 6 `qmllint` (`.qmllint.ini`)                                                                              | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`)                              |
+| Interactive QML controls expose `objectName` and `Accessible.name` (or use `resources/qml/ui/`)                                                                                                    | `xmake lint` (`[qml-a11y]`)                                                                                      |
+| No tombstone comments or stage/changelog narration in comments or docs (ZH+EN)                                                                                                                     | `xmake lint` (`[no-tombstones]`)                                                                                 |
+| No internal workflow jargon or opaque shorthand in comments or docs                                                                                                                                | `xmake lint` (`[no-internal-jargon]`)                                                                            |
+| No hand-maintained directory trees in docs                                                                                                                                                         | `xmake lint` (`[no-dir-tree]`)                                                                                   |
+| Canonical short domain terms only (`schema/glossary.json`, no ambiguous aliases)                                                                                                                   | `xmake lint` (`[canonical-terms]`)                                                                               |
+| Control-plane `.proto` contracts pass `buf lint`, `buf breaking`, and `gen/` codegen parity                                                                                                        | `xmake lint` (`[buf-lint]`, `[buf-breaking]`, `[buf-codegen-drift]`)                                             |
+| Persisted JSON and JSON-RPC contracts conform to `schema/*.schema.json`                                                                                                                            | `python -m unittest discover -s tests -p "test_schemas.py"`                                                      |
+
 
 ## Approved Libraries (Reuse First)
 
 Check this table and `xmake.lua` before writing >80 lines of non-domain infrastructure.
 
-| Concern | Approved Library |
-| :--- | :--- |
-| CLI parsing | `CLI11` (`<CLI/CLI.hpp>`) |
-| Logging & formatting | `spdlog` / `fmt` (`<spdlog/spdlog.h>`, `<spdlog/fmt/fmt.h>`) |
-| Async & coroutines | `Asio` (standalone, `<asio.hpp>`) |
+
+| Concern                            | Approved Library                                                         |
+| :---------------------------------- | :------------------------------------------------------------------------ |
+| CLI parsing                        | `CLI11` (`<CLI/CLI.hpp>`)                                                |
+| Logging & formatting               | `spdlog` / `fmt` (`<spdlog/spdlog.h>`, `<spdlog/fmt/fmt.h>`)             |
+| Async & coroutines                 | `Asio` (standalone, `<asio.hpp>`)                                        |
 | Control-plane contracts & RPC wire | `Buf` + `protobuf-cpp` (`libprotobuf-lite`, `<google/protobuf/arena.h>`) |
-| Typed JSON & NDJSON reflection | `glaze` (`<glaze/glaze.hpp>`, isolated to `castor_json`) |
-| Dynamic/unstructured JSON | `nlohmann_json` (`<nlohmann/json.hpp>`) |
-| Git operations | `libgit2` (`<git2.h>`) |
-| Syntax highlighting | `tree-sitter` (`<tree_sitter/api.h>`) |
-| Markdown parsing | `md4c` (`<md4c.h>`) |
-| Terminal VT emulation | `libghostty-vt` |
-| Desktop UI | Qt 6 Quick (LGPLv3 modules only) |
+| Typed JSON & NDJSON reflection     | `glaze` (`<glaze/glaze.hpp>`, isolated to `castor_json`)                 |
+| Dynamic/unstructured JSON          | `nlohmann_json` (`<nlohmann/json.hpp>`)                                  |
+| Git operations                     | `libgit2` (`<git2.h>`)                                                   |
+| Syntax highlighting                | `tree-sitter` (`<tree_sitter/api.h>`)                                    |
+| Markdown parsing                   | `md4c` (`<md4c.h>`)                                                      |
+| Terminal VT emulation              | `libghostty-vt`                                                          |
+| Desktop UI                         | Qt 6 Quick (LGPLv3 modules only)                                         |
+
 
 ## Engineering Principles
 

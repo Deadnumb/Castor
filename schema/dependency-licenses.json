@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "project_license": "MIT",
+  "description": "Single-source-of-truth SPDX license registry for Castor third-party dependencies. Enforced by xmake lint ([dependency-license]).",
+  "policy": {
+    "allowed_static_or_dynamic": [
+      "MIT",
+      "BSD-2-Clause",
+      "BSD-3-Clause",
+      "Apache-2.0",
+      "BSL-1.0",
+      "ISC",
+      "Zlib",
+      "Unlicense",
+      "CC0-1.0",
+      "GPL-2.0-with-GCC-exception"
+    ],
+    "allowed_dynamic_only": [
+      "LGPL-2.1",
+      "LGPL-2.1-only",
+      "LGPL-2.1-or-later",
+      "LGPL-3.0",
+      "LGPL-3.0-only",
+      "LGPL-3.0-or-later",
+      "MPL-2.0"
+    ],
+    "banned": [
+      "GPL-2.0",
+      "GPL-2.0-only",
+      "GPL-2.0-or-later",
+      "GPL-3.0",
+      "GPL-3.0-only",
+      "GPL-3.0-or-later",
+      "AGPL-3.0",
+      "AGPL-3.0-only",
+      "AGPL-3.0-or-later",
+      "SSPL-1.0",
+      "BUSL-1.1",
+      "Proprietary",
+      "Commercial"
+    ]
+  },
+  "dependencies": [
+    {
+      "name": "md4c",
+      "spdx": "MIT",
+      "linking": "static",
+      "source": "xmake::md4c"
+    },
+    {
+      "name": "asio",
+      "spdx": "BSL-1.0",
+      "linking": "header-only",
+      "source": "xmake::asio"
+    },
+    {
+      "name": "cli11",
+      "spdx": "BSD-3-Clause",
+      "linking": "header-only",
+      "source": "xmake::cli11"
+    },
+    {
+      "name": "spdlog",
+      "spdx": "MIT",
+      "linking": "header-only",
+      "source": "xmake::spdlog"
+    },
+    {
+      "name": "nlohmann_json",
+      "spdx": "MIT",
+      "linking": "header-only",
+      "source": "xmake::nlohmann_json"
+    },
+    {
+      "name": "glaze",
+      "spdx": "MIT",
+      "linking": "header-only",
+      "source": "xmake::glaze"
+    },
+    {
+      "name": "tree-sitter",
+      "spdx": "MIT",
+      "linking": "static",
+      "source": "xmake::tree-sitter"
+    },
+    {
+      "name": "abseil",
+      "spdx": "Apache-2.0",
+      "linking": "static",
+      "source": "xmake::abseil"
+    },
+    {
+      "name": "protobuf-cpp",
+      "spdx": "BSD-3-Clause",
+      "linking": "static",
+      "source": "xmake::protobuf-cpp"
+    },
+    {
+      "name": "castor_libgit2",
+      "spdx": "GPL-2.0-with-GCC-exception",
+      "linking": "static",
+      "source": "xmake package(castor_libgit2)"
+    },
+    {
+      "name": "qt6",
+      "spdx": "LGPL-3.0-only",
+      "linking": "dynamic",
+      "source": "Qt 6 SDK (LGPLv3 modules only)"
+    },
+    {
+      "name": "libghostty-vt",
+      "spdx": "MIT",
+      "linking": "dynamic",
+      "source": "scripts/fetch_terminal_deps.py"
+    },
+    {
+      "name": "conpty",
+      "spdx": "MIT",
+      "linking": "dynamic",
+      "source": "scripts/fetch_terminal_deps.py"
+    }
+  ]
+}

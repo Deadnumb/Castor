@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -52,6 +53,56 @@ GPL_QT_MODULES_RE = re.compile(
     r"\b(QtCharts|QtDataVisualization|QtVirtualKeyboard|QtWaylandCompositor|QtQuick3D)\b"
 )
 
+# Dependency license compliance policy and xmake.lua extraction patterns
+DEFAULT_ALLOWED_STATIC_OR_DYNAMIC_SPDX = frozenset(
+    {
+        "MIT",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "BSL-1.0",
+        "ISC",
+        "Zlib",
+        "Unlicense",
+        "CC0-1.0",
+        "GPL-2.0-with-GCC-exception",
+    }
+)
+DEFAULT_ALLOWED_DYNAMIC_ONLY_SPDX = frozenset(
+    {
+        "LGPL-2.1",
+        "LGPL-2.1-only",
+        "LGPL-2.1-or-later",
+        "LGPL-3.0",
+        "LGPL-3.0-only",
+        "LGPL-3.0-or-later",
+        "MPL-2.0",
+    }
+)
+DEFAULT_BANNED_SPDX = frozenset(
+    {
+        "GPL-2.0",
+        "GPL-2.0-only",
+        "GPL-2.0-or-later",
+        "GPL-3.0",
+        "GPL-3.0-only",
+        "GPL-3.0-or-later",
+        "AGPL-3.0",
+        "AGPL-3.0-only",
+        "AGPL-3.0-or-later",
+        "SSPL-1.0",
+        "BUSL-1.1",
+        "Proprietary",
+        "Commercial",
+    }
+)
+VALID_DEPENDENCY_LINKING = frozenset({"static", "dynamic", "header-only"})
+XMAKE_PACKAGE_START_RE = re.compile(r"""\bpackage\s*\(\s*["']([^"']+)["']\s*\)""")
+XMAKE_PACKAGE_END_RE = re.compile(r"\bpackage_end\s*\(\s*\)")
+XMAKE_SET_LICENSE_RE = re.compile(r"""\bset_license\s*\(\s*["']([^"']+)["']\s*\)""")
+XMAKE_ADD_REQUIRES_RE = re.compile(r"\badd_requires\s*\((.*)\)")
+XMAKE_STATIC_BUILD_RE = re.compile(r"(?:-DBUILD_SHARED_LIBS=OFF|\bshared\s*=\s*false\b)", re.IGNORECASE)
+
 QML_SHAPES_RE = re.compile(r"^\s*import\s+QtQuick\.Shapes\b")
 
 # Unicode emoji ranges (symbols, pictographs, dingbats, variation selector-16)
@@ -63,9 +114,15 @@ EMOJI_RE = re.compile(
     "]"
 )
 
-# Raw color literals in QML outside Theme.qml
+# Raw color, font, motion, scrollbar, and popup-scrim literals outside approved UI layers
 QML_HEX_COLOR_RE = re.compile(r"""["']#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})["']""")
 QML_RGBA_RE = re.compile(r"\bQt\.rgba\s*\(")
+QML_HARDCODED_FONT_RE = re.compile(
+    r"""\b(?:font\.family|monoFont|uiFont)\s*:\s*["'][^"']+["']"""
+)
+QML_MAGIC_DURATION_RE = re.compile(r"\bduration\s*:\s*[0-9]+\b")
+QML_RAW_SCROLLBAR_RE = re.compile(r"\bScrollBar\s*\{")
+QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
 
 # Interactive QML click handler check (excluding frameless window move drag handlers)
 MOUSE_AREA_CLICK_RE = re.compile(r"\bonClicked\s*:")
@@ -181,8 +238,6 @@ ENTRYPOINT_MAX_LINES = 220
 FILE_SIZE_MAX_LINES = 800
 # Existing oversized source files are capped at their current line counts until split below 800 lines.
 FILE_SIZE_RATCHET: dict[str, int] = {
-    "resources/qml/components/MarkdownBlockView.qml": 838,
-    "resources/qml/panels/Sidebar.qml": 820,
     "src/app/terminal/terminal_buffer.cpp": 973,
     "src/app/terminal/terminal_item.cpp": 920,
 }
@@ -701,6 +756,159 @@ def _contracts_input_digest(root: Path) -> str:
     return h.hexdigest()
 
 
+def check_theme_codegen(root: Path) -> list[str]:
+    css_path = root / "resources" / "themes" / "vercel.css"
+    if not css_path.is_file():
+        return []
+
+    importer_path = root / "tools" / "import_tweakcn_theme.py"
+    if not importer_path.is_file():
+        importer_path = REPO_ROOT / "tools" / "import_tweakcn_theme.py"
+    if not importer_path.is_file():
+        return ["resources/themes/vercel.css:1 [theme-codegen-drift] tools/import_tweakcn_theme.py is missing."]
+
+    spec = importlib.util.spec_from_file_location("castor_theme_importer", importer_path)
+    if spec is None or spec.loader is None:
+        return ["resources/themes/vercel.css:1 [theme-codegen-drift] Failed to load tools/import_tweakcn_theme.py."]
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    try:
+        theme = mod.parse_theme_css(css_path.read_text(encoding="utf-8"), name="vercel")
+    except Exception as exc:
+        return [f"resources/themes/vercel.css:1 [theme-codegen-drift] Invalid theme CSS: {exc}"]
+
+    expected_outputs = (
+        ("resources/themes/vercel.json", mod.render_theme_json(theme)),
+        ("resources/qml/ThemePalette.js", mod.render_qml_palette_js(theme)),
+    )
+    violations: list[str] = []
+    for rel_out, expected_text in expected_outputs:
+        out_path = root / rel_out
+        if not out_path.is_file():
+            violations.append(
+                f"{rel_out}:1 [theme-codegen-drift] Missing generated theme artifact; "
+                f"run `python tools/import_tweakcn_theme.py`."
+            )
+            continue
+        actual_text = out_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        if actual_text != expected_text:
+            violations.append(
+                f"{rel_out}:1 [theme-codegen-drift] Generated theme artifact drifted from "
+                f"resources/themes/vercel.css; run `python tools/import_tweakcn_theme.py`."
+            )
+    return violations
+
+
+def _resolve_qmllint(root: Path) -> tuple[Path | None, list[str]]:
+    import_paths: list[str] = []
+    qmllint_bin: Path | None = None
+    exe = "qmllint.exe" if sys.platform == "win32" else "qmllint"
+
+    qt_dir_env = os.environ.get("QT_DIR", "").strip()
+    if qt_dir_env:
+        qt_dir = Path(qt_dir_env)
+        cand = qt_dir / "bin" / exe
+        if cand.is_file():
+            qmllint_bin = cand
+        if (qt_dir / "qml").is_dir():
+            import_paths.append(str(qt_dir / "qml"))
+
+    for ini_root in (root, REPO_ROOT):
+        qmlls_ini = ini_root / ".qmlls.ini"
+        if not qmlls_ini.is_file():
+            continue
+        for line in qmlls_ini.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("importPaths="):
+                raw_paths = line.split("=", 1)[1].strip()
+                sep = ";" if ";" in raw_paths else ":"
+                for entry in raw_paths.split(sep):
+                    entry = entry.strip()
+                    if not entry:
+                        continue
+                    p = Path(entry)
+                    if p.is_dir() and str(p) not in import_paths:
+                        import_paths.append(str(p))
+                    if qmllint_bin is None:
+                        cand = p.parent / "bin" / exe
+                        if cand.is_file():
+                            qmllint_bin = cand
+        if qmllint_bin is not None:
+            break
+
+    if qmllint_bin is None:
+        on_path = shutil.which("qmllint")
+        if on_path:
+            qmllint_bin = Path(on_path)
+            qt_qml = qmllint_bin.parent.parent / "qml"
+            if qt_qml.is_dir() and str(qt_qml) not in import_paths:
+                import_paths.append(str(qt_qml))
+
+    build_qml = root / "build" / "qml"
+    if build_qml.is_dir() and str(build_qml) not in import_paths:
+        import_paths.append(str(build_qml))
+
+    return qmllint_bin, import_paths
+
+
+def check_qmllint(root: Path) -> list[str]:
+    if not (root / ".qmllint.ini").is_file():
+        return []
+    qml_dir = root / "resources" / "qml"
+    if not qml_dir.is_dir():
+        return []
+    qml_files = sorted(p for p in qml_dir.rglob("*.qml") if p.is_file())
+    if not qml_files:
+        return []
+
+    qmllint_bin, import_paths = _resolve_qmllint(root)
+    if qmllint_bin is None:
+        return []
+
+    cmd = [str(qmllint_bin), "--json", "-"]
+    for inc in import_paths:
+        cmd.extend(["-I", inc])
+    cmd.extend(str(p) for p in qml_files)
+
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return ["resources/qml:1 [qmllint] qmllint timed out after 30s."]
+
+    violations: list[str] = []
+    stdout = res.stdout.strip()
+    if stdout.startswith("{"):
+        try:
+            payload = json.loads(stdout)
+            for entry in payload.get("files", []):
+                fname = entry.get("filename", "")
+                try:
+                    rel = Path(fname).resolve().relative_to(root.resolve()).as_posix()
+                except Exception:
+                    rel = fname.replace("\\", "/")
+                for warn in entry.get("warnings", []):
+                    wtype = str(warn.get("type", "")).lower()
+                    if wtype in {"warning", "critical", "fatal", "error"}:
+                        line = warn.get("line", 1) or 1
+                        wid = warn.get("id", "qmllint")
+                        msg = str(warn.get("message", "")).strip()
+                        violations.append(f"{rel}:{line} [qmllint] ({wid}) {msg}")
+        except json.JSONDecodeError:
+            if res.returncode != 0:
+                violations.append(f"resources/qml:1 [qmllint] {(res.stderr or stdout).strip()}")
+    elif res.returncode != 0:
+        detail = (res.stderr or stdout or "qmllint exited non-zero").strip()
+        violations.append(f"resources/qml:1 [qmllint] {detail}")
+
+    return violations
+
+
 def check_buf_contracts(root: Path) -> list[str]:
     if not (root / "buf.yaml").is_file():
         return []
@@ -822,9 +1030,270 @@ def check_buf_contracts(root: Path) -> list[str]:
     return violations
 
 
+def _is_hard_banned_spdx(spdx: str) -> bool:
+    s = spdx.strip()
+    if not s:
+        return True
+    low = s.lower()
+    if low in {"proprietary", "commercial", "unlicensed"}:
+        return True
+    if re.search(r"\b(?:agpl|sspl|busl)\b", low):
+        return True
+    # Standalone GPL (not LGPL) without an explicit linking/GCC exception.
+    if re.search(r"(?<![a-z])gpl\b", low) and "exception" not in low:
+        return True
+    return False
+
+
+def _extract_lua_top_level_strings(arg_text: str) -> list[str]:
+    result: list[str] = []
+    brace_depth = 0
+    i = 0
+    n = len(arg_text)
+    while i < n:
+        ch = arg_text[i]
+        if ch == "{":
+            brace_depth += 1
+            i += 1
+        elif ch == "}":
+            if brace_depth > 0:
+                brace_depth -= 1
+            i += 1
+        elif ch in {"'", '"'}:
+            quote = ch
+            i += 1
+            start = i
+            while i < n and arg_text[i] != quote:
+                if arg_text[i] == "\\" and i + 1 < n:
+                    i += 2
+                else:
+                    i += 1
+            if brace_depth == 0:
+                result.append(arg_text[start:i])
+            i += 1
+        else:
+            i += 1
+    return result
+
+
+def _normalize_xmake_pkg_name(spec: str) -> str:
+    token = re.split(r"[\s<>=~^]", spec.strip(), maxsplit=1)[0]
+    if "::" in token:
+        token = token.split("::", 1)[1]
+    return token.strip()
+
+
+def check_dependency_licenses(root: Path, xmake_text: str | None) -> list[str]:
+    violations: list[str] = []
+    manifest_rel = "schema/dependency-licenses.json"
+    manifest_path = root / manifest_rel
+
+    allowed_any: set[str] = set(DEFAULT_ALLOWED_STATIC_OR_DYNAMIC_SPDX)
+    allowed_dynamic: set[str] = set(DEFAULT_ALLOWED_DYNAMIC_ONLY_SPDX)
+    banned: set[str] = set(DEFAULT_BANNED_SPDX)
+    registry: dict[str, dict[str, str]] | None = None
+
+    if manifest_path.is_file():
+        registry = {}
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            violations.append(
+                f"{manifest_rel}:1 [dependency-license] Invalid JSON in dependency license registry: {exc}."
+            )
+            return violations
+
+        if not isinstance(data, dict):
+            violations.append(
+                f"{manifest_rel}:1 [dependency-license] Registry root must be a JSON object."
+            )
+            return violations
+
+        policy = data.get("policy")
+        if not isinstance(policy, dict):
+            violations.append(
+                f"{manifest_rel}:1 [dependency-license] Missing 'policy' object in registry."
+            )
+        else:
+            raw_any = policy.get("allowed_static_or_dynamic")
+            raw_dyn = policy.get("allowed_dynamic_only")
+            raw_ban = policy.get("banned")
+            if isinstance(raw_any, list) and all(isinstance(x, str) for x in raw_any):
+                allowed_any = set(raw_any)
+            else:
+                violations.append(
+                    f"{manifest_rel}:1 [dependency-license] policy.allowed_static_or_dynamic must be a string list."
+                )
+            if isinstance(raw_dyn, list) and all(isinstance(x, str) for x in raw_dyn):
+                allowed_dynamic = set(raw_dyn)
+            else:
+                violations.append(
+                    f"{manifest_rel}:1 [dependency-license] policy.allowed_dynamic_only must be a string list."
+                )
+            if isinstance(raw_ban, list) and all(isinstance(x, str) for x in raw_ban):
+                banned = set(raw_ban) | set(DEFAULT_BANNED_SPDX)
+            else:
+                violations.append(
+                    f"{manifest_rel}:1 [dependency-license] policy.banned must be a string list."
+                )
+
+            for lic in sorted(allowed_any | allowed_dynamic):
+                if _is_hard_banned_spdx(lic) or lic in banned:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Strong-copyleft or proprietary license "
+                        f"'{lic}' cannot be listed as allowed; remove it from policy."
+                    )
+
+        deps = data.get("dependencies")
+        if not isinstance(deps, list):
+            violations.append(
+                f"{manifest_rel}:1 [dependency-license] Missing 'dependencies' array in registry."
+            )
+        else:
+            for item in deps:
+                if not isinstance(item, dict):
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Each dependency entry must be an object."
+                    )
+                    continue
+                name = str(item.get("name", "")).strip()
+                spdx = str(item.get("spdx", "")).strip()
+                linking = str(item.get("linking", "")).strip()
+                if not name or not spdx or not linking:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Dependency entry '{name or '<unnamed>'}' "
+                        f"must specify non-empty 'name', 'spdx', and 'linking'."
+                    )
+                    continue
+                if name in registry:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Duplicate dependency '{name}' in registry."
+                    )
+                    continue
+                registry[name] = {"spdx": spdx, "linking": linking}
+
+                if linking not in VALID_DEPENDENCY_LINKING:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Dependency '{name}' has invalid linking "
+                        f"'{linking}'; use one of {sorted(VALID_DEPENDENCY_LINKING)}."
+                    )
+                if _is_hard_banned_spdx(spdx) or spdx in banned:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Banned license '{spdx}' for dependency "
+                        f"'{name}'; strong-copyleft (GPL/AGPL/SSPL) and proprietary libraries are forbidden."
+                    )
+                elif spdx in allowed_dynamic:
+                    if linking != "dynamic":
+                        violations.append(
+                            f"{manifest_rel}:1 [dependency-license] Weak-copyleft dependency '{name}' "
+                            f"({spdx}) must use linking='dynamic' (DLL/SO), not '{linking}'."
+                        )
+                elif spdx not in allowed_any:
+                    violations.append(
+                        f"{manifest_rel}:1 [dependency-license] Unapproved SPDX license '{spdx}' for "
+                        f"dependency '{name}'; choose a permissive license or dynamically linked LGPL/MPL."
+                    )
+
+    if xmake_text is None:
+        return violations
+
+    current_pkg: str | None = None
+    pkg_start_line = 0
+    pkg_license: str | None = None
+    pkg_license_line = 0
+    pkg_has_static_build = False
+
+    for idx, raw in enumerate(xmake_text.splitlines(), 1):
+        code = raw.split("--", 1)[0]
+
+        m_pkg = XMAKE_PACKAGE_START_RE.search(code)
+        if m_pkg:
+            current_pkg = m_pkg.group(1).strip()
+            pkg_start_line = idx
+            pkg_license = None
+            pkg_license_line = 0
+            pkg_has_static_build = False
+
+        if current_pkg is not None and XMAKE_STATIC_BUILD_RE.search(code):
+            pkg_has_static_build = True
+
+        m_lic = XMAKE_SET_LICENSE_RE.search(code)
+        if m_lic:
+            spdx = m_lic.group(1).strip()
+            if current_pkg is not None:
+                pkg_license = spdx
+                pkg_license_line = idx
+            if _is_hard_banned_spdx(spdx) or spdx in banned:
+                violations.append(
+                    f"xmake.lua:{idx} [dependency-license] Banned license '{spdx}' in set_license(); "
+                    f"strong-copyleft (GPL/AGPL/SSPL) and proprietary libraries are forbidden."
+                )
+            elif spdx not in allowed_any and spdx not in allowed_dynamic:
+                violations.append(
+                    f"xmake.lua:{idx} [dependency-license] Unapproved SPDX license '{spdx}' in set_license(); "
+                    f"use an approved license from {manifest_rel}."
+                )
+
+        if current_pkg is not None and XMAKE_PACKAGE_END_RE.search(code):
+            if pkg_license is None:
+                violations.append(
+                    f"xmake.lua:{pkg_start_line} [dependency-license] Custom package '{current_pkg}' "
+                    f"must declare set_license(\"<SPDX>\") and register in {manifest_rel}."
+                )
+            else:
+                if pkg_license in allowed_dynamic and pkg_has_static_build:
+                    violations.append(
+                        f"xmake.lua:{pkg_license_line} [dependency-license] Weak-copyleft package "
+                        f"'{current_pkg}' ({pkg_license}) cannot build statically; enable shared library linking."
+                    )
+                if registry is None:
+                    violations.append(
+                        f"xmake.lua:{pkg_start_line} [dependency-license] Missing {manifest_rel} "
+                        f"to verify package '{current_pkg}'."
+                    )
+                elif current_pkg not in registry:
+                    violations.append(
+                        f"xmake.lua:{pkg_start_line} [dependency-license] Custom package '{current_pkg}' "
+                        f"is missing from {manifest_rel}; register its verified SPDX license and linking mode."
+                    )
+                elif registry[current_pkg]["spdx"] != pkg_license:
+                    violations.append(
+                        f"xmake.lua:{pkg_license_line} [dependency-license] Package '{current_pkg}' declares "
+                        f"'{pkg_license}' in xmake.lua but '{registry[current_pkg]['spdx']}' in {manifest_rel}."
+                    )
+            current_pkg = None
+
+        m_req = XMAKE_ADD_REQUIRES_RE.search(code)
+        if m_req:
+            specs = _extract_lua_top_level_strings(m_req.group(1))
+            for spec in specs:
+                pkg_name = _normalize_xmake_pkg_name(spec)
+                if not pkg_name:
+                    continue
+                if registry is None:
+                    violations.append(
+                        f"xmake.lua:{idx} [dependency-license] Missing {manifest_rel} for add_requires('{pkg_name}')."
+                    )
+                elif pkg_name not in registry:
+                    violations.append(
+                        f"xmake.lua:{idx} [dependency-license] Unregistered dependency '{pkg_name}'; "
+                        f"verify its SPDX license and add it to {manifest_rel}."
+                    )
+                else:
+                    reg_spdx = registry[pkg_name]["spdx"]
+                    if reg_spdx in allowed_dynamic and XMAKE_STATIC_BUILD_RE.search(code):
+                        violations.append(
+                            f"xmake.lua:{idx} [dependency-license] Weak-copyleft dependency '{pkg_name}' "
+                            f"({reg_spdx}) cannot be statically linked; remove shared = false."
+                        )
+
+    return violations
+
+
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
+    xmake_text: str | None = None
 
     for path in iter_files(root):
         rel = path.relative_to(root).as_posix()
@@ -839,6 +1308,7 @@ def lint_repo(root: Path) -> list[str]:
         # 2. Check xmake.lua for GPL-only Qt modules, banned patterns, and tombstone comments
         if rel == "xmake.lua":
             text = path.read_text(encoding="utf-8", errors="replace")
+            xmake_text = text
             for idx, raw in enumerate(text.splitlines(), 1):
                 if "--" in raw:
                     code = raw.split("--", 1)[0]
@@ -902,6 +1372,27 @@ def lint_repo(root: Path) -> list[str]:
                             f"{rel}:{idx} [theme-tokens-only] Hardcoded color outside Theme.qml; "
                             f"move this token into resources/qml/Theme.qml and reference Theme.<token>."
                         )
+                    if QML_HARDCODED_FONT_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-hardcoded-font] Hardcoded font family outside Theme.qml; "
+                            f"use Theme.uiFont, Theme.monoFont, or terminalPrefs.fontFamily."
+                        )
+                    if QML_MAGIC_DURATION_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-magic-motion] Hardcoded animation duration outside Theme.qml; "
+                            f"use Theme.motion* duration tokens."
+                        )
+                if not rel.startswith("resources/qml/ui/"):
+                    if QML_RAW_SCROLLBAR_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-raw-scrollbar] Raw ScrollBar is banned outside resources/qml/ui/; "
+                            f"use CastorScrollBar for consistent overlay scrollbars."
+                        )
+                    if QML_RAW_SCRIM_RE.search(code):
+                        violations.append(
+                            f"{rel}:{idx} [qml-no-raw-popup-backdrop] Manual modalScrim overlay is banned outside "
+                            f"resources/qml/ui/; host modals inside CastorPopup."
+                        )
 
             violations.extend(check_file_size_budget(rel, text))
             violations.extend(check_qml_accessibility(path, rel, lines))
@@ -924,6 +1415,9 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_markdown_doc(rel, text))
             violations.extend(check_canonical_terms(rel, text, term_rules))
 
+    violations.extend(check_dependency_licenses(root, xmake_text))
+    violations.extend(check_theme_codegen(root))
+    violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))
     return violations
 

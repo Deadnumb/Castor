@@ -436,6 +436,145 @@ class TestLintRepo(unittest.TestCase):
             v_drift = lint_repo.lint_repo(root)
             self.assertTrue(any("gen/cpp/ping.pb.h:1 [buf-codegen-drift]" in x for x in v_drift), v_drift)
 
+    def test_catches_qml_font_motion_scrollbar_scrim_and_theme_drift(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/panels/Drift.qml": (
+                "import QtQuick\n"
+                "import QtQuick.Controls\n"
+                "import Castor 1.0\n"
+                "Rectangle {\n"
+                '    property string monoFont: "Cascadia Mono"\n'
+                "    color: Theme.modalScrim\n"
+                "    Behavior on opacity { NumberAnimation { duration: 150 } }\n"
+                "    Flickable { ScrollBar.vertical: ScrollBar { width: 6 } }\n"
+                "}\n"
+            ),
+            "resources/qml/ui/CastorClean.qml": (
+                "import QtQuick\n"
+                "import QtQuick.Controls\n"
+                "import Castor 1.0\n"
+                "ScrollBar {\n"
+                "    Behavior on opacity { NumberAnimation { duration: Theme.motionFastMs } }\n"
+                "}\n"
+            ),
+        })
+        self.assertTrue(any("Drift.qml:5 [qml-no-hardcoded-font]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:6 [qml-no-raw-popup-backdrop]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:7 [qml-no-magic-motion]" in x for x in v), v)
+        self.assertTrue(any("Drift.qml:8 [qml-no-raw-scrollbar]" in x for x in v), v)
+        self.assertFalse(any("CastorClean.qml" in x for x in v), v)
+
+        css_src = (lint_repo.REPO_ROOT / "resources" / "themes" / "vercel.css").read_text(encoding="utf-8")
+        v_theme = self._run_on_tree({
+            "resources/themes/vercel.css": css_src,
+            "resources/themes/vercel.json": "{}\n",
+            "resources/qml/ThemePalette.js": "// stale\n",
+        })
+        self.assertTrue(any("resources/themes/vercel.json:1 [theme-codegen-drift]" in x for x in v_theme), v_theme)
+        self.assertTrue(any("resources/qml/ThemePalette.js:1 [theme-codegen-drift]" in x for x in v_theme), v_theme)
+
+    def test_qmllint_catches_layout_positioning_ub(self) -> None:
+        ini = (lint_repo.REPO_ROOT / ".qmllint.ini").read_text(encoding="utf-8")
+        v = self._run_on_tree({
+            ".qmllint.ini": ini,
+            "resources/qml/panels/BadLayout.qml": (
+                "import QtQuick\n"
+                "import QtQuick.Layouts\n"
+                "RowLayout {\n"
+                "    Rectangle { width: 20; height: 20 }\n"
+                "}\n"
+            ),
+        })
+        qmllint_bin, _ = lint_repo._resolve_qmllint(lint_repo.REPO_ROOT)
+        if qmllint_bin is not None:
+            self.assertTrue(any("[qmllint]" in x and "layout-positioning" in x for x in v), v)
+
+    def test_catches_dependency_license_violations(self) -> None:
+        base_policy = (
+            '"policy": {'
+            '"allowed_static_or_dynamic": ["MIT", "BSD-3-Clause", "GPL-2.0-with-GCC-exception"],'
+            '"allowed_dynamic_only": ["LGPL-3.0-only", "MPL-2.0"],'
+            '"banned": ["GPL-2.0", "GPL-3.0", "AGPL-3.0"]'
+            "}"
+        )
+
+        # 1. Valid permissive static + GCC-exception static + dynamic MPL/LGPL must pass.
+        valid_manifest = (
+            "{"
+            + base_policy
+            + ',"dependencies": ['
+            + '{"name": "md4c", "spdx": "MIT", "linking": "static"},'
+            + '{"name": "castor_libgit2", "spdx": "GPL-2.0-with-GCC-exception", "linking": "static"},'
+            + '{"name": "lok", "spdx": "MPL-2.0", "linking": "dynamic"}'
+            + "]}"
+        )
+        valid_xmake = (
+            'package("castor_libgit2")\n'
+            '    set_license("GPL-2.0-with-GCC-exception")\n'
+            "package_end()\n"
+            'add_requires("xmake::md4c", {alias = "md4c"})\n'
+            'add_requires("castor_libgit2 1.9.1")\n'
+            'add_requires("xmake::lok", {configs = {shared = true}})\n'
+        )
+        self.assertEqual(
+            self._run_on_tree({"schema/dependency-licenses.json": valid_manifest, "xmake.lua": valid_xmake}),
+            [],
+        )
+
+        # 2. Strong copyleft (AGPL/GPL) in xmake.lua must fail immediately.
+        v_agpl = self._run_on_tree({
+            "schema/dependency-licenses.json": valid_manifest,
+            "xmake.lua": 'package("onlyoffice")\n    set_license("AGPL-3.0")\npackage_end()\n',
+        })
+        self.assertTrue(any("xmake.lua:2 [dependency-license]" in x and "AGPL-3.0" in x for x in v_agpl), v_agpl)
+
+        # 3. Unregistered add_requires() package must fail.
+        v_unreg = self._run_on_tree({
+            "schema/dependency-licenses.json": valid_manifest,
+            "xmake.lua": 'add_requires("xmake::onlyoffice 8.0")\n',
+        })
+        self.assertTrue(any("xmake.lua:1 [dependency-license]" in x and "onlyoffice" in x for x in v_unreg), v_unreg)
+
+        # 4. Weak-copyleft (LGPL/MPL) declared static in registry or xmake.lua must fail.
+        static_mpl_manifest = (
+            "{"
+            + base_policy
+            + ',"dependencies": [{"name": "lok", "spdx": "MPL-2.0", "linking": "static"}]}'
+        )
+        v_static_mpl = self._run_on_tree({"schema/dependency-licenses.json": static_mpl_manifest})
+        self.assertTrue(
+            any("schema/dependency-licenses.json:1 [dependency-license]" in x and "linking='dynamic'" in x for x in v_static_mpl),
+            v_static_mpl,
+        )
+
+        v_static_req = self._run_on_tree({
+            "schema/dependency-licenses.json": valid_manifest,
+            "xmake.lua": 'add_requires("xmake::lok", {configs = {shared = false}})\n',
+        })
+        self.assertTrue(any("xmake.lua:1 [dependency-license]" in x and "shared = false" in x for x in v_static_req), v_static_req)
+
+        # 5. Tampering with policy to allow AGPL/GPL must still fail.
+        tampered_manifest = (
+            '{"policy": {"allowed_static_or_dynamic": ["MIT", "AGPL-3.0", "GPL-3.0"],'
+            '"allowed_dynamic_only": [], "banned": []}, "dependencies": []}'
+        )
+        v_tamper = self._run_on_tree({"schema/dependency-licenses.json": tampered_manifest})
+        self.assertTrue(any("AGPL-3.0" in x and "[dependency-license]" in x for x in v_tamper), v_tamper)
+        self.assertTrue(any("GPL-3.0" in x and "[dependency-license]" in x for x in v_tamper), v_tamper)
+
+        # 6. Custom package missing set_license or mismatched with registry must fail.
+        v_missing_lic = self._run_on_tree({
+            "schema/dependency-licenses.json": valid_manifest,
+            "xmake.lua": 'package("castor_libgit2")\npackage_end()\n',
+        })
+        self.assertTrue(any("xmake.lua:1 [dependency-license]" in x and "set_license" in x for x in v_missing_lic), v_missing_lic)
+
+        v_mismatch = self._run_on_tree({
+            "schema/dependency-licenses.json": valid_manifest,
+            "xmake.lua": 'package("castor_libgit2")\n    set_license("MIT")\npackage_end()\n',
+        })
+        self.assertTrue(any("xmake.lua:2 [dependency-license]" in x and "GPL-2.0-with-GCC-exception" in x for x in v_mismatch), v_mismatch)
+
 
 if __name__ == "__main__":
     unittest.main()
