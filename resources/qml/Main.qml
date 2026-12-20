@@ -563,11 +563,26 @@ Window {
             else if (ctrl && ev.key === Qt.Key_0) { mainWindow.resetAllZoom(); ev.accepted = true }
         }
 
-        // Capturable desktop shell content layer (snapshot source for ThemeRevealOverlay)
         Item {
             id: shellContent
             anchors.fill: parent
-
+            // Unified glass base + optional custom wallpaper layer + readability scrim
+            Rectangle { anchors.fill: parent; visible: Theme.pure; color: Theme.pureGlassBg }
+            Image {
+                objectName: "window_wallpaper_image"
+                anchors.fill: parent
+                source: windowHost.backgroundImageUrl
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: false
+                opacity: windowHost.backgroundOpacity
+                visible: windowHost.backgroundImagePath.length > 0
+            }
+            Rectangle {
+                anchors.fill: parent
+                visible: windowHost.backgroundImagePath.length > 0
+                color: Theme.wallpaperScrimFor(windowHost.backgroundOpacity)
+            }
             // Main 3-zone desktop shell: Left Sidebar | Recursive Tab-Group Workbench | Secondary Sidebar
             RowLayout {
                 anchors.fill: parent
@@ -584,13 +599,9 @@ Window {
                     enabled: !layoutStore.sidebarCollapsed
                     onWidthChanged: mainWindow.schedulePaneSync()
                     onOpenFolderRequested: mainWindow.openFolderAction()
-                    onOpenSessionRequested: function(sessionId, title) {
-                        layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath)
-                    }
+                    onOpenSessionRequested: function(sessionId, title) { layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath) }
                     onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
-                    onRequestNewSession: function(projectId) {
-                        mainWindow.openProjectSessionDialog(projectId, "")
-                    }
+                    onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
 
                     Behavior on Layout.preferredWidth {
                         enabled: !leftSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -621,17 +632,8 @@ Window {
                         isRightEdge: true
                     }
 
-                    Item {
-                        id: paneStage
-                        anchors.fill: parent
-                        z: Theme.zPanes
-                    }
-
-                    Item {
-                        id: splitterOverlay
-                        anchors.fill: parent
-                        z: Theme.zSplitters
-                    }
+                    Item { id: paneStage; anchors.fill: parent; z: Theme.zPanes }
+                    Item { id: splitterOverlay; anchors.fill: parent; z: Theme.zSplitters }
                 }
 
                 RightSidebar {
@@ -643,12 +645,8 @@ Window {
                     Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
                     Layout.fillHeight: true
                     onWidthChanged: mainWindow.schedulePaneSync()
-                    onFileActivated: function(title, path) {
-                        layoutStore.openTab("file", title, path, "", agentBridge.workspacePath)
-                    }
-                    onOpenGitGraphRequested: {
-                        layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath)
-                    }
+                    onFileActivated: function(title, path) { layoutStore.openTab("file", title, path, "", agentBridge.workspacePath) }
+                    onOpenGitGraphRequested: layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath)
 
                     Behavior on Layout.preferredWidth {
                         enabled: !rightSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -716,12 +714,8 @@ Window {
             coordinateRoot: windowRoot
             visible: !layoutStore.sidebarCollapsed && sidebar.width > 16
             x: sidebar.width - 4
-            onDraggedTo: function(rootX) {
-                layoutStore.sidebarWidth = Math.round(rootX)
-                mainWindow.schedulePaneSync()
-            }
+            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX); mainWindow.schedulePaneSync() }
         }
-
         SidebarResizeSash {
             id: rightSash
             objectName: "sash_right_sidebar"
@@ -729,10 +723,7 @@ Window {
             coordinateRoot: windowRoot
             visible: layoutStore.rightSidebarOpen && rightSidebar.width > 16
             x: rightSidebar.x - 4
-            onDraggedTo: function(rootX) {
-                layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX)
-                mainWindow.schedulePaneSync()
-            }
+            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX); mainWindow.schedulePaneSync() }
         }
 
         NewTabPopover {

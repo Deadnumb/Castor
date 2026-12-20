@@ -3,6 +3,7 @@
 #include "platform/desktop/window_backdrop.h"
 
 #include <QDir>
+#include <QFileInfo>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -49,10 +50,6 @@ void WindowHost::attachNativeWindow() {
     style &= ~WS_BORDER;
     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-    // Extend DWM glass across the entire client area.
-    MARGINS margins = {-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
-
     applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
 
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
@@ -92,8 +89,61 @@ void WindowHost::syncMaximizedState() {
     }
     if (m_maximized != isMax) {
         m_maximized = isMax;
-        updateWindowCornerRounding(m_nativeHandle, m_maximized);
+        refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        scheduleWindowRepaint();
         emit maximizedChanged();
+    }
+}
+
+void WindowHost::pickBackgroundImage() {
+    const HRESULT initHr =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool didInit = SUCCEEDED(initHr);
+
+    QString chosen;
+    IFileDialog *dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&dlg))) &&
+        dlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opts))) {
+            dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+        }
+        static constexpr COMDLG_FILTERSPEC kImageFilters[] = {
+            {L"Images", L"*.png;*.jpg;*.jpeg;*.webp;*.bmp"},
+        };
+        dlg->SetFileTypes(1, kImageFilters);
+        dlg->SetTitle(L"选择背景图片");
+        if (!m_backgroundImagePath.isEmpty()) {
+            const QString initDir = QFileInfo(m_backgroundImagePath).absolutePath();
+            const std::wstring wInit = QDir::toNativeSeparators(initDir).toStdWString();
+            IShellItem *initItem = nullptr;
+            if (SUCCEEDED(
+                    SHCreateItemFromParsingName(wInit.c_str(), nullptr, IID_PPV_ARGS(&initItem))) &&
+                initItem) {
+                dlg->SetFolder(initItem);
+                initItem->Release();
+            }
+        }
+        HWND owner = reinterpret_cast<HWND>(m_nativeHandle);
+        if (SUCCEEDED(dlg->Show(owner))) {
+            IShellItem *item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR pathStr = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pathStr)) && pathStr) {
+                    chosen = QDir::cleanPath(QString::fromWCharArray(pathStr));
+                    CoTaskMemFree(pathStr);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+    }
+    if (didInit) {
+        CoUninitialize();
+    }
+    if (!chosen.isEmpty()) {
+        setBackgroundImagePath(chosen);
     }
 }
 
@@ -263,19 +313,71 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
         break;
     }
 
+    case WM_ERASEBKGND: {
+        // Prevent GDI from flashing or leaving stale border pixels on DWM Acrylic surfaces.
+        *result = 1;
+        return true;
+    }
+
     case WM_ACTIVATE: {
         const bool active = LOWORD(msg->wParam) != WA_INACTIVE;
         setWindowActiveState(active);
+        if (active && !IsIconic(msg->hwnd)) {
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            scheduleWindowRepaint();
+        }
         break;
     }
 
     case WM_SIZE: {
-        syncMaximizedState();
+        if (msg->wParam == SIZE_MINIMIZED) {
+            m_wasMinimized = true;
+            break;
+        }
+        const bool restoredFromMinimized = m_wasMinimized;
+        m_wasMinimized = false;
+        const bool prevMax = m_maximized;
+        if (msg->wParam == SIZE_MAXIMIZED || msg->wParam == SIZE_RESTORED) {
+            m_maximized = (msg->wParam == SIZE_MAXIMIZED) || (IsZoomed(msg->hwnd) != FALSE);
+        } else {
+            syncMaximizedState();
+        }
+        if (restoredFromMinimized) {
+            // Re-bind the DWM Acrylic surface and client frame margins after restore from taskbar.
+            applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            scheduleWindowRepaint();
+        } else if (m_maximized != prevMax) {
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            scheduleWindowRepaint();
+        }
+        if (m_maximized != prevMax) {
+            emit maximizedChanged();
+        }
+        break;
+    }
+
+    case WM_WINDOWPOSCHANGED: {
+        const auto *wp = reinterpret_cast<const WINDOWPOS *>(msg->lParam);
+        if (wp && ((wp->flags & SWP_FRAMECHANGED) || !(wp->flags & SWP_NOSIZE))) {
+            if (!IsIconic(msg->hwnd)) {
+                syncMaximizedState();
+            }
+        }
+        break;
+    }
+
+    case WM_EXITSIZEMOVE: {
+        if (!IsIconic(msg->hwnd)) {
+            refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+            scheduleWindowRepaint();
+        }
         break;
     }
 
     case WM_DWMCOMPOSITIONCHANGED: {
         applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+        scheduleWindowRepaint();
         break;
     }
 

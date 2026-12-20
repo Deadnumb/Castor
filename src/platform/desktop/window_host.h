@@ -22,6 +22,9 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     Q_PROPERTY(QString memoryText READ memoryText NOTIFY memoryTextChanged)
     Q_PROPERTY(double privateWsMb READ privateWsMb NOTIFY memoryTextChanged)
     Q_PROPERTY(double privateBytesMb READ privateBytesMb NOTIFY memoryTextChanged)
+    Q_PROPERTY(QString backgroundImagePath READ backgroundImagePath NOTIFY backgroundImageChanged)
+    Q_PROPERTY(QString backgroundImageUrl READ backgroundImageUrl NOTIFY backgroundImageChanged)
+    Q_PROPERTY(double backgroundOpacity READ backgroundOpacity WRITE setBackgroundOpacity NOTIFY backgroundOpacityChanged)
 
   public:
     explicit WindowHost(QObject *parent = nullptr);
@@ -39,6 +42,11 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     double privateWsMb() const { return m_privateWsMb; }
     double privateBytesMb() const { return m_privateBytesMb; }
 
+    QString backgroundImagePath() const { return m_backgroundImagePath; }
+    QString backgroundImageUrl() const;
+    double backgroundOpacity() const { return m_backgroundOpacity; }
+    void setBackgroundOpacity(double opacity);
+
     // On-demand honest OS process memory sample without trimming working set.
     Q_INVOKABLE double samplePrivateWorkingSetMb() const;
 
@@ -47,6 +55,8 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     Q_INVOKABLE void closeWindow();
     Q_INVOKABLE void startSystemMove();
     Q_INVOKABLE QString pickFolderDialog(const QString &initialDir = QString());
+    Q_INVOKABLE void pickBackgroundImage();
+    Q_INVOKABLE void clearBackgroundImage();
 
     bool eventFilter(QObject *watched, QEvent *event) override;
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
@@ -56,6 +66,8 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     void maximizedChanged();
     void windowActiveChanged();
     void memoryTextChanged();
+    void backgroundImageChanged();
+    void backgroundOpacityChanged();
     void zoomRequested(int steps);
     void scopedWheelZoomRequested(int steps, qreal x, qreal y);
 
@@ -64,12 +76,18 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
+    void scheduleWindowRepaint();
+    void loadBackgroundPrefs();
+    void setBackgroundImagePath(const QString &path);
 
     QPointer<QQuickWindow> m_window;
     std::uintptr_t m_nativeHandle = 0;
     bool m_darkMode = false;
     bool m_maximized = false;
     bool m_windowActive = true;
+    bool m_wasMinimized = false;
+    QString m_backgroundImagePath;
+    double m_backgroundOpacity = 0.35;
     mutable QString m_memoryText = QStringLiteral("Castor --MB");
     mutable double m_privateWsMb = 0.0;
     mutable double m_privateBytesMb = 0.0;

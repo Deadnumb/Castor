@@ -28,19 +28,24 @@
 #ifndef DWMSBT_TRANSIENTWINDOW
 #define DWMSBT_TRANSIENTWINDOW 3
 #endif
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFEu
+#endif
 
 namespace castor::platform {
 
-void updateWindowBorderColor(std::uintptr_t nativeHandle, bool darkMode, bool windowActive) {
+void updateWindowBorderColor(std::uintptr_t nativeHandle, bool darkMode, bool windowActive,
+                             bool maximized) {
     HWND hwnd = reinterpret_cast<HWND>(nativeHandle);
     if (!hwnd) {
         return;
     }
 
-    // Subtle border contrast adjustment between focused and inactive window states.
+    // Drop the native border while maximized so no stale 1px seam hugs monitor edges.
     const COLORREF borderColor =
-        darkMode ? (windowActive ? RGB(0x36, 0x3F, 0x50) : RGB(0x1E, 0x23, 0x2D))
-                 : (windowActive ? RGB(0xC6, 0xCC, 0xD8) : RGB(0xDC, 0xE0, 0xE8));
+        maximized ? DWMWA_COLOR_NONE
+                  : (darkMode ? (windowActive ? RGB(0x28, 0x2F, 0x3A) : RGB(0x18, 0x1C, 0x24))
+                              : (windowActive ? RGB(0xC6, 0xCC, 0xD8) : RGB(0xDC, 0xE0, 0xE8)));
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 }
 
@@ -64,6 +69,9 @@ void applyWindowBackdrop(std::uintptr_t nativeHandle, bool darkMode, bool maximi
     const BOOL useDark = darkMode ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
 
+    const MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+
     updateWindowCornerRounding(nativeHandle, maximized);
 
     if (style == BackdropStyle::Acrylic) {
@@ -72,7 +80,21 @@ void applyWindowBackdrop(std::uintptr_t nativeHandle, bool darkMode, bool maximi
         DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
     }
 
-    updateWindowBorderColor(nativeHandle, darkMode, windowActive);
+    updateWindowBorderColor(nativeHandle, darkMode, windowActive, maximized);
+}
+
+void refreshWindowBackdropAndFrame(std::uintptr_t nativeHandle, bool darkMode, bool maximized,
+                                   bool windowActive) {
+    HWND hwnd = reinterpret_cast<HWND>(nativeHandle);
+    if (!hwnd || IsIconic(hwnd)) {
+        return;
+    }
+
+    const MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    updateWindowCornerRounding(nativeHandle, maximized);
+    updateWindowBorderColor(nativeHandle, darkMode, windowActive, maximized);
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_NOERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 } // namespace castor::platform

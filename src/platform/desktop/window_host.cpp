@@ -3,11 +3,18 @@
 #include "platform/desktop/window_backdrop.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QScreen>
+#include <QSettings>
+#include <QUrl>
 #include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
 
 namespace castor::platform {
 
@@ -16,10 +23,14 @@ namespace {
 constexpr int kWheelDeltaStep = 120;
 constexpr qint64 kZoomIdleResetMs = 300;
 constexpr int kOffscreenCoordThreshold = -2000;
+constexpr double kDefaultBackgroundOpacity = 0.35;
+const char *kBgImageKey = "appearance/backgroundImagePath";
+const char *kBgOpacityKey = "appearance/backgroundOpacity";
 
 } // namespace
 
 WindowHost::WindowHost(QObject *parent) : QObject(parent) {
+    loadBackgroundPrefs();
     updateMemoryStats();
 
     // Coalesce high-frequency Ctrl+Wheel zoom steps into one layout update per frame.
@@ -98,6 +109,7 @@ void WindowHost::setDarkMode(bool dark) {
     }
     m_darkMode = dark;
     applyWindowBackdrop(m_nativeHandle, m_darkMode, m_maximized, m_windowActive);
+    scheduleWindowRepaint();
     emit darkModeChanged();
 }
 
@@ -109,9 +121,74 @@ void WindowHost::setWindowActiveState(bool active) {
         return;
     }
     m_windowActive = active;
-    updateWindowBorderColor(m_nativeHandle, m_darkMode, m_windowActive);
+    updateWindowBorderColor(m_nativeHandle, m_darkMode, m_windowActive, m_maximized);
     emit windowActiveChanged();
 }
+
+void WindowHost::scheduleWindowRepaint() {
+    if (!m_window) {
+        return;
+    }
+    QTimer::singleShot(0, this, [this]() {
+        if (m_window) {
+            m_window->requestUpdate();
+        }
+    });
+}
+
+void WindowHost::loadBackgroundPrefs() {
+    QSettings settings(QStringLiteral("Castor"), QStringLiteral("Castor"));
+    const QString savedPath =
+        QDir::cleanPath(settings.value(QLatin1String(kBgImageKey)).toString().trimmed());
+    if (!savedPath.isEmpty() && QFileInfo::exists(savedPath)) {
+        m_backgroundImagePath = savedPath;
+    }
+    bool ok = false;
+    const double savedOpacity = settings.value(QLatin1String(kBgOpacityKey)).toDouble(&ok);
+    if (ok && std::isfinite(savedOpacity)) {
+        m_backgroundOpacity = std::clamp(savedOpacity, 0.0, 1.0);
+    } else {
+        m_backgroundOpacity = kDefaultBackgroundOpacity;
+    }
+}
+
+QString WindowHost::backgroundImageUrl() const {
+    if (m_backgroundImagePath.isEmpty()) {
+        return QString();
+    }
+    return QUrl::fromLocalFile(m_backgroundImagePath).toString();
+}
+
+void WindowHost::setBackgroundImagePath(const QString &path) {
+    const QString cleaned = path.trimmed().isEmpty() ? QString() : QDir::cleanPath(path.trimmed());
+    if (m_backgroundImagePath == cleaned) {
+        return;
+    }
+    m_backgroundImagePath = cleaned;
+    QSettings settings(QStringLiteral("Castor"), QStringLiteral("Castor"));
+    if (m_backgroundImagePath.isEmpty()) {
+        settings.remove(QLatin1String(kBgImageKey));
+    } else {
+        settings.setValue(QLatin1String(kBgImageKey), m_backgroundImagePath);
+    }
+    emit backgroundImageChanged();
+}
+
+void WindowHost::setBackgroundOpacity(double opacity) {
+    if (!std::isfinite(opacity)) {
+        return;
+    }
+    const double clamped = std::clamp(opacity, 0.0, 1.0);
+    if (qAbs(m_backgroundOpacity - clamped) < 0.001) {
+        return;
+    }
+    m_backgroundOpacity = clamped;
+    QSettings settings(QStringLiteral("Castor"), QStringLiteral("Castor"));
+    settings.setValue(QLatin1String(kBgOpacityKey), m_backgroundOpacity);
+    emit backgroundOpacityChanged();
+}
+
+void WindowHost::clearBackgroundImage() { setBackgroundImagePath(QString()); }
 
 void WindowHost::closeWindow() {
     if (m_window) {

@@ -13,15 +13,25 @@ void applyWindowBackdrop(std::uintptr_t nativeHandle, bool darkMode, bool maximi
     (void)style;
 }
 
-void updateWindowBorderColor(std::uintptr_t nativeHandle, bool darkMode, bool windowActive) {
+void updateWindowBorderColor(std::uintptr_t nativeHandle, bool darkMode, bool windowActive,
+                             bool maximized) {
     (void)nativeHandle;
     (void)darkMode;
     (void)windowActive;
+    (void)maximized;
 }
 
 void updateWindowCornerRounding(std::uintptr_t nativeHandle, bool maximized) {
     (void)nativeHandle;
     (void)maximized;
+}
+
+void refreshWindowBackdropAndFrame(std::uintptr_t nativeHandle, bool darkMode, bool maximized,
+                                   bool windowActive) {
+    (void)nativeHandle;
+    (void)darkMode;
+    (void)maximized;
+    (void)windowActive;
 }
 
 SystemTray::SystemTray(QObject *parent) : QObject(parent) {}
@@ -82,6 +92,8 @@ QString WindowHost::pickFolderDialog(const QString &initialDir) {
     (void)initialDir;
     return QString();
 }
+
+void WindowHost::pickBackgroundImage() {}
 
 double WindowHost::samplePrivateWorkingSetMb() const { return m_privateWsMb; }
 
