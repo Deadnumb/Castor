@@ -31,12 +31,15 @@ QtObject {
     readonly property var activePalette: dark ? Palette.DARK : Palette.LIGHT
 
     // Default sans-serif UI and monospace stacks (decoupled from terminalPrefs.fontFamily).
-    readonly property var defaultUiFontFamilies: ["Geist", "Inter", "Segoe UI", "Microsoft YaHei UI"]
-    readonly property var defaultMonoFontFamilies: ["Geist Mono", "Cascadia Mono", "Consolas"]
+    readonly property var defaultUiFontFamilies: ["Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC"]
+    readonly property var defaultMonoFontFamilies: ["Cascadia Mono", "JetBrains Mono", "Consolas"]
     // Typography families (populated at startup; terminal font stays isolated to TerminalPane).
     property string uiFont: "Segoe UI"
     property string monoFont: "Cascadia Mono"
     property string codeFont: "Cascadia Mono"
+    // Full fallback stacks so QML Text/TextEdit preserves crisp CJK + Latin glyphs on Windows.
+    readonly property var uiFontFamilies: [uiFont, "Microsoft YaHei UI", "Noto Sans SC", "Segoe UI"]
+    readonly property var monoFontFamilies: [monoFont, "Cascadia Mono", "Consolas", "Microsoft YaHei UI"]
 
     // Scaled typography tokens
     readonly property int fontXs: Math.max(10, Math.round(12 * uiScale))
@@ -47,11 +50,11 @@ QtObject {
     readonly property int fontH2: Math.max(15, Math.round(17 * uiScale))
     readonly property int fontH3: Math.max(13, Math.round(15 * uiScale))
     readonly property int fontH4: Math.max(12, Math.round(14 * uiScale))
-    readonly property int chatFontH1: Math.max(14, Math.round(16 * uiScale))
-    readonly property int chatFontH2: Math.max(13, Math.round(15 * uiScale))
-    readonly property int chatFontH3: Math.max(12, Math.round(14 * uiScale))
+    readonly property int chatFontH1: Math.max(16, Math.round(18 * uiScale))
+    readonly property int chatFontH2: Math.max(14, Math.round(16 * uiScale))
+    readonly property int chatFontH3: Math.max(13, Math.round(15 * uiScale))
     readonly property int chatFontH4: Math.max(12, Math.round(14 * uiScale))
-    readonly property int fontCode: Math.max(11, Math.round(13 * uiScale))
+    readonly property int fontCode: Math.max(11, Math.round(12.5 * uiScale))
     readonly property int codeFontSize: Math.max(9, Math.round(13 * effectiveScale(codeScale)))
     readonly property int chatFontSize: Math.max(10, Math.round(14 * effectiveScale(chatScale)))
     readonly property int markdownFontSize: Math.max(10, Math.round(14 * effectiveScale(markdownScale)))
@@ -78,7 +81,7 @@ QtObject {
     readonly property int radiusControl: pure ? 2 : Palette.METRICS.radiusMd
     readonly property int radiusTab: pure ? 0 : Palette.METRICS.radiusMd
     readonly property int radiusCard: pure ? 2 : Palette.METRICS.radiusLg
-    readonly property int radiusComposer: pure ? 4 : Palette.METRICS.radiusXl
+    readonly property int radiusComposer: pure ? 8 : 14
 
     // Window stacking z-layers
     readonly property int zPanes: 5
@@ -222,25 +225,45 @@ QtObject {
         ? Qt.rgba(0.02, 0.026, 0.038, 0.36 + pureDimDelta * 0.25)
         : activePalette.card
     readonly property color userBubbleBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.05 : 0.08)
-        : activePalette.muted
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.06 : 0.09)
+        : (dark ? "#1D2027" : "#F3F4F6")
+    readonly property color userBubbleBorder: pure
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.08 : 0.12)
+        : (dark ? Qt.rgba(1, 1, 1, 0.09) : "#E5E7EB")
+    readonly property color composerBg: pure
+        ? Qt.rgba(0.02, 0.026, 0.038, 0.42 + pureDimDelta * 0.25)
+        : (dark ? "#16181E" : "#FFFFFF")
+    readonly property color composerBorder: pure
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.10 : 0.15)
+        : (dark ? Qt.rgba(1, 1, 1, 0.11) : "#D4D7DD")
+    readonly property color composerFocusBorder: pure
+        ? Qt.rgba(0.82, 0.86, 0.94, 0.28)
+        : (dark ? Qt.rgba(68 / 255, 147 / 255, 248 / 255, 0.65) : Qt.rgba(9 / 255, 105 / 255, 218 / 255, 0.58))
     readonly property color codeCardBg: pure
         ? Qt.rgba(0.015, 0.022, 0.034, 0.38 + pureDimDelta * 0.25)
-        : (dark ? "#111111" : activePalette.muted)
-    readonly property color codeHeaderBg: codeCardBg
+        : (dark ? "#15171C" : "#F7F8FA")
+    readonly property color codeHeaderBg: pure
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.045 : 0.07)
+        : (dark ? "#1B1E25" : "#EEF0F4")
     readonly property color inlineCodeBg: pure
         ? Qt.rgba(1, 1, 1, 0.10)
-        : (dark ? "#222222" : "#EFEFEF")
+        : (dark ? "#22252D" : "#EFF1F4")
     readonly property color codeText: pure ? "#F1F5F9" : (dark ? "#EDEDED" : "#171717")
 
     // Markdown Table, Diff & Semantic Callout Tokens
     readonly property color tableHeaderBg: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.06 : 0.10)
-        : activePalette.muted
+        : (dark ? "#1B1E25" : "#F3F4F6")
     readonly property color tableRowBg: "transparent"
     readonly property color tableRowAltBg: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.025 : 0.04)
         : (dark ? Qt.rgba(1, 1, 1, 0.02) : Qt.rgba(0, 0, 0, 0.015))
+    readonly property color tableRowHoverBg: pure
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.04 : 0.065)
+        : (dark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.028))
+    readonly property color tableBorder: pure
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.08 : 0.12)
+        : (dark ? Qt.rgba(1, 1, 1, 0.09) : "#E5E7EB")
     readonly property color diffAddBg: pure
         ? Qt.rgba(0.07, 0.34, 0.19, 0.38)
         : (dark ? "#0D2818" : "#ECFDF3")
@@ -269,13 +292,14 @@ QtObject {
         : (dark ? "#E4E4E7" : "#262626")
     readonly property color accentSoft: dark ? Qt.rgba(1, 1, 1, 0.10) : activePalette.secondary
     readonly property color accentForeground: pure ? "#000000" : activePalette.primaryForeground
+    readonly property color linkColor: dark ? "#4493F8" : "#0969DA"
     readonly property color accentSelection: dark
-        ? Qt.rgba(1, 1, 1, 0.18)
-        : Qt.rgba(0, 0, 0, 0.12)
+        ? Qt.rgba(68 / 255, 147 / 255, 248 / 255, 0.30)
+        : Qt.rgba(9 / 255, 105 / 255, 218 / 255, 0.22)
     readonly property color statusGreen: dark ? "#22C55E" : "#16A34A"
     readonly property color statusAmber: dark ? "#F59E0B" : "#D97706"
     readonly property color statusFailed: dark ? "#EF4444" : "#DC2626"
-    readonly property color statusBlue: textSecondary
+    readonly property color statusBlue: dark ? "#4493F8" : "#0969DA"
     readonly property color statusIdle: "transparent"
     readonly property color spinnerTrack: pure
         ? Qt.rgba(1, 1, 1, 0.18)

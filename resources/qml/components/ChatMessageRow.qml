@@ -4,7 +4,8 @@ import Castor 1.0
 import "../ui"
 
 // Single chat transcript row bound directly to ChatMessageModel roles.
-// Keeps committed Markdown blocks frozen while only the trailing live block updates during streaming.
+// User prompts render as right-aligned shrink-to-fit bubbles (max 80% measure);
+// assistant turns stay flush over canvas with frozen committed Markdown blocks.
 Item {
     id: rowRoot
     required property int index
@@ -20,19 +21,28 @@ Item {
     required property var tailBlocks
     required property bool streaming
 
-    property int sidePad: Math.round(20 * Theme.uiScale)
-    property int maxMeasure: Math.round(780 * Theme.uiScale)
+    property int sidePad: Math.round(16 * Theme.uiScale)
+    property int maxMeasure: Math.round(736 * Theme.uiScale)
 
     readonly property bool isUser: role === "user"
+    readonly property string rawText: text || ""
     readonly property bool hasRealReasoning: Boolean(hasReasoning && reasoningText && reasoningText.length > 0)
     readonly property bool hasNotices: Boolean(notices && notices.length > 0)
     readonly property bool hasTools: Boolean(toolCalls && toolCalls.length > 0)
     readonly property bool hasCommitted: Boolean(committedModel && committedModel.count > 0)
     readonly property bool hasTail: Boolean(tailBlocks && tailBlocks.length > 0)
     readonly property bool hasBody: hasCommitted || hasTail
+    readonly property int maxUserBubbleW: Math.max(Math.round(140 * Theme.uiScale), Math.round(msgCol.width * 0.80))
+    readonly property int userPadH: Math.round(14 * Theme.uiScale)
+    readonly property int userPadV: Math.round(10 * Theme.uiScale)
+    readonly property int maxUserTextW: Math.max(60, maxUserBubbleW - userPadH * 2)
+    readonly property int collapsedUserTextH: Math.round(Theme.chatFontSize * 1.48 * 8)
+    readonly property bool isLongUserPrompt: isUser && (rawText.length > 600 || rawText.split("\n").length > 8)
 
     property bool traceExpanded: false
+    property bool userPromptExpanded: false
     property bool copied: false
+    property bool userCopied: false
 
     implicitHeight: msgCol.implicitHeight
 
@@ -42,11 +52,32 @@ Item {
         onTriggered: rowRoot.copied = false
     }
 
+    Timer {
+        id: userCopyResetTimer
+        interval: 1400
+        onTriggered: rowRoot.userCopied = false
+    }
+
+    HoverHandler {
+        id: userRowHover
+        enabled: rowRoot.isUser
+    }
+
+    // Off-screen unwrapped probe measures intrinsic width for shrink-to-fit user bubbles.
+    Text {
+        id: userWidthProbe
+        visible: false
+        text: rowRoot.isUser ? rowRoot.rawText : ""
+        font.families: Theme.uiFontFamilies
+        font.pixelSize: Theme.chatFontSize
+        renderType: Text.NativeRendering
+    }
+
     ColumnLayout {
         id: msgCol
         width: Math.max(180, Math.min(parent.width - rowRoot.sidePad * 2, rowRoot.maxMeasure))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Math.round(8 * Theme.uiScale)
+        spacing: Math.round(6 * Theme.uiScale)
 
         // Quiet collapsible reasoning disclosure (shimmer while active; hidden once finished if no real reasoning exists)
         ColumnLayout {
@@ -90,7 +121,7 @@ Item {
                     Text {
                         visible: Boolean(rowRoot.traceDuration && rowRoot.traceDuration.length > 0)
                         text: rowRoot.traceDuration || ""
-                        font.family: Theme.monoFont
+                        font.families: Theme.monoFontFamilies
                         font.pixelSize: Theme.fontXs
                         color: Theme.textReasoning
                         renderType: Text.NativeRendering
@@ -100,8 +131,10 @@ Item {
                         visible: rowRoot.hasRealReasoning
                         Layout.preferredWidth: Math.round(11 * Theme.uiScale)
                         Layout.preferredHeight: Math.round(11 * Theme.uiScale)
-                        name: rowRoot.traceExpanded ? "chevronDown" : "chevronRight"
+                        name: "chevronRight"
                         color: Theme.textMuted
+                        rotation: rowRoot.traceExpanded ? 90 : 0
+                        Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
                     }
                 }
 
@@ -125,7 +158,7 @@ Item {
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
                 text: rowRoot.reasoningText || ""
-                font.family: Theme.uiFont
+                font.families: Theme.uiFontFamilies
                 font.pixelSize: Theme.fontXs
                 color: Theme.textReasoning
                 selectionColor: Theme.accentSelection
@@ -185,7 +218,7 @@ Item {
                                 ? String(noticeCard.modelData.text)
                                 : ""
                             wrapMode: Text.Wrap
-                            font.family: Theme.uiFont
+                            font.families: Theme.uiFontFamilies
                             font.pixelSize: Theme.fontXs
                             color: noticeCard.isError
                                 ? Theme.calloutDangerAccent
@@ -196,7 +229,7 @@ Item {
                         Text {
                             visible: noticeCard.willRetry
                             text: "重试中"
-                            font.family: Theme.uiFont
+                            font.families: Theme.uiFontFamilies
                             font.pixelSize: Theme.fontXs
                             color: Theme.calloutWarningAccent
                             renderType: Text.NativeRendering
@@ -213,33 +246,115 @@ Item {
             toolCalls: rowRoot.toolCalls
         }
 
-        // Soft user prompt block
-        Rectangle {
+        // Right-aligned shrink-to-fit user bubble (max 80% width, fold long prompts, hover copy)
+        ColumnLayout {
             visible: rowRoot.isUser
-            Layout.fillWidth: true
-            implicitHeight: userBody.implicitHeight + Math.round(22 * Theme.uiScale)
-            radius: Theme.radiusCard
-            color: Theme.userBubbleBg
-            border.width: 1
-            border.color: Theme.borderSoft
+            Layout.alignment: Qt.AlignRight
+            spacing: Math.round(4 * Theme.uiScale)
 
-            TextEdit {
-                id: userBody
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Math.round(14 * Theme.uiScale)
-                anchors.rightMargin: Math.round(14 * Theme.uiScale)
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                text: rowRoot.text || ""
-                font.family: Theme.uiFont
-                font.pixelSize: Theme.chatFontSize
-                color: Theme.textPrimary
-                renderType: Text.NativeRendering
-                selectionColor: Theme.accentSelection
-                selectedTextColor: Theme.textPrimary
+            Rectangle {
+                id: userBubble
+                Layout.alignment: Qt.AlignRight
+                readonly property int fittedTextW: Math.min(rowRoot.maxUserTextW, Math.ceil(userWidthProbe.implicitWidth) + 2)
+                readonly property bool isFolded: rowRoot.isLongUserPrompt && !rowRoot.userPromptExpanded
+                readonly property int textDisplayH: isFolded
+                    ? Math.min(userBody.implicitHeight, rowRoot.collapsedUserTextH)
+                    : userBody.implicitHeight
+                implicitWidth: Math.min(rowRoot.maxUserBubbleW, Math.max(Math.round(36 * Theme.uiScale), fittedTextW + rowRoot.userPadH * 2))
+                implicitHeight: textDisplayH + rowRoot.userPadV * 2 + (rowRoot.isLongUserPrompt ? Math.round(24 * Theme.uiScale) : 0)
+                radius: Theme.radiusComposer
+                color: Theme.userBubbleBg
+                border.width: 1
+                border.color: Theme.userBubbleBorder
+                clip: true
+
+                Item {
+                    id: userBodyClip
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: rowRoot.userPadH
+                    anchors.rightMargin: rowRoot.userPadH
+                    anchors.topMargin: rowRoot.userPadV
+                    height: userBubble.textDisplayH
+                    clip: true
+
+                    TextEdit {
+                        id: userBody
+                        width: parent.width
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        text: rowRoot.rawText
+                        font.families: Theme.uiFontFamilies
+                        font.pixelSize: Theme.chatFontSize
+                        color: Theme.textPrimary
+                        renderType: Text.NativeRendering
+                        selectionColor: Theme.accentSelection
+                        selectedTextColor: Theme.textPrimary
+                    }
+                }
+
+                Rectangle {
+                    id: userFoldBtn
+                    visible: rowRoot.isLongUserPrompt
+                    objectName: "btn_toggle_user_prompt_" + rowRoot.index
+                    Accessible.role: Accessible.Button
+                    Accessible.name: rowRoot.userPromptExpanded ? "Collapse Prompt" : "Expand Prompt"
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.rightMargin: Math.round(8 * Theme.uiScale)
+                    anchors.bottomMargin: Math.round(6 * Theme.uiScale)
+                    implicitWidth: userFoldLabel.implicitWidth + Math.round(12 * Theme.uiScale)
+                    implicitHeight: Math.round(20 * Theme.uiScale)
+                    radius: Theme.radiusSm
+                    color: userFoldMa.containsMouse ? Theme.btnHover : "transparent"
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    Text {
+                        id: userFoldLabel
+                        anchors.centerIn: parent
+                        text: rowRoot.userPromptExpanded ? "收起" : "展开"
+                        font.families: Theme.uiFontFamilies
+                        font.pixelSize: Theme.fontXs
+                        font.weight: Font.Medium
+                        color: Theme.linkColor
+                        renderType: Text.NativeRendering
+                    }
+
+                    MouseArea {
+                        id: userFoldMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: rowRoot.userPromptExpanded = !rowRoot.userPromptExpanded
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Math.round(4 * Theme.uiScale)
+                opacity: (userRowHover.hovered || userCopyBtn.hoveredOrCopied) ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
+
+                CastorIconButton {
+                    id: userCopyBtn
+                    readonly property bool hoveredOrCopied: rowRoot.userCopied
+                    objectName: "btn_copy_user_" + rowRoot.index
+                    accessibleName: "Copy Prompt"
+                    tooltipText: rowRoot.userCopied ? "已复制" : "复制"
+                    iconName: rowRoot.userCopied ? "check" : "copy"
+                    iconSize: Math.round(12 * Theme.uiScale)
+                    implicitWidth: Math.round(22 * Theme.uiScale)
+                    implicitHeight: Math.round(22 * Theme.uiScale)
+                    onClicked: {
+                        agentBridge.copyToClipboard(rowRoot.rawText)
+                        rowRoot.userCopied = true
+                        userCopyResetTimer.restart()
+                    }
+                }
             }
         }
 
@@ -247,7 +362,7 @@ Item {
         ColumnLayout {
             visible: !rowRoot.isUser && rowRoot.hasCommitted
             Layout.fillWidth: true
-            spacing: Math.round(9 * Theme.uiScale)
+            spacing: Math.round(6 * Theme.uiScale)
 
             Repeater {
                 model: rowRoot.committedModel
@@ -286,7 +401,7 @@ Item {
                 implicitWidth: Math.round(24 * Theme.uiScale)
                 implicitHeight: Math.round(24 * Theme.uiScale)
                 onClicked: {
-                    agentBridge.copyToClipboard(rowRoot.text || "")
+                    agentBridge.copyToClipboard(rowRoot.rawText)
                     rowRoot.copied = true
                     copyResetTimer.restart()
                 }
@@ -295,7 +410,7 @@ Item {
             Text {
                 visible: Boolean(rowRoot.traceDuration && rowRoot.traceDuration.length > 0)
                 text: rowRoot.traceDuration || ""
-                font.family: Theme.monoFont
+                font.families: Theme.monoFontFamilies
                 font.pixelSize: Theme.fontXs
                 color: Theme.textMuted
                 renderType: Text.NativeRendering

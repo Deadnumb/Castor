@@ -4,14 +4,20 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
 
-// Seamless syntax-highlighted code block with top-left language label and top-right Copy button
-// on a single continuous surface (zero horizontal header divider).
+// Syntax-highlighted code card with tinted header strip, wrap toggle, copy feedback, and height cap.
 Rectangle {
     id: codeCard
     property var block: null
     property real categoryScale: 1.0
     property bool copied: false
+    property bool wrapLines: false
+    property bool expanded: false
     readonly property font codeFont: layoutStore.codeEditorFont(codeCard.sf(Theme.fontCode))
+    readonly property int maxCollapsedH: Math.round(440 * Theme.uiScale)
+    readonly property int padH: Math.round(12 * Theme.uiScale)
+    readonly property int padV: Math.round(10 * Theme.uiScale)
+    readonly property int naturalContentH: Math.max(Math.round(28 * Theme.uiScale), codeText.implicitHeight + padV * 2)
+    readonly property bool isOverflowing: naturalContentH > maxCollapsedH
 
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
@@ -35,31 +41,71 @@ Rectangle {
         width: parent.width
         spacing: 0
 
-        Item {
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(28 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(30 * Theme.uiScale)
+            color: Theme.codeHeaderBg
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.leftMargin: codeCard.padH
                 anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                anchors.topMargin: Math.round(4 * Theme.uiScale)
-                spacing: Math.round(8 * Theme.uiScale)
+                spacing: Math.round(6 * Theme.uiScale)
 
                 Text {
                     text: (codeCard.block && codeCard.block.language) || "text"
                     font.family: Theme.codeFont
                     font.pixelSize: codeCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
-                    color: Theme.textMuted
+                    color: Theme.textSecondary
                     renderType: Text.NativeRendering
                 }
 
                 Item { Layout.fillWidth: true }
 
+                Rectangle {
+                    id: wrapToggleBtn
+                    objectName: "btn_toggle_code_wrap"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Toggle Code Wrap"
+                    implicitWidth: wrapToggleLabel.implicitWidth + Math.round(12 * Theme.uiScale)
+                    implicitHeight: Math.round(22 * Theme.uiScale)
+                    radius: Theme.radiusSm
+                    color: codeCard.wrapLines
+                        ? Theme.sidebarActiveBg
+                        : (wrapMa.containsMouse ? Theme.btnHover : "transparent")
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    Text {
+                        id: wrapToggleLabel
+                        anchors.centerIn: parent
+                        text: codeCard.wrapLines ? "已换行" : "换行"
+                        font.families: Theme.uiFontFamilies
+                        font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
+                        font.weight: codeCard.wrapLines ? Font.Medium : Font.Normal
+                        color: codeCard.wrapLines ? Theme.textPrimary : Theme.textSecondary
+                        renderType: Text.NativeRendering
+                    }
+
+                    CastorTooltip {
+                        visible: wrapMa.containsMouse && !wrapMa.pressed
+                        text: codeCard.wrapLines ? "关闭自动换行" : "开启自动换行"
+                    }
+
+                    MouseArea {
+                        id: wrapMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: codeCard.wrapLines = !codeCard.wrapLines
+                    }
+                }
+
                 CastorIconButton {
                     objectName: "btn_copy_code"
                     accessibleName: "Copy Code"
+                    tooltipText: codeCard.copied ? "已复制" : "复制代码"
                     iconName: codeCard.copied ? "check" : "copy"
                     iconSize: Math.round(12 * Theme.uiScale)
                     implicitWidth: Math.round(22 * Theme.uiScale)
@@ -71,35 +117,94 @@ Rectangle {
                     }
                 }
             }
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                soft: true
+            }
         }
 
         Flickable {
             id: codeFlick
             Layout.fillWidth: true
-            Layout.preferredHeight: codeText.implicitHeight + Math.round(16 * Theme.uiScale)
-            contentWidth: Math.max(width, codeText.implicitWidth + Math.round(24 * Theme.uiScale))
-            contentHeight: height
+            Layout.preferredHeight: codeCard.expanded
+                ? codeCard.naturalContentH
+                : Math.min(codeCard.maxCollapsedH, codeCard.naturalContentH)
+            contentWidth: codeCard.wrapLines
+                ? width
+                : Math.max(width, codeText.implicitWidth + codeCard.padH * 2)
+            contentHeight: codeCard.naturalContentH
             clip: true
-            flickableDirection: Flickable.HorizontalFlick
+            flickableDirection: codeCard.wrapLines
+                ? Flickable.VerticalFlick
+                : Flickable.HorizontalAndVerticalFlick
             boundsBehavior: Flickable.StopAtBounds
 
             ScrollBar.horizontal: CastorScrollBar {}
+            ScrollBar.vertical: CastorScrollBar {}
 
             TextEdit {
                 id: codeText
-                x: Math.round(12 * Theme.uiScale)
-                y: Math.round(4 * Theme.uiScale)
-                width: Math.max(codeFlick.width - Math.round(24 * Theme.uiScale), implicitWidth)
+                x: codeCard.padH
+                y: codeCard.padV
+                width: codeCard.wrapLines
+                    ? Math.max(20, codeFlick.width - codeCard.padH * 2)
+                    : Math.max(codeFlick.width - codeCard.padH * 2, implicitWidth)
                 readOnly: true
                 selectByMouse: true
-                wrapMode: TextEdit.NoWrap
+                wrapMode: codeCard.wrapLines ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                 textFormat: TextEdit.RichText
-                text: "<pre style=\"margin:0;white-space:pre;line-height:150%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
+                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:142%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
                 font: codeCard.codeFont
                 color: Theme.codeText
                 selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.codeText
                 renderType: Text.NativeRendering
+            }
+        }
+
+        Rectangle {
+            visible: codeCard.isOverflowing
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(26 * Theme.uiScale)
+            color: Theme.codeHeaderBg
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                soft: true
+            }
+
+            Rectangle {
+                id: expandCodeBtn
+                objectName: "btn_expand_code"
+                Accessible.role: Accessible.Button
+                Accessible.name: codeCard.expanded ? "Collapse Code" : "Expand Code"
+                anchors.fill: parent
+                color: expandMa.containsMouse ? Theme.btnHover : "transparent"
+
+                Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: codeCard.expanded ? "收起代码" : "展开全部"
+                    font.families: Theme.uiFontFamilies
+                    font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
+                    font.weight: Font.Medium
+                    color: Theme.textSecondary
+                    renderType: Text.NativeRendering
+                }
+
+                MouseArea {
+                    id: expandMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: codeCard.expanded = !codeCard.expanded
+                }
             }
         }
     }

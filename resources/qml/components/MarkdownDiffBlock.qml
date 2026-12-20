@@ -42,11 +42,12 @@ Rectangle {
     readonly property int addedCount: (block && block.addedCount) ? block.addedCount : 0
     readonly property int removedCount: (block && block.removedCount) ? block.removedCount : 0
     readonly property real maxDiffUnits: computeMaxDiffUnits(diffLines)
+    readonly property font diffFont: layoutStore.codeEditorFont(diffCard.sf(Theme.fontCode))
+    readonly property int padH: Math.round(12 * Theme.uiScale)
 
     FontMetrics {
         id: diffFontMetrics
-        font.family: Theme.monoFont
-        font.pixelSize: diffCard.sf(Theme.fontCode)
+        font: diffCard.diffFont
     }
 
     Timer {
@@ -60,31 +61,31 @@ Rectangle {
         width: parent.width
         spacing: 0
 
-        // Seamless top metadata strip (no horizontal divider line)
-        Item {
+        // Tinted metadata header strip aligned with MarkdownCodeBlock
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(28 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(30 * Theme.uiScale)
+            color: Theme.codeHeaderBg
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.leftMargin: diffCard.padH
                 anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                anchors.topMargin: Math.round(4 * Theme.uiScale)
                 spacing: Math.round(8 * Theme.uiScale)
 
                 Text {
                     text: (diffCard.block && diffCard.block.language) || "diff"
-                    font.family: Theme.monoFont
+                    font.families: Theme.monoFontFamilies
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
-                    color: Theme.textMuted
+                    color: Theme.textSecondary
                     renderType: Text.NativeRendering
                 }
 
                 Text {
                     visible: diffCard.addedCount > 0
                     text: "+" + diffCard.addedCount
-                    font.family: Theme.monoFont
+                    font.families: Theme.monoFontFamilies
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.diffAddFg
@@ -94,7 +95,7 @@ Rectangle {
                 Text {
                     visible: diffCard.removedCount > 0
                     text: "-" + diffCard.removedCount
-                    font.family: Theme.monoFont
+                    font.families: Theme.monoFontFamilies
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.diffDelFg
@@ -106,6 +107,7 @@ Rectangle {
                 CastorIconButton {
                     objectName: "btn_copy_diff"
                     accessibleName: "Copy Diff"
+                    tooltipText: diffCard.copied ? "已复制" : "复制差异"
                     iconName: diffCard.copied ? "check" : "copy"
                     iconSize: Math.round(12 * Theme.uiScale)
                     implicitWidth: Math.round(22 * Theme.uiScale)
@@ -116,6 +118,13 @@ Rectangle {
                         resetTimer.restart()
                     }
                 }
+            }
+
+            CastorDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                soft: true
             }
         }
 
@@ -154,20 +163,24 @@ Rectangle {
                             return "transparent"
                         }
 
-                        Text {
+                        TextEdit {
                             id: diffLineText
-                            x: 12
+                            x: diffCard.padH
                             anchors.verticalCenter: parent.verticalCenter
-                            textFormat: Text.PlainText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.NoWrap
+                            textFormat: TextEdit.PlainText
                             text: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
-                            font.family: Theme.monoFont
-                            font.pixelSize: diffCard.sf(Theme.fontCode)
+                            font: diffCard.diffFont
                             color: {
                                 if (diffRow.rowType === "add") return Theme.diffAddFg
                                 if (diffRow.rowType === "del") return Theme.diffDelFg
                                 if (diffRow.rowType === "hunk") return Theme.diffHunkFg
                                 return Theme.codeText
                             }
+                            selectionColor: Theme.accentSelection
+                            selectedTextColor: Theme.textPrimary
                             renderType: Text.NativeRendering
                         }
                     }

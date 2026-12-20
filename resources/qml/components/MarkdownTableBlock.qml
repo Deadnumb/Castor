@@ -4,7 +4,7 @@ import Castor 1.0
 import "../ui"
 import "MarkdownTableLayout.js" as TableLayout
 
-// Borderless-sides GFM table with precomputed column widths and overlay horizontal scroll.
+// Bordered rounded GFM table with tinted bold headers, row hover highlight, and selectable cells.
 Rectangle {
     id: tableCard
     objectName: "markdown_table_card"
@@ -18,45 +18,40 @@ Rectangle {
     }
 
     function textAlignFor(alignmentsList, colIdx) {
-        if (!alignmentsList || colIdx < 0 || colIdx >= alignmentsList.length) return Text.AlignLeft
+        if (!alignmentsList || colIdx < 0 || colIdx >= alignmentsList.length) return TextEdit.AlignLeft
         const a = String(alignmentsList[colIdx] || "left")
-        if (a === "center") return Text.AlignHCenter
-        if (a === "right") return Text.AlignRight
-        return Text.AlignLeft
+        if (a === "center") return TextEdit.AlignHCenter
+        if (a === "right") return TextEdit.AlignRight
+        return TextEdit.AlignLeft
     }
 
     implicitHeight: tableFlick.implicitHeight + 2
-    radius: 0
-    color: "transparent"
+    radius: Theme.radiusCard
+    color: Theme.codeCardBg
+    border.width: 1
+    border.color: Theme.tableBorder
     clip: true
 
     readonly property var headers: (block && block.headers) || []
     readonly property var rows: (block && block.rows) || []
     readonly property var alignments: (block && block.alignments) || []
     readonly property var colUnits: TableLayout.computeTableCharUnits(headers, rows)
-    readonly property int innerAvailableW: Math.max(120, width)
+    readonly property int innerAvailableW: Math.max(120, width - 2)
     readonly property var colWidths: TableLayout.scaleTableColumns(colUnits, innerAvailableW, sf(Theme.fontSm), Theme.uiScale)
     readonly property int totalTableW: TableLayout.sumWidths(colWidths, innerAvailableW)
     readonly property int cellPadH: Math.round(10 * Theme.uiScale)
-    readonly property int cellPadV: Math.round(8 * Theme.uiScale)
-    readonly property int minRowH: Math.round(32 * Theme.uiScale)
+    readonly property int cellPadV: Math.round(6 * Theme.uiScale)
+    readonly property int minRowH: Math.round(30 * Theme.uiScale)
 
     function colWidthAt(idx) {
         if (idx >= 0 && idx < colWidths.length) return colWidths[idx]
         return Math.round(100 * Theme.uiScale)
     }
 
-    CastorDivider {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-    }
-
     Flickable {
         id: tableFlick
         anchors.fill: parent
-        anchors.topMargin: 1
-        anchors.bottomMargin: 1
+        anchors.margins: 1
         implicitHeight: tableInnerCol.implicitHeight
         contentWidth: Math.max(width, tableInnerCol.width)
         contentHeight: height
@@ -88,20 +83,24 @@ Rectangle {
                             width: tableCard.colWidthAt(index)
                             height: Math.max(tableCard.minRowH, hdrCellText.implicitHeight + tableCard.cellPadV * 2)
 
-                            Text {
+                            TextEdit {
                                 id: hdrCellText
                                 readonly property string rawHtml: String(modelData || "")
                                 x: tableCard.cellPadH
                                 y: tableCard.cellPadV
                                 width: Math.max(20, parent.width - tableCard.cellPadH * 2)
-                                wrapMode: Text.Wrap
-                                textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? Text.RichText : Text.PlainText
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                 horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                 text: rawHtml
-                                font.family: Theme.uiFont
+                                font.families: Theme.uiFontFamilies
                                 font.pixelSize: tableCard.sf(Theme.fontSm)
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                                 color: Theme.textPrimary
+                                selectionColor: Theme.accentSelection
+                                selectedTextColor: Theme.textPrimary
                                 renderType: Text.NativeRendering
                                 onLinkActivated: function(link) { tableCard.linkActivated(link) }
                             }
@@ -126,7 +125,13 @@ Rectangle {
                     readonly property bool isLastRow: index === tableCard.rows.length - 1
                     width: tableInnerCol.width
                     height: bodyCellsRow.implicitHeight + (isLastRow ? 0 : 1)
-                    color: (index % 2 === 0) ? Theme.tableRowBg : Theme.tableRowAltBg
+                    color: rowHover.hovered
+                        ? Theme.tableRowHoverBg
+                        : ((index % 2 === 0) ? Theme.tableRowBg : Theme.tableRowAltBg)
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    HoverHandler { id: rowHover }
 
                     Row {
                         id: bodyCellsRow
@@ -139,20 +144,24 @@ Rectangle {
                                 width: tableCard.colWidthAt(index)
                                 height: Math.max(tableCard.minRowH, bodyCellText.implicitHeight + tableCard.cellPadV * 2)
 
-                                Text {
+                                TextEdit {
                                     id: bodyCellText
                                     readonly property string rawHtml: String(modelData || "")
                                     x: tableCard.cellPadH
                                     y: tableCard.cellPadV
                                     width: Math.max(20, parent.width - tableCard.cellPadH * 2)
-                                    wrapMode: Text.Wrap
-                                    textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? Text.RichText : Text.PlainText
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                     horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                     text: rawHtml
-                                    font.family: Theme.uiFont
+                                    font.families: Theme.uiFontFamilies
                                     font.pixelSize: tableCard.sf(Theme.fontSm)
                                     font.weight: Font.Normal
                                     color: Theme.textPrimary
+                                    selectionColor: Theme.accentSelection
+                                    selectedTextColor: Theme.textPrimary
                                     renderType: Text.NativeRendering
                                     onLinkActivated: function(link) { tableCard.linkActivated(link) }
                                 }
@@ -170,11 +179,5 @@ Rectangle {
                 }
             }
         }
-    }
-
-    CastorDivider {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
     }
 }
