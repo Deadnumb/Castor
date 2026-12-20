@@ -47,25 +47,40 @@ QString detectPlatformDefaultUiFont() {
 QString detectDefaultCodeFont() {
     const QStringList families = QFontDatabase::families();
     for (const QString &cand : {
-        QStringLiteral("JetBrains Mono"), QStringLiteral("Cascadia Mono"), QStringLiteral("SF Mono"),
-        QStringLiteral("Roboto Mono"), QStringLiteral("Source Code Pro"), QStringLiteral("Fira Mono"),
-        QStringLiteral("Consolas"), QStringLiteral("Courier New"),
+        QStringLiteral("Cascadia Mono"), QStringLiteral("JetBrains Mono"), QStringLiteral("Consolas"),
+        QStringLiteral("Cascadia Code"), QStringLiteral("SF Mono"), QStringLiteral("Fira Code"),
+        QStringLiteral("Roboto Mono"), QStringLiteral("Source Code Pro"), QStringLiteral("Courier New"),
     }) {
         if (families.contains(cand, Qt::CaseInsensitive)) return cand;
     }
     return QStringLiteral("Consolas");
 }
+bool isExcludedUiFont(const QString &fam) {
+    if (fam.isEmpty() || fam.startsWith(QLatin1Char('@')) || QFontDatabase::isPrivateFamily(fam)) return true;
+    static const QStringList kSkip = {
+        QStringLiteral("Segoe MDL2 Assets"), QStringLiteral("Segoe Fluent Icons"), QStringLiteral("HoloLens MDL2 Assets"),
+        QStringLiteral("Wingdings"), QStringLiteral("Wingdings 2"), QStringLiteral("Wingdings 3"),
+        QStringLiteral("Webdings"), QStringLiteral("Symbol"), QStringLiteral("Marlett"), QStringLiteral("MT Extra"),
+        QStringLiteral("Bookshelf Symbol 7"), QStringLiteral("MS Outlook"), QStringLiteral("MS Reference Specialty"),
+    };
+    return kSkip.contains(fam, Qt::CaseInsensitive);
+}
 QStringList collectAvailableUiFonts() {
-    QStringList result{QString()};
+    const QStringList all = QFontDatabase::families();
+    QStringList result{QString()}, rest;
     for (const QString &cand : {
-        QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"),
-        QStringLiteral("Segoe UI"), QStringLiteral("PingFang SC"),
-        QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Sarasa UI SC"),
-        QStringLiteral("MiSans"), QStringLiteral("HarmonyOS Sans SC"),
-        QStringLiteral("DengXian"), QStringLiteral("SimHei"),
+        QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Segoe UI"),
+        QStringLiteral("Noto Sans SC"), QStringLiteral("Inter"), QStringLiteral("Geist"),
+        QStringLiteral("HarmonyOS Sans SC"), QStringLiteral("MiSans"), QStringLiteral("PingFang SC"),
     }) {
-        if (QFontDatabase::hasFamily(cand) && !result.contains(cand)) result.append(cand);
+        for (const QString &f : all)
+            if (f.compare(cand, Qt::CaseInsensitive) == 0 && !result.contains(f, Qt::CaseInsensitive)) { result.append(f); break; }
     }
+    for (const QString &f : all)
+        if (!isExcludedUiFont(f) && QFontDatabase::isScalable(f) && !result.contains(f, Qt::CaseInsensitive) && !rest.contains(f, Qt::CaseInsensitive))
+            rest.append(f);
+    std::sort(rest.begin(), rest.end(), [](const QString &a, const QString &b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
+    result.append(rest);
     return result;
 }
 

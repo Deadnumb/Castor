@@ -28,33 +28,34 @@ QString wrapPreSpan(const QString &inner) {
 } // namespace
 
 SyntaxPalette SyntaxPalette::forTheme(bool dark) {
+    // GitHub Dark Default / GitHub Light Default (MIT) palette.
     if (dark) {
         return SyntaxPalette{
-            QStringLiteral("#E2E8F0"),
-            QStringLiteral("#C792EA"),
-            QStringLiteral("#7DD3FC"),
-            QStringLiteral("#A5E075"),
-            QStringLiteral("#F78C6C"),
-            QStringLiteral("#6B7A90"),
-            QStringLiteral("#82AAFF"),
-            QStringLiteral("#89DDFF"),
-            QStringLiteral("#93C5FD"),
-            QStringLiteral("#FBBF24"),
-            QString(),
+            QStringLiteral("#E6EDF3"), // text
+            QStringLiteral("#FF7B72"), // keyword
+            QStringLiteral("#FFA657"), // type / class
+            QStringLiteral("#A5D6FF"), // string
+            QStringLiteral("#79C0FF"), // number
+            QStringLiteral("#8B949E"), // comment
+            QStringLiteral("#D2A8FF"), // function
+            QStringLiteral("#FF7B72"), // operator
+            QStringLiteral("#79C0FF"), // property / attribute
+            QStringLiteral("#79C0FF"), // constant
+            QStringLiteral("#8B949E"), // punctuation
         };
     }
     return SyntaxPalette{
-        QStringLiteral("#1F2328"),
-        QStringLiteral("#CF222E"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#0A3069"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#6E7781"),
-        QStringLiteral("#8250DF"),
-        QStringLiteral("#1F2328"),
-        QStringLiteral("#0550AE"),
-        QStringLiteral("#953800"),
-        QString(),
+        QStringLiteral("#24292F"), // text
+        QStringLiteral("#CF222E"), // keyword
+        QStringLiteral("#953800"), // type / class
+        QStringLiteral("#0A3069"), // string
+        QStringLiteral("#0550AE"), // number
+        QStringLiteral("#6E7781"), // comment
+        QStringLiteral("#8250DF"), // function
+        QStringLiteral("#CF222E"), // operator
+        QStringLiteral("#0550AE"), // property / attribute
+        QStringLiteral("#0550AE"), // constant
+        QStringLiteral("#57606A"), // punctuation
     };
 }
 
@@ -124,9 +125,6 @@ QString formatHighlightedLineHtml(std::string_view utf8Line,
             escapeUtf8Slice(utf8Line.substr(s, e - s), options.expandTabsToSpaces);
         if (color.isEmpty()) {
             out += escaped;
-        } else if (span.kind == TokenKind::Comment) {
-            out += QStringLiteral("<span style=\"color:%1;font-style:italic;\">%2</span>")
-                       .arg(color, escaped);
         } else {
             out += QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(color, escaped);
         }
