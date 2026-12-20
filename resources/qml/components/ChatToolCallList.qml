@@ -84,7 +84,7 @@ ColumnLayout {
                     Text {
                         Layout.fillWidth: true
                         text: card.titleText
-                        font.families: card.modelData.kind === "command" ? Theme.monoFontFamilies : Theme.uiFontFamilies
+                        font.family: card.modelData.kind === "command" ? Theme.monoFont : Theme.uiFont
                         font.pixelSize: Theme.fontXs
                         font.weight: Font.Bold
                         color: card.isFailed ? Theme.statusFailed : Theme.textPrimary
@@ -95,7 +95,7 @@ ColumnLayout {
                     Text {
                         visible: card.durText.length > 0
                         text: card.durText
-                        font.families: Theme.monoFontFamilies
+                        font.family: Theme.monoFont
                         font.pixelSize: Theme.fontXs
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
@@ -173,7 +173,7 @@ ColumnLayout {
                         selectByMouse: true
                         wrapMode: TextEdit.NoWrap
                         text: card.combinedOutput
-                        font.families: Theme.monoFontFamilies
+                        font.family: Theme.monoFont
                         font.pixelSize: Theme.fontCode
                         color: Theme.codeText
                         selectionColor: Theme.accentSelection

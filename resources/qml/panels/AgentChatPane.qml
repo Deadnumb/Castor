@@ -330,7 +330,7 @@ Rectangle {
                             placeholderText: "向 Agent 下达任务…"
                             placeholderTextColor: Theme.textMuted
                             color: Theme.textPrimary
-                            font.families: Theme.uiFontFamilies
+                            font.family: Theme.uiFont
                             font.pixelSize: Theme.chatFontSize
                             wrapMode: TextArea.Wrap
                             renderType: Text.NativeRendering
@@ -438,7 +438,7 @@ Rectangle {
                                 Text {
                                     visible: composerBottomBar.showPolicyLabel
                                     text: composerBottomBar.policyInfo.label
-                                    font.families: Theme.uiFontFamilies
+                                    font.family: Theme.uiFont
                                     font.pixelSize: Theme.fontXs
                                     color: chatPane.approvalColor(agentBridge.approvalPolicy)
                                     renderType: Text.NativeRendering
@@ -514,7 +514,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: composerBottomBar.modelDisplay
-                                    font.families: Theme.uiFontFamilies
+                                    font.family: Theme.uiFont
                                     font.pixelSize: Theme.fontXs
                                     font.weight: Font.Medium
                                     color: Theme.textPrimary
@@ -532,7 +532,7 @@ Rectangle {
                                 Text {
                                     visible: !composerBottomBar.compactModelBtn && composerBottomBar.effortShort.length > 0
                                     text: composerBottomBar.effortShort
-                                    font.families: Theme.uiFontFamilies
+                                    font.family: Theme.uiFont
                                     font.pixelSize: Theme.fontXs
                                     color: Theme.textSecondary
                                     renderType: Text.NativeRendering
@@ -661,7 +661,7 @@ Rectangle {
                     anchors.fill: parent; anchors.leftMargin: Math.round(8 * Theme.uiScale); anchors.rightMargin: Math.round(8 * Theme.uiScale)
                     spacing: Math.round(8 * Theme.uiScale)
                     VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: "projects"; color: Theme.textSecondary }
-                    Text { Layout.fillWidth: true; text: "引用当前项目路径"; font.families: Theme.uiFontFamilies; font.pixelSize: Theme.fontSm; color: Theme.textPrimary; renderType: Text.NativeRendering }
+                    Text { Layout.fillWidth: true; text: "引用当前项目路径"; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; color: Theme.textPrimary; renderType: Text.NativeRendering }
                 }
 
                 MouseArea {
@@ -689,7 +689,7 @@ Rectangle {
                         anchors.fill: parent; anchors.leftMargin: Math.round(8 * Theme.uiScale); anchors.rightMargin: Math.round(8 * Theme.uiScale)
                         spacing: Math.round(7 * Theme.uiScale)
                         VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: modelData.isDir ? "projects" : "doc"; color: Theme.textMuted }
-                        Text { Layout.fillWidth: true; text: String(modelData.relPath || modelData.name || ""); font.families: Theme.monoFontFamilies; font.pixelSize: Theme.fontXs; color: Theme.textPrimary; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
+                        Text { Layout.fillWidth: true; text: String(modelData.relPath || modelData.name || ""); font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.textPrimary; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
                     }
 
                     MouseArea {
@@ -733,8 +733,8 @@ Rectangle {
                         VectorIcon { Layout.preferredWidth: Math.round(14 * Theme.uiScale); Layout.preferredHeight: Math.round(14 * Theme.uiScale); name: "shield"; color: chatPane.approvalColor(modelData.id) }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 1
-                            Text { text: modelData.label; font.families: Theme.uiFontFamilies; font.pixelSize: Theme.fontSm; font.weight: isActive ? Font.Bold : Font.Normal; color: Theme.textPrimary; renderType: Text.NativeRendering }
-                            Text { Layout.fillWidth: true; text: modelData.desc; font.families: Theme.uiFontFamilies; font.pixelSize: Math.max(9, Theme.fontXs - 1); color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
+                            Text { text: modelData.label; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; font.weight: isActive ? Font.Bold : Font.Normal; color: Theme.textPrimary; renderType: Text.NativeRendering }
+                            Text { Layout.fillWidth: true; text: modelData.desc; font.family: Theme.uiFont; font.pixelSize: Math.max(9, Theme.fontXs - 1); color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
                         }
                         VectorIcon { visible: isActive; Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: "check"; color: Theme.accent }
                     }

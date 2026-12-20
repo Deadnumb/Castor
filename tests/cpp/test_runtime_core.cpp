@@ -723,7 +723,7 @@ int runRuntimeCoreTests()
 
         std::string envErr;
         const auto envTerm = reg.createTerminalSession(
-            "EnvProbe", envDir.string(), 120, 30, "cmd.exe /c probe.cmd", true, envErr, "env-probe-term");
+            "EnvProbe", envDir.string(), 120, 30, "cmd.exe /c .\\probe.cmd", true, envErr, "env-probe-term");
         RT_CHECK(!envTerm.id.empty() && envErr.empty());
 
         const auto envDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);

@@ -95,7 +95,7 @@ Rectangle {
                                 textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                 horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                 text: rawHtml
-                                font.families: Theme.uiFontFamilies
+                                font.family: Theme.uiFont
                                 font.pixelSize: tableCard.sf(Theme.fontSm)
                                 font.weight: Font.Bold
                                 color: Theme.textPrimary
@@ -156,7 +156,7 @@ Rectangle {
                                     textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                     horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                     text: rawHtml
-                                    font.families: Theme.uiFontFamilies
+                                    font.family: Theme.uiFont
                                     font.pixelSize: tableCard.sf(Theme.fontSm)
                                     font.weight: Font.Normal
                                     color: Theme.textPrimary

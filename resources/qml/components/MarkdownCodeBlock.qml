@@ -81,7 +81,7 @@ Rectangle {
                         id: wrapToggleLabel
                         anchors.centerIn: parent
                         text: codeCard.wrapLines ? "已换行" : "换行"
-                        font.families: Theme.uiFontFamilies
+                        font.family: Theme.uiFont
                         font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
                         font.weight: codeCard.wrapLines ? Font.Medium : Font.Normal
                         color: codeCard.wrapLines ? Theme.textPrimary : Theme.textSecondary
@@ -191,7 +191,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: codeCard.expanded ? "收起代码" : "展开全部"
-                    font.families: Theme.uiFontFamilies
+                    font.family: Theme.uiFont
                     font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
                     font.weight: Font.Medium
                     color: Theme.textSecondary

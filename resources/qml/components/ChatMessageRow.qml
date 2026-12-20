@@ -68,7 +68,7 @@ Item {
         id: userWidthProbe
         visible: false
         text: rowRoot.isUser ? rowRoot.rawText : ""
-        font.families: Theme.uiFontFamilies
+        font.family: Theme.uiFont
         font.pixelSize: Theme.chatFontSize
         renderType: Text.NativeRendering
     }
@@ -121,7 +121,7 @@ Item {
                     Text {
                         visible: Boolean(rowRoot.traceDuration && rowRoot.traceDuration.length > 0)
                         text: rowRoot.traceDuration || ""
-                        font.families: Theme.monoFontFamilies
+                        font.family: Theme.monoFont
                         font.pixelSize: Theme.fontXs
                         color: Theme.textReasoning
                         renderType: Text.NativeRendering
@@ -158,7 +158,7 @@ Item {
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
                 text: rowRoot.reasoningText || ""
-                font.families: Theme.uiFontFamilies
+                font.family: Theme.uiFont
                 font.pixelSize: Theme.fontXs
                 color: Theme.textReasoning
                 selectionColor: Theme.accentSelection
@@ -218,7 +218,7 @@ Item {
                                 ? String(noticeCard.modelData.text)
                                 : ""
                             wrapMode: Text.Wrap
-                            font.families: Theme.uiFontFamilies
+                            font.family: Theme.uiFont
                             font.pixelSize: Theme.fontXs
                             color: noticeCard.isError
                                 ? Theme.calloutDangerAccent
@@ -229,7 +229,7 @@ Item {
                         Text {
                             visible: noticeCard.willRetry
                             text: "重试中"
-                            font.families: Theme.uiFontFamilies
+                            font.family: Theme.uiFont
                             font.pixelSize: Theme.fontXs
                             color: Theme.calloutWarningAccent
                             renderType: Text.NativeRendering
@@ -286,7 +286,7 @@ Item {
                         selectByMouse: true
                         wrapMode: TextEdit.Wrap
                         text: rowRoot.rawText
-                        font.families: Theme.uiFontFamilies
+                        font.family: Theme.uiFont
                         font.pixelSize: Theme.chatFontSize
                         color: Theme.textPrimary
                         renderType: Text.NativeRendering
@@ -316,7 +316,7 @@ Item {
                         id: userFoldLabel
                         anchors.centerIn: parent
                         text: rowRoot.userPromptExpanded ? "收起" : "展开"
-                        font.families: Theme.uiFontFamilies
+                        font.family: Theme.uiFont
                         font.pixelSize: Theme.fontXs
                         font.weight: Font.Medium
                         color: Theme.linkColor
@@ -410,7 +410,7 @@ Item {
             Text {
                 visible: Boolean(rowRoot.traceDuration && rowRoot.traceDuration.length > 0)
                 text: rowRoot.traceDuration || ""
-                font.families: Theme.monoFontFamilies
+                font.family: Theme.monoFont
                 font.pixelSize: Theme.fontXs
                 color: Theme.textMuted
                 renderType: Text.NativeRendering

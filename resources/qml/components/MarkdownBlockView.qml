@@ -94,7 +94,7 @@ Item {
                     color: Theme.textPrimary
                     selectionColor: Theme.accentSelection
                     selectedTextColor: Theme.textPrimary
-                    font.families: Theme.uiFontFamilies
+                    font.family: Theme.uiFont
                     font.pixelSize: {
                         if (root.compact) {
                             if (headingBlock.level === 1) return root.sf(Theme.chatFontH1)
@@ -136,7 +136,7 @@ Item {
             color: Theme.textPrimary
             selectionColor: Theme.accentSelection
             selectedTextColor: Theme.textPrimary
-            font.families: Theme.uiFontFamilies
+            font.family: Theme.uiFont
             font.pixelSize: root.sf(Theme.fontMd)
             font.weight: Font.Normal
             renderType: Text.NativeRendering
@@ -227,7 +227,7 @@ Item {
                               : "Image unavailable"
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
-                        font.families: Theme.uiFontFamilies
+                        font.family: Theme.uiFont
                         font.pixelSize: root.sf(Theme.fontSm)
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
@@ -241,7 +241,7 @@ Item {
                     text: imageBlock.imgAlt
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    font.families: Theme.uiFontFamilies
+                    font.family: Theme.uiFont
                     font.pixelSize: root.sf(Theme.fontXs)
                     color: Theme.textMuted
                     renderType: Text.NativeRendering
@@ -293,7 +293,7 @@ Item {
                     visible: quoteCard.calloutTitle.length > 0
                     Layout.fillWidth: true
                     text: quoteCard.calloutTitle
-                    font.families: Theme.uiFontFamilies
+                    font.family: Theme.uiFont
                     font.pixelSize: root.sf(Theme.fontSm)
                     font.weight: Font.Bold
                     color: quoteCard.accentColor
@@ -309,7 +309,7 @@ Item {
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.RichText
                     text: bodyHtml
-                    font.families: Theme.uiFontFamilies
+                    font.family: Theme.uiFont
                     font.pixelSize: root.sf(Theme.fontMd)
                     color: Theme.textSecondary
                     selectionColor: Theme.accentSelection

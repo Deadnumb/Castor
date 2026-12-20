@@ -75,7 +75,7 @@ Rectangle {
 
                 Text {
                     text: (diffCard.block && diffCard.block.language) || "diff"
-                    font.families: Theme.monoFontFamilies
+                    font.family: Theme.monoFont
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.textSecondary
@@ -85,7 +85,7 @@ Rectangle {
                 Text {
                     visible: diffCard.addedCount > 0
                     text: "+" + diffCard.addedCount
-                    font.families: Theme.monoFontFamilies
+                    font.family: Theme.monoFont
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.diffAddFg
@@ -95,7 +95,7 @@ Rectangle {
                 Text {
                     visible: diffCard.removedCount > 0
                     text: "-" + diffCard.removedCount
-                    font.families: Theme.monoFontFamilies
+                    font.family: Theme.monoFont
                     font.pixelSize: diffCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
                     color: Theme.diffDelFg
