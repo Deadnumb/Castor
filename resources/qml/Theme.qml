@@ -26,7 +26,7 @@ QtObject {
     readonly property bool dark: skin !== "light"
     readonly property bool pure: skin === "pure"
     readonly property bool pureInactive: pure && !windowActive
-    readonly property real pureDimDelta: pureInactive ? 0.18 : 0.0
+    readonly property real pureDimDelta: pureInactive ? 0.10 : 0.0
     readonly property bool terminalDark: terminalTheme !== "follow" || dark
     readonly property var activePalette: dark ? Palette.DARK : Palette.LIGHT
 
@@ -73,12 +73,12 @@ QtObject {
     readonly property int sidebarWidth: Math.round(256 * uiScale)
     readonly property int rightSidebarWidth: Math.round(276 * uiScale)
 
-    // Corner radii derived from compiled theme metrics
-    readonly property int radiusSm: Palette.METRICS.radiusSm
-    readonly property int radiusControl: Palette.METRICS.radiusMd
-    readonly property int radiusTab: Palette.METRICS.radiusMd
-    readonly property int radiusCard: Palette.METRICS.radiusLg
-    readonly property int radiusComposer: Palette.METRICS.radiusXl
+    // Corner radii derived from compiled theme metrics (square-edged in pure acrylic terminal mode)
+    readonly property int radiusSm: pure ? 0 : Palette.METRICS.radiusSm
+    readonly property int radiusControl: pure ? 2 : Palette.METRICS.radiusMd
+    readonly property int radiusTab: pure ? 0 : Palette.METRICS.radiusMd
+    readonly property int radiusCard: pure ? 2 : Palette.METRICS.radiusLg
+    readonly property int radiusComposer: pure ? 4 : Palette.METRICS.radiusXl
 
     // Window stacking z-layers
     readonly property int zPanes: 5
@@ -129,70 +129,67 @@ QtObject {
         return projectBadgeBg
     }
 
-    // Left & Right Sidebars
-    readonly property color sidebarBg: pure
-        ? Qt.rgba(0.035, 0.045, 0.065, 0.56 + pureDimDelta)
-        : activePalette.sidebar
-    readonly property color rightSidebarBg: pure
-        ? Qt.rgba(0.035, 0.045, 0.065, 0.52 + pureDimDelta)
-        : activePalette.sidebar
+    // Unified single-pass glass canvas & wallpaper scrim tokens for Pure Acrylic mode.
+    readonly property color pureGlassBg: Qt.rgba(0.038, 0.045, 0.062, 0.68 + pureDimDelta)
+    function wallpaperScrimFor(opacity) {
+        const clamped = Math.max(0.0, Math.min(1.0, Number(opacity || 0)))
+        return Qt.rgba(0.025, 0.032, 0.048, Math.min(0.68, 0.28 + clamped * 0.36))
+    }
+
+    // Left & Right Sidebars (transparent in pure mode to avoid stacked alpha across regions)
+    readonly property color sidebarBg: pure ? "transparent" : activePalette.sidebar
+    readonly property color rightSidebarBg: pure ? "transparent" : activePalette.sidebar
     readonly property color sidebarHover: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.11)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.05 : 0.08)
         : (dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.045))
     readonly property color sidebarActiveBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.12 : 0.18)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.08 : 0.12)
         : activePalette.sidebarAccent
     readonly property color sidebarActiveBorder: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.10 : 0.16)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.08 : 0.12)
         : "transparent"
 
     // Chrome & Workbench Canvas
-    readonly property color topBarBg: pure
-        ? Qt.rgba(0.035, 0.045, 0.065, 0.48 + pureDimDelta)
-        : activePalette.background
-    readonly property color centerBg: pure
-        ? Qt.rgba(0.038, 0.048, 0.070, 0.58 + pureDimDelta)
-        : activePalette.background
-    readonly property color paneHeaderBg: pure
-        ? Qt.rgba(0.035, 0.045, 0.065, 0.42 + pureDimDelta)
-        : activePalette.background
+    readonly property color topBarBg: pure ? "transparent" : activePalette.background
+    readonly property color centerBg: pure ? "transparent" : activePalette.background
+    readonly property color paneHeaderBg: pure ? "transparent" : activePalette.background
     readonly property color tabActiveBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.10 : 0.16)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.10)
         : (dark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.055))
     readonly property color tabDivider: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.08 : 0.14)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.06 : 0.09)
         : (dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08))
     readonly property color centerSubtleBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.05 : 0.08)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.035 : 0.055)
         : activePalette.muted
 
-    // Terminal Surface (crisp obsidian default on Light, pure OLED dark on Dark)
+    // Terminal Surface (keep dark RGB with alpha 0 in pure mode for crisp glyph blending)
     readonly property color terminalTopBarBg: paneHeaderBg
     readonly property color terminalTabBarBg: pure
-        ? Qt.rgba(0.035, 0.045, 0.065, 0.40 + pureDimDelta)
+        ? "transparent"
         : (terminalDark ? "#0D0D0D" : activePalette.background)
     readonly property color terminalSurfaceBg: pure
-        ? Qt.rgba(0.025, 0.035, 0.055, 0.60 + pureDimDelta)
+        ? Qt.rgba(0.038, 0.045, 0.062, 0.0)
         : (terminalDark ? "#0D0D0D" : activePalette.background)
     readonly property color terminalTabActiveBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.09 : 0.15)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.10)
         : Qt.rgba(1, 1, 1, 0.10)
     readonly property color terminalTabBorder: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.09 : 0.16)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.07 : 0.11)
         : Qt.rgba(1, 1, 1, 0.10)
 
-    // 1px Hairline Borders & Dividers
+    // 1px Hairline Borders & Dividers (muted cool slate hairlines in pure mode, no white glow)
     readonly property color border: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.10 : 0.17)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.08 : 0.11)
         : activePalette.border
     readonly property color borderSoft: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.12)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.05 : 0.075)
         : (dark ? Qt.rgba(1, 1, 1, 0.08) : activePalette.sidebarBorder)
     readonly property color splitterHairline: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.12 : 0.20)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.09 : 0.13)
         : activePalette.border
     readonly property color borderStrong: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.16 : 0.26)
+        ? Qt.rgba(0.82, 0.86, 0.94, pureInactive ? 0.13 : 0.19)
         : (dark ? "#3F3F46" : "#D4D4D8")
 
     // Drag-to-split drop-zone preview overlay (monochrome neutral)
@@ -215,20 +212,20 @@ QtObject {
 
     // Interactive Controls, Markdown Cards, Tables, Diffs & Callouts
     readonly property color btnBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.06 : 0.10)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.05 : 0.08)
         : activePalette.card
     readonly property color btnHover: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.09 : 0.15)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.08 : 0.12)
         : activePalette.accent
     readonly property color btnBorder: border
     readonly property color inputBg: pure
-        ? Qt.rgba(0.025, 0.035, 0.055, 0.62 + pureDimDelta * 0.75)
+        ? Qt.rgba(0.02, 0.026, 0.038, 0.36 + pureDimDelta * 0.25)
         : activePalette.card
     readonly property color userBubbleBg: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.10)
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.05 : 0.08)
         : activePalette.muted
     readonly property color codeCardBg: pure
-        ? Qt.rgba(0.02, 0.03, 0.05, 0.60 + pureDimDelta * 0.75)
+        ? Qt.rgba(0.015, 0.022, 0.034, 0.38 + pureDimDelta * 0.25)
         : (dark ? "#111111" : activePalette.muted)
     readonly property color codeHeaderBg: codeCardBg
     readonly property color inlineCodeBg: pure
@@ -257,7 +254,7 @@ QtObject {
         : (dark ? "#1A1A1A" : "#F0F0F0")
     readonly property color diffHunkFg: pure ? "#CBD5E1" : (dark ? "#A4A4A4" : "#525252")
     readonly property color calloutBg: pure
-        ? Qt.rgba(0.025, 0.035, 0.06, 0.44 + pureDimDelta * 0.5)
+        ? Qt.rgba(0.02, 0.026, 0.038, 0.30 + pureDimDelta * 0.2)
         : activePalette.muted
     readonly property color calloutNoteAccent: dark ? "#A1A1AA" : "#52525B"
     readonly property color calloutTipAccent: dark ? "#4ADE80" : "#16A34A"
@@ -336,7 +333,7 @@ QtObject {
     readonly property color dangerHoverBg: "#DC2626"
     readonly property color dangerHoverFg: "#FFFFFF"
     readonly property color popoverBg: pure
-        ? Qt.rgba(0.04, 0.05, 0.08, 0.94)
+        ? Qt.rgba(0.04, 0.048, 0.068, 0.92)
         : activePalette.popover
     readonly property color modalScrim: dark
         ? Qt.rgba(0.0, 0.0, 0.0, 0.48)
@@ -349,13 +346,13 @@ QtObject {
     readonly property color tooltipKeyBorder: dark ? "#52525B" : "#44444B"
     readonly property color tooltipKeyFg: "#E4E4E7"
     readonly property color segmentedBg: pure
-        ? Qt.rgba(1, 1, 1, 0.08)
+        ? Qt.rgba(1, 1, 1, 0.06)
         : (dark ? "#1B1B1F" : "#F0F0F2")
     readonly property color segmentedThumbBg: pure
-        ? Qt.rgba(1, 1, 1, 0.18)
+        ? Qt.rgba(1, 1, 1, 0.12)
         : (dark ? "#2E2E34" : "#FFFFFF")
     readonly property color segmentedThumbBorder: pure
-        ? Qt.rgba(1, 1, 1, 0.16)
+        ? Qt.rgba(0.76, 0.81, 0.89, 0.12)
         : (dark ? "#3F3F46" : "#E4E4E7")
     readonly property color brandPowerShell: "#2563EB"
     readonly property color brandGit: "#F05032"
@@ -399,7 +396,7 @@ QtObject {
     readonly property color termHoverSoftBg: Qt.rgba(1, 1, 1, 0.05)
     readonly property color termActiveBg: Qt.rgba(1, 1, 1, 0.14)
     readonly property color termDivider: pure
-        ? Qt.rgba(1, 1, 1, pureInactive ? 0.09 : 0.15)
+        ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.06 : 0.09)
         : Qt.rgba(1, 1, 1, 0.08)
 
     // CodeViewer syntax highlighting & editor gutter tokens across light / dark / pure skins
@@ -412,7 +409,7 @@ QtObject {
     readonly property color syntaxOperator: pure ? "#CBD5E1" : (dark ? "#A1A1AA" : "#24292F")
     readonly property color syntaxProperty: pure ? "#F9A8D4" : (dark ? "#F472B6" : "#116329")
     readonly property color gutterBg: pure
-        ? Qt.rgba(0.025, 0.035, 0.055, 0.42 + pureDimDelta * 0.5)
+        ? "transparent"
         : (dark ? "#0A0A0A" : activePalette.muted)
     readonly property color gutterText: pure ? "#8FA1BC" : textMuted
     readonly property color lineHighlightBg: pure

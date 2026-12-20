@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
@@ -75,6 +76,79 @@ Rectangle {
                     implicitWidth: Math.round(30 * Theme.uiScale)
                     onClicked: drawer.applySkinWithRipple(modelData.id, skinBtn)
                 }
+            }
+        }
+
+        PrefRow {
+            label: "背景图"
+            CastorButton {
+                objectName: "btn_pick_wallpaper"
+                accessibleName: "Pick Background Image"
+                text: "选择"
+                variant: "surface"
+                implicitHeight: Math.round(24 * Theme.uiScale)
+                onClicked: windowHost.pickBackgroundImage()
+            }
+            CastorButton {
+                objectName: "btn_clear_wallpaper"
+                accessibleName: "Clear Background Image"
+                text: "清除"
+                variant: "ghost"
+                visible: windowHost.backgroundImagePath.length > 0
+                implicitHeight: Math.round(24 * Theme.uiScale)
+                onClicked: windowHost.clearBackgroundImage()
+            }
+        }
+
+        PrefRow {
+            label: "透明度"
+            visible: windowHost.backgroundImagePath.length > 0
+            Slider {
+                id: wallpaperOpacitySlider
+                objectName: "slider_wallpaper_opacity"
+                Accessible.role: Accessible.Slider
+                Accessible.name: "Background Opacity"
+                Layout.preferredWidth: Math.round(92 * Theme.uiScale)
+                implicitHeight: Math.round(20 * Theme.uiScale)
+                from: 0.05
+                to: 0.85
+                stepSize: 0.05
+                value: windowHost.backgroundOpacity
+                onMoved: windowHost.backgroundOpacity = value
+
+                background: Rectangle {
+                    x: wallpaperOpacitySlider.leftPadding
+                    y: wallpaperOpacitySlider.topPadding + wallpaperOpacitySlider.availableHeight / 2 - height / 2
+                    width: wallpaperOpacitySlider.availableWidth
+                    height: Math.max(3, Math.round(3 * Theme.uiScale))
+                    radius: height / 2
+                    color: Theme.borderStrong
+
+                    Rectangle {
+                        width: wallpaperOpacitySlider.visualPosition * parent.width
+                        height: parent.height
+                        radius: height / 2
+                        color: Theme.accent
+                    }
+                }
+
+                handle: Rectangle {
+                    x: wallpaperOpacitySlider.leftPadding + wallpaperOpacitySlider.visualPosition * (wallpaperOpacitySlider.availableWidth - width)
+                    y: wallpaperOpacitySlider.topPadding + wallpaperOpacitySlider.availableHeight / 2 - height / 2
+                    implicitWidth: Math.round(12 * Theme.uiScale)
+                    implicitHeight: Math.round(12 * Theme.uiScale)
+                    radius: width / 2
+                    color: Theme.accent
+                    border.width: 1
+                    border.color: Theme.borderStrong
+                }
+            }
+            Text {
+                text: Math.round(windowHost.backgroundOpacity * 100) + "%"
+                font.family: Theme.monoFont
+                font.pixelSize: Theme.fontXs
+                color: Theme.textSecondary
+                renderType: Text.NativeRendering
             }
         }
 
