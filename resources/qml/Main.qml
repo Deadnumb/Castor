@@ -20,13 +20,14 @@ Window {
            : (Qt.Window | Qt.FramelessWindowHint)
     title: "Castor"
 
-    // Persistent pane and splitter overlay pools mounted on workbenchHost so live terminals,
-    // chats, and drag handles survive split-tree rebuilds without losing state or grab.
+    // Persistent pane and splitter overlay pools: paneStage parks inactive/unmounted live panes
+    // hidden while active panes reparent directly into their clipped TabGroupView contentSlot.
     property var groupRegistry: ({})
     property var livePanes: ({})
     property var splitterRegistry: ({})
     property var liveSplitHandles: ({})
     property bool syncScheduled: false
+    property bool settingsOpen: false
 
     // New-session Agent picker target metadata
     property string agentPickerProjectId: ""
@@ -88,12 +89,6 @@ Window {
         return fallback
     }
 
-    function resolvedDefaultUiFont() {
-        return (layoutStore.uiFont && layoutStore.uiFont.length > 0)
-               ? layoutStore.resolvedUiFont
-               : pickFontFamily(Theme.defaultUiFontFamilies, layoutStore.resolvedUiFont)
-    }
-
     function syncSkinState() {
         Theme.skin = layoutStore.skin
         Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
@@ -104,13 +99,14 @@ Window {
         Theme.markdownScale = layoutStore.markdownScale
         Theme.codeScale = layoutStore.codeScale
         Theme.sidebarScale = layoutStore.sidebarScale
-        Theme.uiFont = resolvedDefaultUiFont()
+        Theme.uiFont = layoutStore.resolvedUiFont
         // Keep UI monospace decoupled from terminalPrefs.fontFamily so personal terminal fonts never leak into chrome.
         const defaultMono = pickFontFamily(Theme.defaultMonoFontFamilies, layoutStore.resolvedCodeFont)
         Theme.monoFont = defaultMono
         Theme.codeFont = defaultMono
         Theme.windowActive = windowHost.windowActive
         windowHost.darkMode = Theme.dark
+        if (windowHost.pureAcrylic !== undefined) windowHost.pureAcrylic = Theme.pure
         agentBridge.darkMode = Theme.dark
     }
 
@@ -142,73 +138,48 @@ Window {
         const pt = windowRoot.mapToItem(item, wx, wy)
         return pt.x >= 0 && pt.x <= item.width && pt.y >= 0 && pt.y <= item.height
     }
-
     function handleScopedWheelZoom(steps, wx, wy) {
         if (steps === 0) return
         if (hitTestItem(sidebar, wx, wy) || hitTestItem(rightSidebar, wx, wy)) {
-            layoutStore.adjustCategoryZoom("sidebar", steps)
-            return
+            layoutStore.adjustCategoryZoom("sidebar", steps); return
         }
         for (const tid in livePanes) {
             const pane = livePanes[tid]
             if (hitTestItem(pane, wx, wy) && pane.zoomCategory && pane.zoomCategory.length > 0) {
-                layoutStore.adjustCategoryZoom(pane.zoomCategory, steps)
-                return
+                layoutStore.adjustCategoryZoom(pane.zoomCategory, steps); return
             }
         }
         layoutStore.adjustZoom(steps)
     }
-
     function resetAllZoom() {
         layoutStore.resetZoom()
         const cats = ["terminal", "chat", "markdown", "code", "sidebar"]
         for (let i = 0; i < cats.length; ++i) layoutStore.resetCategoryZoom(cats[i])
     }
-
     function toggleZenMode() {
         if (!zenMode) {
-            preZenSidebarCollapsed = layoutStore.sidebarCollapsed
-            preZenRightSidebarOpen = layoutStore.rightSidebarOpen
-            zenMode = true
-            layoutStore.sidebarCollapsed = true
-            layoutStore.rightSidebarOpen = false
+            preZenSidebarCollapsed = layoutStore.sidebarCollapsed; preZenRightSidebarOpen = layoutStore.rightSidebarOpen
+            zenMode = true; layoutStore.sidebarCollapsed = true; layoutStore.rightSidebarOpen = false
         } else {
-            zenMode = false
-            layoutStore.sidebarCollapsed = preZenSidebarCollapsed
-            layoutStore.rightSidebarOpen = preZenRightSidebarOpen
+            zenMode = false; layoutStore.sidebarCollapsed = preZenSidebarCollapsed; layoutStore.rightSidebarOpen = preZenRightSidebarOpen
         }
     }
-
     function openFolderAction() {
         const picked = windowHost.pickFolderDialog(agentBridge.workspacePath)
-        if (picked && picked.length > 0) {
-            agentBridge.openProjectFolder(picked)
-            layoutStore.rightSidebarOpen = true
-        }
+        if (picked && picked.length > 0) { agentBridge.openProjectFolder(picked); layoutStore.rightSidebarOpen = true }
     }
-
-    function openNewTabMenu(anchorItem, targetGroupId) {
-        newTabPopover.openAnchored(anchorItem, windowRoot, targetGroupId || "")
-    }
-
+    function openNewTabMenu(anchorItem, targetGroupId) { newTabPopover.openAnchored(anchorItem, windowRoot, targetGroupId || "") }
     function openWorkspaceDialog(targetGroupId) {
-        agentPickerProjectId = ""
-        agentPickerGroupId = targetGroupId || ""
+        agentPickerProjectId = ""; agentPickerGroupId = targetGroupId || ""
         createWorkspaceDialog.openForWorkspace(agentPickerGroupId)
     }
-
     function openProjectSessionDialog(projectId, targetGroupId) {
-        agentPickerProjectId = projectId || ""
-        agentPickerGroupId = targetGroupId || ""
+        agentPickerProjectId = projectId || ""; agentPickerGroupId = targetGroupId || ""
         createWorkspaceDialog.openForProjectSession(agentPickerProjectId, agentPickerGroupId)
     }
-
     function openAgentPicker(projectId, targetGroupId) {
-        if (projectId && projectId.length > 0) {
-            openProjectSessionDialog(projectId, targetGroupId)
-        } else {
-            openWorkspaceDialog(targetGroupId)
-        }
+        if (projectId && projectId.length > 0) openProjectSessionDialog(projectId, targetGroupId)
+        else openWorkspaceDialog(targetGroupId)
     }
 
     function confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName) {
@@ -246,46 +217,31 @@ Window {
             const pane = livePanes[tid]
             if (pane && pane.isDirty === true) {
                 const info = layoutStore.tabInfo(tid)
-                const title = (pane.displayFileName && pane.displayFileName.length > 0)
-                              ? pane.displayFileName
-                              : ((info && info.title) ? info.title : tid)
-                items.push({ tabId: tid, title: title })
+                items.push({ tabId: tid, title: (pane.displayFileName && pane.displayFileName.length > 0) ? pane.displayFileName : ((info && info.title) ? info.title : tid) })
             }
         }
         return items
     }
-
     function requestCloseTab(tabId) {
         const pane = livePanes[tabId]
         if (pane && pane.isDirty === true) {
             const gid = layoutStore.groupIdForTab(tabId)
             if (gid && gid.length > 0) layoutStore.activateTab(gid, tabId)
             const info = layoutStore.tabInfo(tabId)
-            const title = (pane.displayFileName && pane.displayFileName.length > 0)
-                          ? pane.displayFileName
-                          : ((info && info.title) ? info.title : tabId)
-            unsavedChangesDialog.openForTab(tabId, title)
+            unsavedChangesDialog.openForTab(tabId, (pane.displayFileName && pane.displayFileName.length > 0) ? pane.displayFileName : ((info && info.title) ? info.title : tabId))
             return
         }
         Qt.callLater(function() { layoutStore.closeTab(tabId) })
     }
-
-    function openContextMenu(anchorItem, localX, localY, menuItems) {
-        contextMenu.openAt(anchorItem, localX, localY, menuItems)
-    }
-
+    function openContextMenu(anchorItem, localX, localY, menuItems) { contextMenu.openAt(anchorItem, localX, localY, menuItems) }
     function splitTabRight(tabId) {
         const gid = tabId ? layoutStore.groupIdForTab(tabId) : layoutStore.activeGroupId
-        if (!gid) return
-        layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
+        if (gid) layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
     }
-
     function splitTabDown(tabId) {
         const gid = tabId ? layoutStore.groupIdForTab(tabId) : layoutStore.activeGroupId
-        if (!gid) return
-        layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
+        if (gid) layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
     }
-
     function closeOtherTabs(groupId, keepTabId) {
         const tabs = layoutStore.allTabs || []
         const toClose = []
@@ -295,45 +251,77 @@ Window {
         }
         for (let j = 0; j < toClose.length; ++j) {
             const tid = toClose[j]
-            const pane = livePanes[tid]
-            if (pane && pane.isDirty === true) {
-                requestCloseTab(tid)
-                return
-            }
+            if (livePanes[tid] && livePanes[tid].isDirty === true) { requestCloseTab(tid); return }
             layoutStore.closeTab(tid)
+        }
+    }
+
+    function activateTabGroup(tabId) {
+        const gid = layoutStore.groupIdForTab(tabId)
+        if (gid && gid.length > 0 && layoutStore.activeGroupId !== gid) layoutStore.activeGroupId = gid
+    }
+
+    function parkSlotChildren(slotItem) {
+        if (!slotItem || !slotItem.children) return
+        for (let i = slotItem.children.length - 1; i >= 0; --i) {
+            const child = slotItem.children[i]
+            if (child && child.paneId !== undefined) { child.visible = false; child.parent = paneStage; child.x = 0; child.y = 0 }
+        }
+    }
+    function mountPane(pane, tid) {
+        const gid = layoutStore.groupIdForTab(tid)
+        const active = layoutStore.isTabActiveInItsGroup(tid)
+        const entry = gid ? groupRegistry[gid] : null
+        if (pane.isActivePane !== undefined) pane.isActivePane = (gid === layoutStore.activeGroupId && active)
+        if (active && entry && entry.slot && entry.group && entry.group.visible) {
+            if (pane.parent !== entry.slot) {
+                pane.parent = entry.slot; pane.x = 0; pane.y = 0
+                pane.width = Qt.binding(function() { return pane.parent ? pane.parent.width : 0 })
+                pane.height = Qt.binding(function() { return pane.parent ? pane.parent.height : 0 })
+            }
+            pane.visible = true
+        } else {
+            pane.visible = false
+            if (pane.parent !== paneStage) { pane.parent = paneStage; pane.x = 0; pane.y = 0 }
         }
     }
 
     function registerGroup(groupId, groupItem, slotItem) {
         groupRegistry[groupId] = { group: groupItem, slot: slotItem }
+        for (const tid in livePanes) {
+            if (layoutStore.groupIdForTab(tid) === groupId && livePanes[tid]) mountPane(livePanes[tid], tid)
+        }
         schedulePaneSync()
     }
     function unregisterGroup(groupId, groupItem) {
-        if (groupRegistry[groupId] && groupRegistry[groupId].group === groupItem) delete groupRegistry[groupId]
+        const entry = groupRegistry[groupId]
+        if (entry && entry.group === groupItem) {
+            parkSlotChildren(entry.slot)
+            delete groupRegistry[groupId]
+        }
         schedulePaneSync()
     }
     function registerSplitter(splitId, splitBox, nodeItem) {
         splitterRegistry[splitId] = { box: splitBox, node: nodeItem }
-        schedulePaneSync()
+        syncSplitHandles()
     }
     function unregisterSplitter(splitId, splitBox) {
         if (splitterRegistry[splitId] && splitterRegistry[splitId].box === splitBox) delete splitterRegistry[splitId]
-        schedulePaneSync()
+        syncSplitHandles()
     }
 
     function schedulePaneSync() {
+        syncSplitHandles()
         if (syncScheduled) return
         syncScheduled = true
         Qt.callLater(runPaneSync)
     }
 
-    // Reconcile persistent live pane pool (create only newly opened tabs, destroy only closed tabs)
-    // and align every visible pane's geometry strictly over its TabGroupView's contentSlot.
+    // Reconcile persistent live pane pool and reparent active panes directly into contentSlot.
     function runPaneSync() {
         syncScheduled = false
         const tabs = layoutStore.allTabs || []
         const validIds = ({})
-
         for (let i = 0; i < tabs.length; ++i) {
             const meta = tabs[i]
             const tid = meta.id
@@ -341,31 +329,16 @@ Window {
             if (!livePanes[tid]) {
                 let comp = chatPaneComp
                 let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat", contextMenuHost: mainWindow }
-                if (meta.kind === "terminal") {
-                    comp = termPaneComp
-                    props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal", contextMenuHost: mainWindow }
-                } else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) {
-                    comp = filePaneComp
-                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow }
-                } else if (meta.kind === "git-graph") {
-                    comp = gitGraphPaneComp
-                    props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, zoomCategory: "code", contextMenuHost: mainWindow }
-                } else if (meta.kind === "file") {
-                    comp = codePaneComp
-                    props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow }
-                }
-                const initGid = layoutStore.groupIdForTab(tid)
-                const initEntry = initGid ? groupRegistry[initGid] : null
-                if (initEntry && initEntry.slot && initEntry.slot.width > 4 && initEntry.slot.height > 4) {
-                    props.width = Math.round(initEntry.slot.width)
-                    props.height = Math.round(initEntry.slot.height)
-                }
+                if (meta.kind === "terminal") { comp = termPaneComp; props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal", contextMenuHost: mainWindow } }
+                else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) { comp = filePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow } }
+                else if (meta.kind === "git-graph") { comp = gitGraphPaneComp; props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, zoomCategory: "code", contextMenuHost: mainWindow } }
+                else if (meta.kind === "file") { comp = codePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow } }
                 const obj = comp.createObject(paneStage, props)
                 if (obj) {
-                    if (meta.kind === "terminal") {
-                        obj.titleUpdated.connect(function(newTitle) {
-                            layoutStore.updateTabTitle(tid, newTitle)
-                        })
+                    if (meta.kind === "terminal") obj.titleUpdated.connect(function(t) { layoutStore.updateTabTitle(tid, t) })
+                    if (obj.paneActivated !== undefined) obj.paneActivated.connect(function() { mainWindow.activateTabGroup(tid) })
+                    if (obj.activeFocusChanged !== undefined) {
+                        obj.activeFocusChanged.connect(function() { if (obj.activeFocus) mainWindow.activateTabGroup(tid) })
                     }
                     livePanes[tid] = obj
                 }
@@ -378,37 +351,18 @@ Window {
                 }
             }
         }
-
         for (const existingId in livePanes) {
             if (!validIds[existingId]) {
                 const dead = livePanes[existingId]
                 delete livePanes[existingId]
-                if (dead) dead.destroy()
+                if (dead) { dead.visible = false; dead.parent = paneStage; dead.destroy() }
             }
         }
+        for (const tid in livePanes) { if (livePanes[tid]) mountPane(livePanes[tid], tid) }
+        syncSplitHandles()
+    }
 
-        for (const tid in livePanes) {
-            const pane = livePanes[tid]
-            if (!pane) continue
-            const gid = layoutStore.groupIdForTab(tid)
-            const active = layoutStore.isTabActiveInItsGroup(tid)
-            const entry = gid ? groupRegistry[gid] : null
-            if (pane.isActivePane !== undefined) {
-                pane.isActivePane = (gid === layoutStore.activeGroupId && active)
-            }
-            if (active && entry && entry.slot && entry.group && entry.group.visible &&
-                entry.slot.width > 4 && entry.slot.height > 4) {
-                const pt = entry.slot.mapToItem(paneStage, 0, 0)
-                pane.x = Math.round(pt.x)
-                pane.y = Math.round(pt.y)
-                pane.width = Math.round(entry.slot.width)
-                pane.height = Math.round(entry.slot.height)
-                pane.visible = true
-            } else {
-                pane.visible = false
-            }
-        }
-
+    function syncSplitHandles() {
         for (const sid in liveSplitHandles) {
             if (!splitterRegistry[sid]) {
                 const deadHandle = liveSplitHandles[sid]
@@ -420,30 +374,19 @@ Window {
             const entry = splitterRegistry[sid]
             let handle = liveSplitHandles[sid]
             if (!handle && entry && entry.box && entry.node) {
-                handle = splitHandleComp.createObject(splitterOverlay, {
-                    splitId: sid,
-                    splitBox: entry.box,
-                    nodeItem: entry.node
-                })
+                handle = splitHandleComp.createObject(splitterOverlay, { splitId: sid, splitBox: entry.box, nodeItem: entry.node })
                 if (handle) liveSplitHandles[sid] = handle
             }
             if (!handle) continue
-            if (entry && entry.box && entry.node && entry.box.visible &&
-                entry.box.width > 20 && entry.box.height > 20) {
+            if (entry && entry.box && entry.node && entry.box.visible && entry.box.width > 20 && entry.box.height > 20) {
                 handle.splitBox = entry.box
                 handle.nodeItem = entry.node
                 const pt = entry.box.mapToItem(splitterOverlay, 0, 0)
-                if (entry.node.isHorizontal) {
-                    handle.x = Math.round(pt.x + entry.box.firstSize - 5)
-                    handle.y = Math.round(pt.y)
-                    handle.width = 10
-                    handle.height = Math.round(entry.box.height)
-                } else {
-                    handle.x = Math.round(pt.x)
-                    handle.y = Math.round(pt.y + entry.box.firstSize - 5)
-                    handle.width = Math.round(entry.box.width)
-                    handle.height = 10
-                }
+                const horiz = entry.node.isHorizontal
+                handle.x = Math.round(horiz ? (pt.x + entry.box.firstSize - 5) : pt.x)
+                handle.y = Math.round(horiz ? pt.y : (pt.y + entry.box.firstSize - 5))
+                handle.width = horiz ? 10 : Math.round(entry.box.width)
+                handle.height = horiz ? Math.round(entry.box.height) : 10
                 handle.visible = true
             } else {
                 handle.visible = false
@@ -452,61 +395,35 @@ Window {
     }
 
     function beginTabDrag(tabId, title, icon, wx, wy) {
-        dragTabId = tabId
-        dragTitle = title
-        dragIcon = icon
-        dragX = wx
-        dragY = wy
-        dragActive = true
+        dragTabId = tabId; dragTitle = title; dragIcon = icon; dragX = wx; dragY = wy; dragActive = true
         updateTabDrag(wx, wy)
     }
-
     function updateTabDrag(wx, wy) {
-        dragX = wx
-        dragY = wy
+        dragX = wx; dragY = wy
         const hit = TabDragMath.computeDropTarget(groupRegistry, windowRoot, Theme.tabBarHeight, wx, wy)
-        hoveredGroupId = hit.groupId
-        hoveredZone = hit.zone
-        dropPreviewRect = hit.previewRect
+        hoveredGroupId = hit.groupId; hoveredZone = hit.zone; dropPreviewRect = hit.previewRect
     }
-
     function endTabDrag() {
-        const tid = dragTabId
-        const gid = hoveredGroupId
-        const zone = hoveredZone
+        const tid = dragTabId; const gid = hoveredGroupId; const zone = hoveredZone
         cancelTabDrag()
-        if (tid.length > 0 && gid.length > 0 && zone.length > 0) {
-            Qt.callLater(function() { layoutStore.moveOrSplitTab(tid, gid, zone) })
-        }
+        if (tid.length > 0 && gid.length > 0 && zone.length > 0) Qt.callLater(function() { layoutStore.moveOrSplitTab(tid, gid, zone) })
     }
-
-    function cancelTabDrag() {
-        dragActive = false
-        dragTabId = ""
-        hoveredGroupId = ""
-        hoveredZone = ""
-    }
+    function cancelTabDrag() { dragActive = false; dragTabId = ""; hoveredGroupId = ""; hoveredZone = "" }
 
     Component.onCompleted: {
-        if (!castorHeadlessCheck && castorVerifyOffscreen) {
-            width = 1440
-            height = 880
-            x = -3200
-            y = 100
-        }
-        syncSkinState()
-        schedulePaneSync()
+        if (!castorHeadlessCheck && castorVerifyOffscreen) { width = 1440; height = 880; x = -3200; y = 100 }
+        syncSkinState(); schedulePaneSync()
     }
 
-    onWidthChanged: schedulePaneSync()
-    onHeightChanged: schedulePaneSync()
+    onWidthChanged: syncSplitHandles()
+    onHeightChanged: syncSplitHandles()
 
     Connections {
         target: layoutStore
         ignoreUnknownSignals: true
         function onSkinChanged() { mainWindow.syncSkinState() }
         function onTerminalThemeChanged() { mainWindow.syncSkinState() }
-        function onUiFontChanged() { Theme.uiFont = mainWindow.resolvedDefaultUiFont() }
+        function onUiFontChanged() { Theme.uiFont = layoutStore.resolvedUiFont }
         function onUiScaleChanged() {
             Theme.uiScale = layoutStore.uiScale
             mainWindow.schedulePaneSync()
@@ -515,6 +432,12 @@ Window {
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
+    }
+
+    Connections {
+        target: sidebar
+        ignoreUnknownSignals: true
+        function onOpenSettingsRequested() { mainWindow.settingsOpen = true }
     }
 
     Connections {
@@ -540,7 +463,7 @@ Window {
     Component {
         id: splitHandleComp
         CastorSplitHandle {
-            onRatioLiveChanged: mainWindow.schedulePaneSync()
+            onRatioLiveChanged: mainWindow.syncSplitHandles()
         }
     }
 
@@ -551,6 +474,11 @@ Window {
         focus: true
 
         Keys.onPressed: function(ev) {
+            if (ev.key === Qt.Key_Escape && mainWindow.settingsOpen && Theme.modalOpenCount === 0) {
+                mainWindow.settingsOpen = false
+                ev.accepted = true
+                return
+            }
             const ctrl = (ev.modifiers & Qt.ControlModifier) !== 0
             const shift = (ev.modifiers & Qt.ShiftModifier) !== 0
             const alt = (ev.modifiers & Qt.AltModifier) !== 0
@@ -597,9 +525,9 @@ Window {
                     Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
                     Layout.fillHeight: true
                     enabled: !layoutStore.sidebarCollapsed
-                    onWidthChanged: mainWindow.schedulePaneSync()
+                    onWidthChanged: mainWindow.syncSplitHandles()
                     onOpenFolderRequested: mainWindow.openFolderAction()
-                    onOpenSessionRequested: function(sessionId, title) { layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath) }
+                    onOpenSessionRequested: function(sessionId, title) { layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath, layoutStore.activeGroupId) }
                     onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
                     onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
 
@@ -618,9 +546,9 @@ Window {
                     id: workbenchHost
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    onXChanged: mainWindow.schedulePaneSync()
-                    onWidthChanged: mainWindow.schedulePaneSync()
-                    onHeightChanged: mainWindow.schedulePaneSync()
+                    onXChanged: mainWindow.syncSplitHandles()
+                    onWidthChanged: mainWindow.syncSplitHandles()
+                    onHeightChanged: mainWindow.syncSplitHandles()
 
                     SplitNodeView {
                         anchors.fill: parent
@@ -632,8 +560,14 @@ Window {
                         isRightEdge: true
                     }
 
-                    Item { id: paneStage; anchors.fill: parent; z: Theme.zPanes }
-                    Item { id: splitterOverlay; anchors.fill: parent; z: Theme.zSplitters }
+                    Item { id: paneStage; anchors.fill: parent; visible: false; z: Theme.zPanes }
+                    Item {
+                        id: splitterOverlay
+                        anchors.fill: parent
+                        z: Theme.zSplitters
+                        onWidthChanged: mainWindow.syncSplitHandles()
+                        onHeightChanged: mainWindow.syncSplitHandles()
+                    }
                 }
 
                 RightSidebar {
@@ -644,9 +578,9 @@ Window {
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
                     Layout.fillHeight: true
-                    onWidthChanged: mainWindow.schedulePaneSync()
-                    onFileActivated: function(title, path) { layoutStore.openTab("file", title, path, "", agentBridge.workspacePath) }
-                    onOpenGitGraphRequested: layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath)
+                    onWidthChanged: mainWindow.syncSplitHandles()
+                    onFileActivated: function(title, path) { layoutStore.openTab("file", title, path, "", agentBridge.workspacePath, layoutStore.activeGroupId) }
+                    onOpenGitGraphRequested: layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId)
 
                     Behavior on Layout.preferredWidth {
                         enabled: !rightSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -659,10 +593,19 @@ Window {
                 }
             }
 
+            Loader {
+                id: settingsLoader; objectName: "settings_view_loader"
+                anchors.fill: parent; z: Theme.zPinnedChrome - 2
+                active: mainWindow.settingsOpen; visible: active
+                source: "qrc:/qml/panels/SettingsView.qml"
+                onLoaded: if (item) { item.themeRevealHost = mainWindow; item.backRequested.connect(function() { mainWindow.settingsOpen = false }) }
+            }
+
             // Pinned top-left cluster: [Logo] tucks away on collapse, leaving [PanelLeft] pinned cleanly.
             CastorBrandChrome {
                 id: leftPinnedCluster
                 z: Theme.zPinnedChrome
+                visible: !mainWindow.settingsOpen
                 x: layoutStore.sidebarCollapsed ? Math.round(6 * Theme.uiScale) : Math.round(12 * Theme.uiScale)
                 y: 0
                 collapsed: layoutStore.sidebarCollapsed
@@ -712,18 +655,18 @@ Window {
             objectName: "sash_left_sidebar"
             accessibleLabel: "Resize Left Sidebar"
             coordinateRoot: windowRoot
-            visible: !layoutStore.sidebarCollapsed && sidebar.width > 16
+            visible: !mainWindow.settingsOpen && !layoutStore.sidebarCollapsed && sidebar.width > 16
             x: sidebar.width - 4
-            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX); mainWindow.schedulePaneSync() }
+            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX); mainWindow.syncSplitHandles() }
         }
         SidebarResizeSash {
             id: rightSash
             objectName: "sash_right_sidebar"
             accessibleLabel: "Resize Right Sidebar"
             coordinateRoot: windowRoot
-            visible: layoutStore.rightSidebarOpen && rightSidebar.width > 16
+            visible: !mainWindow.settingsOpen && layoutStore.rightSidebarOpen && rightSidebar.width > 16
             x: rightSidebar.x - 4
-            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX); mainWindow.schedulePaneSync() }
+            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX); mainWindow.syncSplitHandles() }
         }
 
         NewTabPopover {
@@ -733,7 +676,7 @@ Window {
             onOpenGitViewRequested: { rightSidebar.activeView = "git"; layoutStore.rightSidebarOpen = true; agentBridge.refreshGitStatus() }
             onOpenFilesViewRequested: { rightSidebar.activeView = "files"; layoutStore.rightSidebarOpen = true }
             onOpenWorkspaceDialogRequested: function(gid) { mainWindow.openWorkspaceDialog(gid || "") }
-            onOpenSettingsRequested: { layoutStore.sidebarCollapsed = false; sidebar.showPrefsPopup = true }
+            onOpenSettingsRequested: mainWindow.settingsOpen = true
         }
 
         CreateWorkspaceDialog {

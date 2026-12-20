@@ -17,6 +17,14 @@ Rectangle {
     property string zoomCategory: "code"
     property bool isActivePane: true
     property var contextMenuHost: null
+    signal paneActivated()
+
+    onActiveFocusChanged: if (activeFocus) paneActivated()
+
+    PointHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActiveChanged: if (active) pane.paneActivated()
+    }
 
     property string branchDialogTargetHash: ""
     property string branchDialogTargetShort: ""

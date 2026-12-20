@@ -14,6 +14,7 @@ Rectangle {
     property real codeScale: Theme.codeScale
     property bool isActivePane: true
     property var contextMenuHost: null
+    signal paneActivated()
 
     property int pendingFocusLine: -1
     property int pendingFocusColumn: -1
@@ -32,6 +33,13 @@ Rectangle {
     }
 
     color: Theme.centerBg
+
+    onActiveFocusChanged: if (activeFocus) paneActivated()
+
+    PointHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActiveChanged: if (active) viewer.paneActivated()
+    }
 
     function formatSize(bytes) {
         if (bytes < 1024) return bytes + " B"
@@ -455,6 +463,7 @@ Rectangle {
                         selectByMouse: true
                         renderType: Text.NativeRendering
                         onTextEdited: codeDoc.setLineText(codeRow.index, text)
+                        onActiveFocusChanged: if (activeFocus) viewer.paneActivated()
                         Keys.onUpPressed: function(event) {
                             if (codeRow.index > 0) {
                                 viewer.focusLine(codeRow.index - 1, lineInput.cursorPosition)

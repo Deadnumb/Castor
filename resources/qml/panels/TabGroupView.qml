@@ -5,7 +5,7 @@ import "../components"
 import "../ui"
 
 // Dockable TabGroup leaf: renders flat translucent tabs with subtle 1px vertical dividers,
-// drag-to-split support, and reports its contentSlot geometry to Main.qml's persistent paneStage.
+// drag-to-split support, and hosts active live panes directly inside contentSlot.
 Rectangle {
     id: groupRoot
     property var groupData: ({})
@@ -47,8 +47,8 @@ Rectangle {
     }
 
     function notifyGeometry() {
-        if (dragHost && groupId.length > 0) {
-            dragHost.schedulePaneSync()
+        if (dragHost && groupId.length > 0 && dragHost.syncSplitHandles) {
+            dragHost.syncSplitHandles()
         }
     }
 
@@ -83,7 +83,10 @@ Rectangle {
             MouseArea {
                 visible: groupRoot.isTopEdge
                 anchors.fill: parent
-                onPressed: windowHost.startSystemMove()
+                onPressed: {
+                    if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
+                    windowHost.startSystemMove()
+                }
                 onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
@@ -113,7 +116,10 @@ Rectangle {
                         objectName: "title_drag_area_" + groupRoot.groupId
                         visible: groupRoot.isTopEdge
                         anchors.fill: parent
-                        onPressed: windowHost.startSystemMove()
+                        onPressed: {
+                            if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
+                            windowHost.startSystemMove()
+                        }
                         onDoubleClicked: windowHost.toggleMaximizeWindow()
                     }
 
@@ -305,6 +311,7 @@ Rectangle {
                                             property bool dragging: false
 
                                             onPressed: function(mouse) {
+                                                if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                                                 if (mouse.button === Qt.RightButton) {
                                                     if (groupRoot.dragHost) {
                                                         const tid = tabSlot.modelData
@@ -457,7 +464,7 @@ Rectangle {
             }
         }
 
-        // Geometry slot where Main.qml's persistent paneStage overlays the active tab's live pane
+        // Clipped host slot where Main.qml reparents the active tab's live pane synchronously
         Item {
             id: contentSlot
             objectName: "slot_" + groupRoot.groupId
@@ -477,8 +484,12 @@ Rectangle {
                 Accessible.name: "Empty Tab Group Canvas"
                 visible: groupRoot.tabIds.length === 0
                 anchors.fill: parent
-                acceptedButtons: Qt.RightButton
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onPressed: {
+                    if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
+                }
                 onClicked: function(mouse) {
+                    if (mouse.button !== Qt.RightButton) return
                     if (groupRoot.dragHost) {
                         groupRoot.dragHost.openContextMenu(emptyCanvasMa, mouse.x, mouse.y, [
                             { id: "empty_new_chat", label: "新建对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },

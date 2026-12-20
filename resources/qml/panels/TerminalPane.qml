@@ -9,8 +9,16 @@ Rectangle {
     property string zoomCategory: "terminal"
     property var contextMenuHost: null
     signal titleUpdated(string newTitle)
+    signal paneActivated()
 
     color: Theme.terminalSurfaceBg
+
+    onActiveFocusChanged: if (activeFocus) paneActivated()
+
+    PointHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActiveChanged: if (active) root.paneActivated()
+    }
 
     CastorTerminal {
         id: term
@@ -27,6 +35,8 @@ Rectangle {
         surfaceColor: Theme.terminalSurfaceBg
         cursorColor: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
         autoStart: true
+
+        onActiveFocusChanged: if (activeFocus) root.paneActivated()
 
         onTitleChanged: {
             if (title.length > 0) {

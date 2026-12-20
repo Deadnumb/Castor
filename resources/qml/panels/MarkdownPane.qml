@@ -12,7 +12,15 @@ Rectangle {
     property string zoomCategory: "markdown"
     property var contextMenuHost: null
     property var docData: ({})
+    signal paneActivated()
     color: Theme.centerBg
+
+    onActiveFocusChanged: if (activeFocus) paneActivated()
+
+    PointHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActiveChanged: if (active) docPane.paneActivated()
+    }
 
     readonly property int sidePad: 24
     readonly property int maxMeasure: 840
