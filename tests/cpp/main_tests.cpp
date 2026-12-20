@@ -13,6 +13,7 @@
 int runContractsArenaTests();
 int runOrchestrationTests();
 int runViewerTreeSitterTests();
+int runGlazeStorageTests();
 
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
@@ -77,7 +78,8 @@ int main()
     CASTOR_CHECK(runRuntimeCoreTests() == 0);
     CASTOR_CHECK(runOrchestrationTests() == 0);
     CASTOR_CHECK(runViewerTreeSitterTests() == 0);
+    CASTOR_CHECK(runGlazeStorageTests() == 0);
 
-    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + runtime_core + orchestration + viewer_treesitter)\n");
+    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + runtime_core + orchestration + viewer_treesitter + glaze_storage)\n");
     return 0;
 }

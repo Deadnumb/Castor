@@ -2,15 +2,13 @@
 
 #include "core/git/git_client.h"
 #include "core/storage/async_writer.h"
+#include "core/storage/storage_qt_codec.h"
 #include "core/text/markdown_renderer.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
@@ -66,23 +64,6 @@ QString normalizeSessionStatus(const QString &raw, bool liveFallback = false)
         return s;
     }
     return liveFallback ? QStringLiteral("running") : QStringLiteral("idle");
-}
-
-QString providerForSchema(const QVariantMap &sess)
-{
-    const QString p = sess.value(QStringLiteral("provider")).toString().trimmed().toLower();
-    if (p == QLatin1String("codex")
-        || p == QLatin1String("claude")
-        || p == QLatin1String("gemini")
-        || p == QLatin1String("acp")
-        || p == QLatin1String("terminal")) {
-        return p;
-    }
-    const QString v = sess.value(QStringLiteral("vendor")).toString().trimmed().toLower();
-    if (v == QLatin1String("claude")) return QStringLiteral("claude");
-    if (v == QLatin1String("gemini")) return QStringLiteral("gemini");
-    if (v == QLatin1String("openai")) return QStringLiteral("codex");
-    return QString();
 }
 
 QString monogramLetter(const QString &name)
@@ -179,54 +160,26 @@ void ProjectStore::load()
     m_gitChangedFiles.clear();
     m_gitCommits.clear();
 
-    QFile f(projectsStorePath());
-    if (f.exists() && f.open(QIODevice::ReadOnly)) {
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        if (doc.isObject()) {
-            const QJsonObject root = doc.object();
-            const QVariantList arr = root.value(QStringLiteral("projects")).toArray().toVariantList();
-            for (const QVariant &v : arr) {
-                QVariantMap proj = v.toMap();
-                const QString path = proj.value(QStringLiteral("path")).toString();
-                if (path.isEmpty() || !QDir(path).exists()) continue;
-                const QString projName = proj.value(QStringLiteral("name")).toString();
-                if (proj.value(QStringLiteral("badgeLetter")).toString().trimmed().isEmpty()) {
-                    proj.insert(QStringLiteral("badgeLetter"), monogramLetter(projName));
-                }
-                if (!proj.contains(QStringLiteral("colorIndex"))) {
-                    proj.insert(QStringLiteral("colorIndex"), stableColorIndex(projName));
-                }
-                refreshGitMetadata(proj);
+    castor::json::ProjectRegistryDoc doc;
+    if (castor::storage::loadProjectsDoc(projectsStorePath(), doc)) {
+        for (const auto &projDoc : doc.projects) {
+            const QString path = QString::fromStdString(projDoc.path);
+            if (path.isEmpty() || !QDir(path).exists()) continue;
+            QVariantMap proj = castor::storage::projectDocToMap(projDoc);
+            refreshGitMetadata(proj);
+            m_projects.append(proj);
+        }
 
-                // Reset runtime-only live indicators on startup because no child agents
-                // are running until the user explicitly starts a turn.
-                QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
-                for (int i = 0; i < sessions.size(); ++i) {
-                    QVariantMap s = sessions[i].toMap();
-                    s.insert(QStringLiteral("live"), false);
-                    s.insert(QStringLiteral("vendor"), inferSessionVendor(s));
-                    QString status = normalizeSessionStatus(s.value(QStringLiteral("status")).toString(), false);
-                    if (status == QLatin1String("running")) {
-                        status = QStringLiteral("idle");
-                    }
-                    s.insert(QStringLiteral("status"), status);
-                    sessions[i] = s;
-                }
-                proj.insert(QStringLiteral("sessions"), sessions);
-                m_projects.append(proj);
-            }
+        m_nextSessionNum = qMax(1, doc.nextSessionNum.value_or(1));
+        m_activeSessionId = QString::fromStdString(doc.activeSessionId);
+        if (!m_activeSessionId.isEmpty() && !findSession(m_activeSessionId).found) {
+            m_activeSessionId.clear();
+        }
 
-            m_nextSessionNum = qMax(1, root.value(QStringLiteral("nextSessionNum")).toInt(1));
-            m_activeSessionId = root.value(QStringLiteral("activeSessionId")).toString();
-            if (!m_activeSessionId.isEmpty() && !findSession(m_activeSessionId).found) {
-                m_activeSessionId.clear();
-            }
-
-            const QString savedProjId = root.value(QStringLiteral("activeProjectId")).toString();
-            const bool restored = !savedProjId.isEmpty() && selectProjectInternal(savedProjId, false);
-            if (!restored && !m_projects.isEmpty()) {
-                selectProjectInternal(m_projects.first().toMap().value(QStringLiteral("id")).toString(), false);
-            }
+        const QString savedProjId = QString::fromStdString(doc.activeProjectId);
+        const bool restored = !savedProjId.isEmpty() && selectProjectInternal(savedProjId, false);
+        if (!restored && !m_projects.isEmpty()) {
+            selectProjectInternal(m_projects.first().toMap().value(QStringLiteral("id")).toString(), false);
         }
     }
 
@@ -235,55 +188,17 @@ void ProjectStore::load()
 
 void ProjectStore::save() const
 {
-    const QString path = projectsStorePath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
+    castor::json::ProjectRegistryDoc doc;
+    doc.version = kProjectsSchemaVersion;
+    doc.activeProjectId = m_activeProjectId.toStdString();
+    doc.activeSessionId = m_activeSessionId.toStdString();
+    doc.nextSessionNum = qMax(1, m_nextSessionNum);
+    doc.projects.reserve(static_cast<std::size_t>(m_projects.size()));
 
-    QJsonArray persistedProjects;
     for (const QVariant &pv : m_projects) {
-        QVariantMap proj = pv.toMap();
-        QVariantList cleanSessions;
-        const QVariantList sessions = proj.value(QStringLiteral("sessions")).toList();
-        for (const QVariant &sv : sessions) {
-            const QVariantMap sess = sv.toMap();
-            QVariantMap persistedSess{
-                {QStringLiteral("id"), sess.value(QStringLiteral("id")).toString()},
-                {QStringLiteral("title"), sess.value(QStringLiteral("title")).toString()},
-            };
-            if (sess.contains(QStringLiteral("worktree"))) {
-                persistedSess.insert(QStringLiteral("worktree"), sess.value(QStringLiteral("worktree")).toString());
-            }
-            if (sess.contains(QStringLiteral("live"))) {
-                persistedSess.insert(QStringLiteral("live"), sess.value(QStringLiteral("live")).toBool());
-            }
-            if (sess.contains(QStringLiteral("updatedAt"))) {
-                persistedSess.insert(QStringLiteral("updatedAt"), sess.value(QStringLiteral("updatedAt")).toString());
-            }
-            const QString provider = providerForSchema(sess);
-            if (!provider.isEmpty()) {
-                persistedSess.insert(QStringLiteral("provider"), provider);
-            }
-            const QString threadId = sess.value(QStringLiteral("threadId")).toString();
-            if (!threadId.isEmpty()) {
-                persistedSess.insert(QStringLiteral("threadId"), threadId);
-            }
-            cleanSessions.append(persistedSess);
-        }
-        proj.insert(QStringLiteral("sessions"), cleanSessions);
-        persistedProjects.append(QJsonObject::fromVariantMap(proj));
+        doc.projects.push_back(castor::storage::projectMapToDoc(pv.toMap()));
     }
-
-    QJsonObject root;
-    root.insert(QStringLiteral("version"), kProjectsSchemaVersion);
-    root.insert(QStringLiteral("activeProjectId"), m_activeProjectId);
-    root.insert(QStringLiteral("activeSessionId"), m_activeSessionId);
-    root.insert(QStringLiteral("nextSessionNum"), m_nextSessionNum);
-    root.insert(QStringLiteral("projects"), persistedProjects);
-
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const std::filesystem::path targetPath(path.toStdWString());
-    castor::core::sharedAsyncFileWriter().enqueue(
-        targetPath,
-        std::string_view(payload.constData(), static_cast<std::size_t>(payload.size())));
+    castor::storage::saveProjectsDoc(projectsStorePath(), doc);
 }
 
 void ProjectStore::setActiveProjectName(const QString &name)

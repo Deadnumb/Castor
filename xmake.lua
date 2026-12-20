@@ -49,6 +49,7 @@ add_requires("xmake::asio 1.36.0", {alias = "asio"})
 add_requires("xmake::cli11 v2.5.0", {alias = "cli11", configs = {cmake = false}})
 add_requires("xmake::spdlog v1.15.3", {alias = "spdlog", configs = {header_only = true}})
 add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
+add_requires("xmake::glaze v9.1.0", {alias = "glaze", configs = {ssl = false}})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
 add_requireconfs("protobuf-cpp.abseil", {configs = {cxx_standard = "20"}})
 add_requires("xmake::abseil 20260107.1", {alias = "abseil", configs = {cxx_standard = "20"}})
@@ -139,10 +140,26 @@ target("castor_contracts")
     end)
 target_end()
 
+-- Isolated zero-Qt Glaze JSON codec library.
+-- Only this target enables MSVC /Zc:preprocessor and includes <glaze/glaze.hpp>,
+-- keeping Win32 SDK and Qt MOC compilation units completely free of it.
+target("castor_json")
+    set_kind("static")
+    set_languages("c++23")
+    add_packages("glaze")
+    add_includedirs("src", {public = true})
+    add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/Zc:preprocessor", "/permissive-", {tools = "cl"})
+    add_files(
+        "src/core/json/storage_codec.cpp",
+        "src/core/json/runtime_codec.cpp",
+        "src/core/json/agent_wire.cpp"
+    )
+target_end()
+
 -- Core static library shared by runtime, CLI, tests, and desktop app.
 target("castor_core")
     set_kind("static")
-    add_deps("castor_ts_grammars", "castor_contracts", {public = true})
+    add_deps("castor_ts_grammars", "castor_contracts", "castor_json", {public = true})
     add_packages("asio", "cli11", "spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
@@ -208,7 +225,8 @@ target("castor_tests")
         "tests/cpp/test_contracts_arena.cpp",
         "tests/cpp/test_runtime_core.cpp",
         "tests/cpp/test_orchestration.cpp",
-        "tests/cpp/test_viewer_treesitter.cpp"
+        "tests/cpp/test_viewer_treesitter.cpp",
+        "tests/cpp/test_glaze_storage.cpp"
     )
 target_end()
 
@@ -277,6 +295,7 @@ target("castor")
     add_files("src/core/git/git_client.h", "src/core/git/git_client.cpp")
     add_files("src/core/storage/project_store.h", "src/core/storage/project_store.cpp")
     add_files("src/core/storage/session_store.h", "src/core/storage/session_store.cpp")
+    add_files("src/core/storage/storage_qt_codec.h", "src/core/storage/storage_qt_codec.cpp")
     add_files("src/core/storage/workspace_layout.h", "src/core/storage/workspace_layout.cpp")
     add_files("src/runtime/agent_runtime.h", "src/runtime/agent_runtime.cpp")
     add_files("src/runtime/drivers/codex_driver.h", "src/runtime/drivers/codex_driver.cpp")

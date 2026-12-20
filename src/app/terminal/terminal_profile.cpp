@@ -1,13 +1,13 @@
 #include "terminal_profile.h"
 
+#include "core/json/storage_docs.h"
+
 #include <nlohmann/json.hpp>
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -387,25 +387,26 @@ void TerminalProfile::loadOverrides()
     QFile f(overridesFilePath());
     if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject()) return;
+    const QByteArray raw = f.readAll();
+    castor::json::TerminalPrefsDoc doc;
+    if (!castor::json::decodeTerminalPrefsJson(
+            std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())), doc).ok) {
+        return;
+    }
 
-    const QJsonObject obj = doc.object();
-    if (obj.contains(QStringLiteral("fontFamily"))) {
-        const QString ff = obj.value(QStringLiteral("fontFamily")).toString().trimmed();
-        if (!ff.isEmpty()) m_data.fontFamily = resolveInstalledMonoFamily(ff);
+    const QString ff = QString::fromStdString(doc.fontFamily).trimmed();
+    if (!ff.isEmpty()) {
+        m_data.fontFamily = resolveInstalledMonoFamily(ff);
     }
-    if (obj.contains(QStringLiteral("fontSizePx"))) {
-        m_data.fontSizePx = std::clamp(obj.value(QStringLiteral("fontSizePx")).toInt(m_data.fontSizePx), 10, 28);
+    m_data.fontSizePx = std::clamp(doc.fontSizePx, 10, 28);
+    if (!doc.fontWeight.empty()) {
+        m_data.fontWeightName = normalizeWeightName(QString::fromStdString(doc.fontWeight));
     }
-    if (obj.contains(QStringLiteral("fontWeight"))) {
-        m_data.fontWeightName = normalizeWeightName(obj.value(QStringLiteral("fontWeight")).toString());
+    if (doc.cursorShape.has_value()) {
+        m_data.cursorShape = normalizeCursorShape(QString::fromStdString(*doc.cursorShape));
     }
-    if (obj.contains(QStringLiteral("cursorShape"))) {
-        m_data.cursorShape = normalizeCursorShape(obj.value(QStringLiteral("cursorShape")).toString());
-    }
-    if (obj.contains(QStringLiteral("shellCommand"))) {
-        m_data.shellCommand = obj.value(QStringLiteral("shellCommand")).toString();
+    if (doc.shellCommand.has_value()) {
+        m_data.shellCommand = QString::fromStdString(*doc.shellCommand);
     }
     m_data.source = QStringLiteral("user-override");
 }
@@ -414,18 +415,22 @@ void TerminalProfile::saveOverrides()
 {
     const QString path = overridesFilePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
-    QJsonObject obj;
-    obj.insert(QStringLiteral("version"), 1);
-    obj.insert(QStringLiteral("source"), QStringLiteral("user-override"));
-    obj.insert(QStringLiteral("shellCommand"), m_data.shellCommand);
-    obj.insert(QStringLiteral("fontFamily"), m_data.fontFamily);
-    obj.insert(QStringLiteral("fontSizePx"), m_data.fontSizePx);
-    obj.insert(QStringLiteral("fontWeight"), m_data.fontWeightName);
-    obj.insert(QStringLiteral("cursorShape"), m_data.cursorShape);
+    castor::json::TerminalPrefsDoc doc;
+    doc.version = 1;
+    doc.source = "user-override";
+    doc.shellCommand = m_data.shellCommand.toStdString();
+    doc.fontFamily = m_data.fontFamily.toStdString();
+    doc.fontSizePx = std::clamp(m_data.fontSizePx, 10, 28);
+    doc.fontWeight = m_data.fontWeightName.toStdString();
+    doc.cursorShape = m_data.cursorShape.toStdString();
 
+    const std::string payload = castor::json::encodeTerminalPrefsJson(doc, true);
+    if (payload.empty()) {
+        return;
+    }
     QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+        f.write(payload.data(), static_cast<qint64>(payload.size()));
         f.commit();
     }
 }

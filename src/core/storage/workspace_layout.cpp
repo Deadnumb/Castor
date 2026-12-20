@@ -1,19 +1,15 @@
 #include "workspace_layout.h"
 
 #include "core/storage/async_writer.h"
+#include "core/storage/storage_qt_codec.h"
 
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 
 namespace {
 
@@ -49,24 +45,12 @@ double clampCategoryScale(double v)
 
 QVariantMap makeGroup(const QString &id, const QVariantList &tabIds, const QString &activeTabId)
 {
-    return QVariantMap{
-        {QStringLiteral("type"), QStringLiteral("group")},
-        {QStringLiteral("id"), id},
-        {QStringLiteral("tabIds"), tabIds},
-        {QStringLiteral("activeTabId"), activeTabId},
-    };
+    return castor::storage::makeLayoutGroup(id, tabIds, activeTabId);
 }
 
 QVariantMap makeSplit(const QString &id, const QString &orientation, double ratio, const QVariantMap &first, const QVariantMap &second)
 {
-    return QVariantMap{
-        {QStringLiteral("type"), QStringLiteral("split")},
-        {QStringLiteral("id"), id},
-        {QStringLiteral("orientation"), orientation},
-        {QStringLiteral("ratio"), ratio},
-        {QStringLiteral("first"), first},
-        {QStringLiteral("second"), second},
-    };
+    return castor::storage::makeLayoutSplit(id, orientation, ratio, first, second);
 }
 
 QString iconForTab(const QString &kind, const QString &filePath)
@@ -160,41 +144,41 @@ void WorkspaceLayoutStore::initEmptyLayout()
 
 void WorkspaceLayoutStore::loadOrInit()
 {
-    QFile f(storagePath());
-    if (f.exists() && f.open(QIODevice::ReadOnly)) {
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        if (doc.isObject()) {
-            const QJsonObject obj = doc.object();
-            m_skin = normalizeSkin(obj.value(QStringLiteral("skin")).toString(QStringLiteral("light")));
-            m_terminalTheme = normalizeTerminalTheme(obj.value(QStringLiteral("terminalTheme")).toString(QStringLiteral("dark")));
-            m_uiFont = obj.value(QStringLiteral("uiFont")).toString().trimmed();
-            m_uiScale = clampScale(obj.value(QStringLiteral("uiScale")).toDouble(1.0));
-            const QJsonObject catObj = obj.value(QStringLiteral("categoryScales")).toObject();
-            m_terminalScale = clampCategoryScale(catObj.value(QStringLiteral("terminal")).toDouble(1.0));
-            m_chatScale = clampCategoryScale(catObj.value(QStringLiteral("chat")).toDouble(1.0));
-            m_markdownScale = clampCategoryScale(catObj.value(QStringLiteral("markdown")).toDouble(1.0));
-            m_codeScale = clampCategoryScale(catObj.value(QStringLiteral("code")).toDouble(1.0));
-            m_sidebarScale = clampCategoryScale(catObj.value(QStringLiteral("sidebar")).toDouble(1.0));
-            m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
-            m_sidebarWidth = std::clamp(obj.value(QStringLiteral("sidebarWidth")).toInt(252), 190, 420);
-            m_rightSidebarOpen = obj.value(QStringLiteral("rightSidebarOpen")).toBool(true);
-            m_rightSidebarWidth = std::clamp(obj.value(QStringLiteral("rightSidebarWidth")).toInt(272), 228, 480);
-            m_worktreesEnabled = obj.value(QStringLiteral("worktreesEnabled")).toBool(false);
+    castor::json::WorkspaceLayoutDoc doc;
+    if (castor::storage::loadWorkspaceLayoutDoc(storagePath(), doc)) {
+        m_skin = normalizeSkin(QString::fromStdString(doc.skin));
+        m_terminalTheme = normalizeTerminalTheme(QString::fromStdString(doc.terminalTheme.value_or("dark")));
+        m_uiFont = QString::fromStdString(doc.uiFont.value_or("")).trimmed();
+        m_uiScale = clampScale(doc.uiScale);
+        const castor::json::CategoryScalesDoc cat = doc.categoryScales.value_or(castor::json::CategoryScalesDoc{});
+        m_terminalScale = clampCategoryScale(cat.terminal.value_or(1.0));
+        m_chatScale = clampCategoryScale(cat.chat.value_or(1.0));
+        m_markdownScale = clampCategoryScale(cat.markdown.value_or(1.0));
+        m_codeScale = clampCategoryScale(cat.code.value_or(1.0));
+        m_sidebarScale = clampCategoryScale(cat.sidebar.value_or(1.0));
+        m_sidebarCollapsed = doc.sidebarCollapsed;
+        m_sidebarWidth = std::clamp(doc.sidebarWidth.value_or(252), 190, 420);
+        m_rightSidebarOpen = doc.rightSidebarOpen;
+        m_rightSidebarWidth = std::clamp(doc.rightSidebarWidth.value_or(272), 228, 480);
+        m_worktreesEnabled = doc.worktreesEnabled;
 
-            // Layout v2 persists the recursive tab-group split tree and flat allTabs metadata pool.
-            if (obj.value(QStringLiteral("version")).toInt() >= 2 && obj.value(QStringLiteral("rootNode")).isObject()) {
-                m_rootNode = obj.value(QStringLiteral("rootNode")).toObject().toVariantMap();
-                m_allTabs = obj.value(QStringLiteral("allTabs")).toArray().toVariantList();
-                m_nextId = qMax(20, obj.value(QStringLiteral("nextId")).toInt(20));
-                m_activeGroupId = obj.value(QStringLiteral("activeGroupId")).toString();
-                if (m_activeGroupId.isEmpty() || !hasGroup(m_rootNode, m_activeGroupId)) {
-                    m_activeGroupId = firstGroupId(m_rootNode);
-                }
-                if (m_activeGroupId.isEmpty()) {
-                    initEmptyLayout();
-                }
-                return;
+        // Layout v2 persists the recursive tab-group split tree and flat allTabs metadata pool.
+        if (doc.version >= 2 && !doc.rootNode.type.empty()) {
+            m_rootNode = castor::storage::layoutNodeToMap(doc.rootNode);
+            m_allTabs.clear();
+            m_allTabs.reserve(static_cast<qsizetype>(doc.allTabs.size()));
+            for (const auto &tab : doc.allTabs) {
+                m_allTabs.append(castor::storage::tabDocToMap(tab));
             }
+            m_nextId = qMax(20, doc.nextId.value_or(20));
+            m_activeGroupId = QString::fromStdString(doc.activeGroupId);
+            if (m_activeGroupId.isEmpty() || !hasGroup(m_rootNode, m_activeGroupId)) {
+                m_activeGroupId = firstGroupId(m_rootNode);
+            }
+            if (m_activeGroupId.isEmpty()) {
+                initEmptyLayout();
+            }
+            return;
         }
     }
     initEmptyLayout();
@@ -203,37 +187,32 @@ void WorkspaceLayoutStore::loadOrInit()
 void WorkspaceLayoutStore::saveNow()
 {
     m_saveTimer.stop();
-    const QString path = storagePath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-
-    QJsonObject obj;
-    obj.insert(QStringLiteral("version"), 2);
-    obj.insert(QStringLiteral("skin"), m_skin);
-    obj.insert(QStringLiteral("terminalTheme"), m_terminalTheme);
-    obj.insert(QStringLiteral("uiFont"), m_uiFont);
-    obj.insert(QStringLiteral("uiScale"), m_uiScale);
-    QJsonObject catObj;
-    catObj.insert(QStringLiteral("terminal"), m_terminalScale);
-    catObj.insert(QStringLiteral("chat"), m_chatScale);
-    catObj.insert(QStringLiteral("markdown"), m_markdownScale);
-    catObj.insert(QStringLiteral("code"), m_codeScale);
-    catObj.insert(QStringLiteral("sidebar"), m_sidebarScale);
-    obj.insert(QStringLiteral("categoryScales"), catObj);
-    obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
-    obj.insert(QStringLiteral("sidebarWidth"), m_sidebarWidth);
-    obj.insert(QStringLiteral("rightSidebarOpen"), m_rightSidebarOpen);
-    obj.insert(QStringLiteral("rightSidebarWidth"), m_rightSidebarWidth);
-    obj.insert(QStringLiteral("worktreesEnabled"), m_worktreesEnabled);
-    obj.insert(QStringLiteral("activeGroupId"), m_activeGroupId);
-    obj.insert(QStringLiteral("nextId"), m_nextId);
-    obj.insert(QStringLiteral("rootNode"), QJsonObject::fromVariantMap(m_rootNode));
-    obj.insert(QStringLiteral("allTabs"), QJsonArray::fromVariantList(m_allTabs));
-
-    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
-    const std::filesystem::path targetPath(path.toStdWString());
-    castor::core::sharedAsyncFileWriter().enqueue(
-        targetPath,
-        std::string_view(payload.constData(), static_cast<std::size_t>(payload.size())));
+    castor::json::WorkspaceLayoutDoc doc;
+    doc.version = 2;
+    doc.skin = m_skin.toStdString();
+    doc.terminalTheme = m_terminalTheme.toStdString();
+    doc.uiFont = m_uiFont.toStdString();
+    doc.uiScale = m_uiScale;
+    doc.categoryScales = castor::json::CategoryScalesDoc{
+        m_terminalScale,
+        m_chatScale,
+        m_markdownScale,
+        m_codeScale,
+        m_sidebarScale,
+    };
+    doc.sidebarCollapsed = m_sidebarCollapsed;
+    doc.sidebarWidth = m_sidebarWidth;
+    doc.rightSidebarOpen = m_rightSidebarOpen;
+    doc.rightSidebarWidth = m_rightSidebarWidth;
+    doc.worktreesEnabled = m_worktreesEnabled;
+    doc.activeGroupId = m_activeGroupId.toStdString();
+    doc.nextId = qMax(1, m_nextId);
+    doc.rootNode = castor::storage::layoutNodeFromMap(m_rootNode);
+    doc.allTabs.reserve(static_cast<std::size_t>(m_allTabs.size()));
+    for (const QVariant &v : m_allTabs) {
+        doc.allTabs.push_back(castor::storage::tabDocFromMap(v.toMap()));
+    }
+    castor::storage::saveWorkspaceLayoutDoc(storagePath(), doc);
 }
 
 void WorkspaceLayoutStore::setSkin(const QString &skin)
@@ -445,57 +424,27 @@ int WorkspaceLayoutStore::groupCount() const
 
 int WorkspaceLayoutStore::countGroups(const QVariantMap &node) const
 {
-    const QString type = node.value(QStringLiteral("type")).toString();
-    if (type == QLatin1String("group")) {
-        return 1;
-    }
-    if (type == QLatin1String("split")) {
-        return countGroups(node.value(QStringLiteral("first")).toMap())
-             + countGroups(node.value(QStringLiteral("second")).toMap());
-    }
-    return 0;
+    return castor::storage::countLayoutGroups(node);
 }
 
 bool WorkspaceLayoutStore::hasGroup(const QVariantMap &node, const QString &groupId) const
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        return node.value(QStringLiteral("id")).toString() == groupId;
-    }
-    return hasGroup(node.value(QStringLiteral("first")).toMap(), groupId) ||
-           hasGroup(node.value(QStringLiteral("second")).toMap(), groupId);
+    return castor::storage::layoutHasGroup(node, groupId);
 }
 
 QString WorkspaceLayoutStore::firstGroupId(const QVariantMap &node) const
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        return node.value(QStringLiteral("id")).toString();
-    }
-    const QString a = firstGroupId(node.value(QStringLiteral("first")).toMap());
-    return a.isEmpty() ? firstGroupId(node.value(QStringLiteral("second")).toMap()) : a;
+    return castor::storage::firstLayoutGroupId(node);
 }
 
 QVariantMap WorkspaceLayoutStore::findGroup(const QVariantMap &node, const QString &groupId) const
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        return (node.value(QStringLiteral("id")).toString() == groupId) ? node : QVariantMap{};
-    }
-    const QVariantMap a = findGroup(node.value(QStringLiteral("first")).toMap(), groupId);
-    return a.isEmpty() ? findGroup(node.value(QStringLiteral("second")).toMap(), groupId) : a;
+    return castor::storage::findLayoutGroup(node, groupId);
 }
 
 QString WorkspaceLayoutStore::findGroupContainingTab(const QVariantMap &node, const QString &tabId) const
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        const QVariantList ids = node.value(QStringLiteral("tabIds")).toList();
-        for (const QVariant &v : ids) {
-            if (v.toString() == tabId) {
-                return node.value(QStringLiteral("id")).toString();
-            }
-        }
-        return QString();
-    }
-    const QString a = findGroupContainingTab(node.value(QStringLiteral("first")).toMap(), tabId);
-    return a.isEmpty() ? findGroupContainingTab(node.value(QStringLiteral("second")).toMap(), tabId) : a;
+    return castor::storage::findLayoutGroupContainingTab(node, tabId);
 }
 
 QVariantMap WorkspaceLayoutStore::tabInfo(const QString &tabId) const
@@ -524,88 +473,17 @@ bool WorkspaceLayoutStore::isTabActiveInItsGroup(const QString &tabId) const
 
 QVariantMap WorkspaceLayoutStore::addTabToGroupRec(const QVariantMap &node, const QString &groupId, const QString &tabId, bool &added)
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
-        QVariantMap copy = node;
-        QVariantList ids = copy.value(QStringLiteral("tabIds")).toList();
-        if (!ids.contains(tabId)) {
-            ids.append(tabId);
-        }
-        copy.insert(QStringLiteral("tabIds"), ids);
-        copy.insert(QStringLiteral("activeTabId"), tabId);
-        added = true;
-        return copy;
-    }
-    QVariantMap copy = node;
-    copy.insert(QStringLiteral("first"), addTabToGroupRec(node.value(QStringLiteral("first")).toMap(), groupId, tabId, added));
-    if (!added) {
-        copy.insert(QStringLiteral("second"), addTabToGroupRec(node.value(QStringLiteral("second")).toMap(), groupId, tabId, added));
-    }
-    return copy;
+    return castor::storage::addTabToLayoutGroup(node, groupId, tabId, added);
 }
 
 QVariantMap WorkspaceLayoutStore::setGroupActiveTabRec(const QVariantMap &node, const QString &groupId, const QString &tabId)
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
-        QVariantMap copy = node;
-        copy.insert(QStringLiteral("activeTabId"), tabId);
-        return copy;
-    }
-    QVariantMap copy = node;
-    copy.insert(QStringLiteral("first"), setGroupActiveTabRec(node.value(QStringLiteral("first")).toMap(), groupId, tabId));
-    copy.insert(QStringLiteral("second"), setGroupActiveTabRec(node.value(QStringLiteral("second")).toMap(), groupId, tabId));
-    return copy;
+    return castor::storage::setLayoutGroupActiveTab(node, groupId, tabId);
 }
 
 QVariantMap WorkspaceLayoutStore::removeTabFromTreeRec(const QVariantMap &node, const QString &tabId, bool collapseEmpty, bool &removed)
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        QVariantList ids = node.value(QStringLiteral("tabIds")).toList();
-        int idx = -1;
-        for (int i = 0; i < ids.size(); ++i) {
-            if (ids[i].toString() == tabId) {
-                idx = i;
-                break;
-            }
-        }
-        if (idx < 0) return node;
-
-        removed = true;
-        ids.removeAt(idx);
-        if (ids.isEmpty() && collapseEmpty) {
-            return QVariantMap{};
-        }
-
-        QVariantMap copy = node;
-        copy.insert(QStringLiteral("tabIds"), ids);
-        if (copy.value(QStringLiteral("activeTabId")).toString() == tabId) {
-            const QString nextActive = ids.isEmpty() ? QString() : ids[qMax(0, idx - 1)].toString();
-            copy.insert(QStringLiteral("activeTabId"), nextActive);
-        }
-        return copy;
-    }
-
-    bool remA = false;
-    const QVariantMap a = removeTabFromTreeRec(node.value(QStringLiteral("first")).toMap(), tabId, collapseEmpty, remA);
-    if (remA) {
-        removed = true;
-        if (a.isEmpty()) return node.value(QStringLiteral("second")).toMap();
-        QVariantMap copy = node;
-        copy.insert(QStringLiteral("first"), a);
-        return copy;
-    }
-
-    bool remB = false;
-    const QVariantMap b = removeTabFromTreeRec(node.value(QStringLiteral("second")).toMap(), tabId, collapseEmpty, remB);
-    if (remB) {
-        removed = true;
-        if (b.isEmpty()) return node.value(QStringLiteral("first")).toMap();
-        QVariantMap copy = node;
-        copy.insert(QStringLiteral("second"), b);
-        return copy;
-    }
-    return node;
+    return castor::storage::removeTabFromLayoutTree(node, tabId, collapseEmpty, removed);
 }
 
 QVariantMap WorkspaceLayoutStore::wrapGroupInSplitRec(const QVariantMap &node,
@@ -615,36 +493,12 @@ QVariantMap WorkspaceLayoutStore::wrapGroupInSplitRec(const QVariantMap &node,
                                                       const QVariantMap &newGroup,
                                                       bool &wrapped)
 {
-    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
-        if (node.value(QStringLiteral("id")).toString() != targetGroupId) return node;
-        wrapped = true;
-        const QString splitId = QStringLiteral("spl-%1").arg(++m_nextId);
-        return placeFirst
-            ? makeSplit(splitId, orientation, 0.5, newGroup, node)
-            : makeSplit(splitId, orientation, 0.5, node, newGroup);
-    }
-
-    QVariantMap copy = node;
-    copy.insert(QStringLiteral("first"),
-                wrapGroupInSplitRec(node.value(QStringLiteral("first")).toMap(), targetGroupId, orientation, placeFirst, newGroup, wrapped));
-    if (!wrapped) {
-        copy.insert(QStringLiteral("second"),
-                    wrapGroupInSplitRec(node.value(QStringLiteral("second")).toMap(), targetGroupId, orientation, placeFirst, newGroup, wrapped));
-    }
-    return copy;
+    return castor::storage::wrapLayoutGroupInSplit(node, targetGroupId, orientation, placeFirst, newGroup, m_nextId, wrapped);
 }
 
 QVariantMap WorkspaceLayoutStore::updateSplitRatioRec(const QVariantMap &node, const QString &splitId, double ratio)
 {
-    if (node.value(QStringLiteral("type")).toString() != QLatin1String("split")) return node;
-    QVariantMap copy = node;
-    if (copy.value(QStringLiteral("id")).toString() == splitId) {
-        copy.insert(QStringLiteral("ratio"), std::clamp(ratio, 0.15, 0.85));
-        return copy;
-    }
-    copy.insert(QStringLiteral("first"), updateSplitRatioRec(node.value(QStringLiteral("first")).toMap(), splitId, ratio));
-    copy.insert(QStringLiteral("second"), updateSplitRatioRec(node.value(QStringLiteral("second")).toMap(), splitId, ratio));
-    return copy;
+    return castor::storage::updateLayoutSplitRatio(node, splitId, ratio);
 }
 
 QString WorkspaceLayoutStore::openTab(const QString &kind,

@@ -1,11 +1,11 @@
 #include "session_store.h"
 
+#include "core/json/storage_docs.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QStandardPaths>
 #include <QStringList>
 
@@ -36,12 +36,44 @@ QString defaultKindForRole(const QString &role)
     return QStringLiteral("session.event");
 }
 
-void insertOptionalString(QJsonObject &dst, const QVariantMap &src, const QString &key)
+std::optional<std::string> optionalNonEmptyString(const QVariantMap &src, const QString &key)
 {
     const QString val = src.value(key).toString();
-    if (!val.isEmpty()) {
-        dst.insert(key, val);
+    if (val.isEmpty()) {
+        return std::nullopt;
     }
+    return val.toStdString();
+}
+
+QVariantMap sessionEventDocToMap(const castor::json::SessionEventDoc &doc)
+{
+    QVariantMap map{
+        {QStringLiteral("version"), doc.version},
+        {QStringLiteral("sessionId"), QString::fromStdString(doc.sessionId)},
+        {QStringLiteral("seq"), static_cast<qlonglong>(doc.seq)},
+        {QStringLiteral("ts"), QString::fromStdString(doc.ts)},
+        {QStringLiteral("kind"), QString::fromStdString(doc.kind)},
+    };
+    auto putOpt = [&map](const QString &key, const std::optional<std::string> &val) {
+        if (val.has_value()) {
+            map.insert(key, QString::fromStdString(*val));
+        }
+    };
+    putOpt(QStringLiteral("role"), doc.role);
+    putOpt(QStringLiteral("text"), doc.text);
+    putOpt(QStringLiteral("projectPath"), doc.projectPath);
+    putOpt(QStringLiteral("provider"), doc.provider);
+    putOpt(QStringLiteral("threadId"), doc.threadId);
+    putOpt(QStringLiteral("codeTitle"), doc.codeTitle);
+    putOpt(QStringLiteral("codeBody"), doc.codeBody);
+    putOpt(QStringLiteral("toolName"), doc.toolName);
+    putOpt(QStringLiteral("traceIcon"), doc.traceIcon);
+    putOpt(QStringLiteral("traceText"), doc.traceText);
+    putOpt(QStringLiteral("traceMs"), doc.traceMs);
+    if (doc.durationMs.has_value()) {
+        map.insert(QStringLiteral("durationMs"), static_cast<qlonglong>(*doc.durationMs));
+    }
+    return map;
 }
 
 } // namespace
@@ -89,36 +121,31 @@ SessionTranscript SessionStore::loadTranscript(const QString &sessionId) const
         const QByteArray line = f.readLine().trimmed();
         if (line.isEmpty()) continue;
 
-        QJsonParseError parseErr{};
-        const QJsonDocument doc = QJsonDocument::fromJson(line, &parseErr);
-        if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+        castor::json::SessionEventDoc doc;
+        const auto decoded = castor::json::decodeSessionEventJson(
+            std::string_view(line.constData(), static_cast<std::size_t>(line.size())), doc);
+        if (!decoded.ok) {
             continue;
         }
 
-        QVariantMap map = doc.object().toVariantMap();
-        const qint64 recordSeq = map.value(QStringLiteral("seq")).toLongLong();
+        QVariantMap map = sessionEventDocToMap(doc);
+        const qint64 recordSeq = static_cast<qint64>(doc.seq);
         seq = (recordSeq > seq) ? recordSeq : (seq + 1);
 
-        const QString tid = map.value(QStringLiteral("threadId")).toString();
-        if (!tid.isEmpty()) {
-            transcript.threadId = tid;
+        if (doc.threadId.has_value() && !doc.threadId->empty()) {
+            transcript.threadId = QString::fromStdString(*doc.threadId);
         }
-        const QString prov = map.value(QStringLiteral("provider")).toString();
-        if (!prov.isEmpty()) {
-            transcript.provider = prov;
+        if (doc.provider.has_value() && !doc.provider->empty()) {
+            transcript.provider = QString::fromStdString(*doc.provider);
         }
 
-        if (!map.contains(QStringLiteral("traceMs")) && map.contains(QStringLiteral("durationMs"))) {
-            const qint64 dur = map.value(QStringLiteral("durationMs")).toLongLong();
-            if (dur >= 0) {
-                map.insert(QStringLiteral("traceMs"), QStringLiteral("%1 ms").arg(dur));
-            }
+        if (!doc.traceMs.has_value() && doc.durationMs.has_value() && *doc.durationMs >= 0) {
+            map.insert(QStringLiteral("traceMs"), QStringLiteral("%1 ms").arg(*doc.durationMs));
         }
 
         transcript.events.append(map);
 
-        const QString role = map.value(QStringLiteral("role")).toString();
-        if (role == QLatin1String("user") || role == QLatin1String("assistant")) {
+        if (doc.role.has_value() && (*doc.role == "user" || *doc.role == "assistant")) {
             transcript.messages.append(map);
         }
     }
@@ -154,40 +181,39 @@ bool SessionStore::appendEvent(const QString &sessionId, const QVariantMap &even
 
     // Build the persisted record strictly from the schema-allowed properties in
     // schema/session-event.schema.json so additionalProperties: false always holds.
-    QJsonObject obj;
-    obj.insert(QStringLiteral("version"), kCanonicalSchemaVersion);
-    obj.insert(QStringLiteral("sessionId"), safeId);
-    obj.insert(QStringLiteral("seq"), nextSequenceLocked(safeId));
-    obj.insert(QStringLiteral("ts"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-    obj.insert(QStringLiteral("kind"), kind);
-    obj.insert(QStringLiteral("role"), role);
-    obj.insert(QStringLiteral("text"), event.value(QStringLiteral("text")).toString());
-
-    static const QStringList kOptionalStringKeys = {
-        QStringLiteral("projectPath"),
-        QStringLiteral("provider"),
-        QStringLiteral("threadId"),
-        QStringLiteral("codeTitle"),
-        QStringLiteral("codeBody"),
-        QStringLiteral("toolName"),
-        QStringLiteral("traceIcon"),
-        QStringLiteral("traceText"),
-        QStringLiteral("traceMs"),
-    };
-    for (const QString &key : kOptionalStringKeys) {
-        insertOptionalString(obj, event, key);
-    }
+    castor::json::SessionEventDoc doc;
+    doc.version = kCanonicalSchemaVersion;
+    doc.sessionId = safeId.toStdString();
+    doc.seq = static_cast<std::int64_t>(nextSequenceLocked(safeId));
+    doc.ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString();
+    doc.kind = kind.toStdString();
+    doc.role = role.toStdString();
+    doc.text = event.value(QStringLiteral("text")).toString().toStdString();
+    doc.projectPath = optionalNonEmptyString(event, QStringLiteral("projectPath"));
+    doc.provider = optionalNonEmptyString(event, QStringLiteral("provider"));
+    doc.threadId = optionalNonEmptyString(event, QStringLiteral("threadId"));
+    doc.codeTitle = optionalNonEmptyString(event, QStringLiteral("codeTitle"));
+    doc.codeBody = optionalNonEmptyString(event, QStringLiteral("codeBody"));
+    doc.toolName = optionalNonEmptyString(event, QStringLiteral("toolName"));
+    doc.traceIcon = optionalNonEmptyString(event, QStringLiteral("traceIcon"));
+    doc.traceText = optionalNonEmptyString(event, QStringLiteral("traceText"));
+    doc.traceMs = optionalNonEmptyString(event, QStringLiteral("traceMs"));
 
     if (event.contains(QStringLiteral("durationMs"))) {
         bool ok = false;
         const qint64 dur = event.value(QStringLiteral("durationMs")).toLongLong(&ok);
         if (ok && dur >= 0) {
-            obj.insert(QStringLiteral("durationMs"), dur);
+            doc.durationMs = static_cast<std::int64_t>(dur);
         }
     }
 
-    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Compact) + '\n';
-    return f.write(payload) == payload.size();
+    std::string payload = castor::json::encodeSessionEventJson(doc, false);
+    if (payload.empty()) {
+        return false;
+    }
+    payload.push_back('\n');
+    return f.write(payload.data(), static_cast<qint64>(payload.size()))
+        == static_cast<qint64>(payload.size());
 }
 
 qint64 SessionStore::nextSequenceLocked(const QString &safeId)
@@ -214,9 +240,12 @@ qint64 SessionStore::scanHighestSequenceLocked(const QString &safeId) const
     while (!f.atEnd()) {
         const QByteArray line = f.readLine().trimmed();
         if (line.isEmpty()) continue;
-        const QJsonDocument doc = QJsonDocument::fromJson(line);
-        if (!doc.isObject()) continue;
-        const qint64 recordSeq = doc.object().value(QStringLiteral("seq")).toVariant().toLongLong();
+        castor::json::SessionEventDoc doc;
+        if (!castor::json::decodeSessionEventJson(
+                std::string_view(line.constData(), static_cast<std::size_t>(line.size())), doc).ok) {
+            continue;
+        }
+        const qint64 recordSeq = static_cast<qint64>(doc.seq);
         seq = (recordSeq > seq) ? recordSeq : (seq + 1);
     }
     return seq;

@@ -187,7 +187,6 @@ FILE_SIZE_RATCHET: dict[str, int] = {
     "resources/qml/panels/Sidebar.qml": 820,
     "src/app/terminal/terminal_buffer.cpp": 973,
     "src/app/terminal/terminal_item.cpp": 920,
-    "src/core/storage/workspace_layout.cpp": 909,
     "src/runtime/drivers/codex_driver.cpp": 843,
 }
 
