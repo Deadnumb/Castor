@@ -1,5 +1,6 @@
 #include "platform/process/child_process.h"
 #include "runtime/drivers/codex_driver.h"
+#include "runtime/drivers/codex_protocol.h"
 
 #include <nlohmann/json.hpp>
 
@@ -217,6 +218,180 @@ int testCodexResumeFallbackAndItemCompletedText()
     return 0;
 }
 
+int testCodexFiveBucketClassification()
+{
+    using castor::codex::CodexEventBucket;
+    using castor::codex::classifyCodexNotification;
+
+    // StreamIntoItem
+    CODEX_CHECK(classifyCodexNotification("item/agentMessage/delta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/reasoning/summaryTextDelta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/reasoning/summaryPartAdded") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/reasoning/textDelta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/plan/delta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/commandExecution/outputDelta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/fileChange/outputDelta") == CodexEventBucket::StreamIntoItem);
+    CODEX_CHECK(classifyCodexNotification("item/fileChange/patchUpdated") == CodexEventBucket::StreamIntoItem);
+
+    // TimelineSubstantive
+    CODEX_CHECK(classifyCodexNotification("item/started") == CodexEventBucket::TimelineSubstantive);
+    CODEX_CHECK(classifyCodexNotification("item/completed") == CodexEventBucket::TimelineSubstantive);
+    CODEX_CHECK(classifyCodexNotification("turn/plan/updated") == CodexEventBucket::TimelineSubstantive);
+    CODEX_CHECK(classifyCodexNotification("thread/compacted") == CodexEventBucket::TimelineSubstantive);
+    CODEX_CHECK(classifyCodexNotification("model/rerouted") == CodexEventBucket::TimelineSubstantive);
+
+    // StatusChrome
+    CODEX_CHECK(classifyCodexNotification("thread/tokenUsage/updated") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("thread/name/updated") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("turn/started") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("turn/completed") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("item/mcpToolCall/progress") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("item/autoApprovalReview/started") == CodexEventBucket::StatusChrome);
+    CODEX_CHECK(classifyCodexNotification("modelProvider/authRecoveryStarted") == CodexEventBucket::StatusChrome);
+
+    // ErrorSurface
+    CODEX_CHECK(classifyCodexNotification("error") == CodexEventBucket::ErrorSurface);
+    CODEX_CHECK(classifyCodexNotification("warning") == CodexEventBucket::ErrorSurface);
+    CODEX_CHECK(classifyCodexNotification("guardianWarning") == CodexEventBucket::ErrorSurface);
+    CODEX_CHECK(classifyCodexNotification("configWarning") == CodexEventBucket::ErrorSurface);
+    CODEX_CHECK(classifyCodexNotification("deprecationNotice") == CodexEventBucket::ErrorSurface);
+    CODEX_CHECK(classifyCodexNotification("windows/worldWritableWarning") == CodexEventBucket::ErrorSurface);
+
+    // SuppressedBenign (including prefix and unknown fallback)
+    CODEX_CHECK(classifyCodexNotification("fs/changed") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("hook/started") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("hook/completed") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("account/rateLimits/updated") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("rawResponse/completed") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("rawResponseItem/completed") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("turn/moderationMetadata") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("serverRequest/resolved") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("fuzzyFileSearch/sessionUpdated") == CodexEventBucket::SuppressedBenign);
+    CODEX_CHECK(classifyCodexNotification("vendor/unknownHeartbeat") == CodexEventBucket::SuppressedBenign);
+    return 0;
+}
+
+int testCodexReasoningNoticesCompactionRerouteAndTokenUsage()
+{
+    std::vector<nlohmann::json> sent;
+    CodexDriver driver([&](std::string_view line) {
+        auto doc = nlohmann::json::parse(line, nullptr, false);
+        if (!doc.is_object()) return false;
+        sent.push_back(std::move(doc));
+        return true;
+    });
+
+    std::string reasoning;
+    std::vector<CodexDriver::NoticeEvent> notices;
+    std::vector<CodexDriver::ToolCallEvent> tools;
+    std::vector<std::string> traces;
+    std::int64_t gotIn = 0, gotOut = 0, gotCached = 0, gotReason = 0, gotTotal = 0, gotWin = 0;
+
+    driver.onReasoningDelta = [&](const std::string &d) { reasoning += d; };
+    driver.onNoticeEmitted = [&](const CodexDriver::NoticeEvent &ev) { notices.push_back(ev); };
+    driver.onToolCallUpdated = [&](const CodexDriver::ToolCallEvent &ev) { tools.push_back(ev); };
+    driver.onTraceUpdated = [&](const std::string &, const std::string &t, const std::string &) {
+        traces.push_back(t);
+    };
+    driver.onTokenUsageUpdated = [&](std::int64_t inTok, std::int64_t outTok, std::int64_t cachedTok,
+                                     std::int64_t reasonTok, std::int64_t totalTok, std::int64_t win) {
+        gotIn = inTok; gotOut = outTok; gotCached = cachedTok;
+        gotReason = reasonTok; gotTotal = totalTok; gotWin = win;
+    };
+
+    driver.sendPrompt(".", "", "Inspect five-bucket routing");
+    const int initId = sent.back()["id"].get<int>();
+    driver.feedOutputForTesting(
+        nlohmann::json{{"id", initId}, {"result", nlohmann::json::object()}}.dump() + "\n");
+    const int threadReqId = sent.back()["id"].get<int>();
+    driver.feedOutputForTesting(
+        nlohmann::json{{"id", threadReqId}, {"result", {{"thread", {{"id", "thr-v2"}}}, {"model", "gpt-5"}}}}.dump() + "\n");
+    const int turnReqId = sent.back()["id"].get<int>();
+
+    std::string stream;
+    stream += nlohmann::json{{"id", turnReqId}, {"result", {{"turn", {{"id", "turn-v2"}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "turn/started"}, {"params", {{"turn", {{"id", "turn-v2"}}}}}}.dump() + "\n";
+
+    // Benign heartbeats must be suppressed completely.
+    const std::size_t tracesBeforeBenign = traces.size();
+    stream += nlohmann::json{{"method", "fs/changed"}, {"params", {{"paths", {"a.cpp"}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "hook/started"}, {"params", nlohmann::json::object()}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "account/rateLimits/updated"}, {"params", nlohmann::json::object()}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "fuzzyFileSearch/sessionUpdated"}, {"params", nlohmann::json::object()}}.dump() + "\n";
+
+    // Streamed reasoning with summaryPartAdded separator + completed duplicate (must NOT duplicate).
+    stream += nlohmann::json{{"method", "item/reasoning/summaryTextDelta"},
+                             {"params", {{"turnId", "turn-v2"}, {"itemId", "r-stream"}, {"delta", "Part 1"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/reasoning/summaryPartAdded"},
+                             {"params", {{"turnId", "turn-v2"}, {"itemId", "r-stream"}, {"summaryIndex", 1}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/reasoning/summaryTextDelta"},
+                             {"params", {{"turnId", "turn-v2"}, {"itemId", "r-stream"}, {"delta", "Part 2"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/completed"},
+                             {"params", {{"turnId", "turn-v2"},
+                                         {"item", {{"id", "r-stream"}, {"type", "reasoning"},
+                                                   {"summary", {"Part 1", "Part 2"}}, {"content", nlohmann::json::array()}}}}}}.dump() + "\n";
+
+    // Completed-only reasoning with official V2 string[] content and summary[].
+    stream += nlohmann::json{{"method", "item/completed"},
+                             {"params", {{"turnId", "turn-v2"},
+                                         {"item", {{"id", "r-final"}, {"type", "reasoning"},
+                                                   {"summary", nlohmann::json::array({"Check schema"})},
+                                                   {"content", nlohmann::json::array({"Verify string[] parsing"})}}}}}}.dump() + "\n";
+
+    // Warnings, retryable error, fatal error, compaction, model reroute.
+    stream += nlohmann::json{{"method", "warning"}, {"params", {{"message", "Slow upstream"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "configWarning"},
+                             {"params", {{"summary", "Deprecated key"}, {"details", "Use model_v2"}, {"path", "config.toml"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "error"},
+                             {"params", {{"turnId", "turn-v2"}, {"willRetry", true}, {"error", {{"message", "Transient 429"}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "error"},
+                             {"params", {{"turnId", "turn-v2"}, {"willRetry", false}, {"error", {{"message", "Auth revoked"}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "thread/compacted"}, {"params", {{"turnId", "turn-v2"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/completed"},
+                             {"params", {{"turnId", "turn-v2"}, {"item", {{"id", "cmp-1"}, {"type", "contextCompaction"}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "model/rerouted"},
+                             {"params", {{"turnId", "turn-v2"}, {"fromModel", "gpt-5"}, {"toModel", "gpt-5-mini"}}}}.dump() + "\n";
+
+    // Token usage update (must prefer `last` breakdown over cumulative `total`).
+    stream += nlohmann::json{{"method", "thread/tokenUsage/updated"},
+                             {"params", {{"turnId", "turn-v2"},
+                                         {"tokenUsage", {
+                                             {"last", {{"inputTokens", 1200}, {"outputTokens", 300},
+                                                       {"cachedInputTokens", 400}, {"reasoningOutputTokens", 150},
+                                                       {"totalTokens", 1500}}},
+                                             {"total", {{"inputTokens", 9000}, {"outputTokens", 2000}, {"totalTokens", 11000}}},
+                                             {"modelContextWindow", 128000}}}}}}.dump() + "\n";
+
+    // Timeline plan update.
+    stream += nlohmann::json{{"method", "turn/plan/updated"},
+                             {"params", {{"turnId", "turn-v2"}, {"explanation", "Plan"},
+                                         {"plan", nlohmann::json::array({{{"step", "Parse"}, {"status", "completed"}}})}}}}.dump() + "\n";
+
+    driver.feedOutputForTesting(stream);
+
+    CODEX_CHECK(traces.size() >= tracesBeforeBenign);
+    CODEX_CHECK(reasoning.find("Part 1\n\nPart 2") != std::string::npos);
+    CODEX_CHECK(reasoning.find("Check schema\n\nVerify string[] parsing") != std::string::npos);
+    // Streamed reasoning item must not be duplicated on item/completed.
+    CODEX_CHECK(reasoning.find("Part 1\nPart 2") == std::string::npos);
+
+    CODEX_CHECK(notices.size() == 7);
+    CODEX_CHECK(notices[0].severity == "warning" && notices[0].text == "Slow upstream");
+    CODEX_CHECK(notices[1].severity == "warning" && notices[1].text.find("Deprecated key") != std::string::npos
+                && notices[1].text.find("config.toml") != std::string::npos);
+    CODEX_CHECK(notices[2].severity == "warning" && notices[2].willRetry && notices[2].text == "Transient 429");
+    CODEX_CHECK(notices[3].severity == "error" && !notices[3].willRetry && notices[3].text == "Auth revoked");
+    CODEX_CHECK(notices[4].severity == "info" && notices[4].text == "上下文已压缩");
+    CODEX_CHECK(notices[5].severity == "info" && notices[5].text == "上下文已压缩");
+    CODEX_CHECK(notices[6].severity == "info" && notices[6].text == "模型已切换: gpt-5 -> gpt-5-mini");
+    CODEX_CHECK(driver.reportedModel() == "gpt-5-mini");
+
+    CODEX_CHECK(gotIn == 1200 && gotOut == 300 && gotCached == 400 && gotReason == 150);
+    CODEX_CHECK(gotTotal == 1500 && gotWin == 128000);
+    CODEX_CHECK(!tools.empty() && tools.back().kind == "plan" && tools.back().output.find("[x] Parse") != std::string::npos);
+    return 0;
+}
+
 int testChildProcessPipeRoundTrip()
 {
     castor::platform::ChildProcess proc;
@@ -273,7 +448,9 @@ int runCodexDriverTests()
     if (testCodexHandshakeCoalescingAndReverseDecline() != 0) return 1;
     if (testCodexInterruptAndDeferredCancellation() != 0) return 1;
     if (testCodexResumeFallbackAndItemCompletedText() != 0) return 1;
+    if (testCodexFiveBucketClassification() != 0) return 1;
+    if (testCodexReasoningNoticesCompactionRerouteAndTokenUsage() != 0) return 1;
     if (testChildProcessPipeRoundTrip() != 0) return 1;
-    std::fprintf(stdout, "PASS test_codex_driver (handshake + coalescing + reverse decline + interrupt + resume fallback + child_process pipes)\n");
+    std::fprintf(stdout, "PASS test_codex_driver (handshake + coalescing + reverse decline + interrupt + resume fallback + 5-bucket + reasoning + notices + tokenUsage + child_process pipes)\n");
     return 0;
 }

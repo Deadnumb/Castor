@@ -12,6 +12,9 @@ Item {
     required property string text
     required property string traceText
     required property string traceDuration
+    required property string reasoningText
+    required property bool hasReasoning
+    required property var notices
     required property var toolCalls
     required property var committedModel
     required property var tailBlocks
@@ -21,7 +24,8 @@ Item {
     property int maxMeasure: Math.round(780 * Theme.uiScale)
 
     readonly property bool isUser: role === "user"
-    readonly property bool hasTrace: Boolean(traceText && traceText.length > 0)
+    readonly property bool hasRealReasoning: Boolean(hasReasoning && reasoningText && reasoningText.length > 0)
+    readonly property bool hasNotices: Boolean(notices && notices.length > 0)
     readonly property bool hasTools: Boolean(toolCalls && toolCalls.length > 0)
     readonly property bool hasCommitted: Boolean(committedModel && committedModel.count > 0)
     readonly property bool hasTail: Boolean(tailBlocks && tailBlocks.length > 0)
@@ -44,9 +48,9 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Math.round(8 * Theme.uiScale)
 
-        // Quiet collapsible reasoning disclosure (shimmer while active, clean seconds duration)
+        // Quiet collapsible reasoning disclosure (shimmer while active; hidden once finished if no real reasoning exists)
         ColumnLayout {
-            visible: !rowRoot.isUser && (rowRoot.hasTrace || rowRoot.streaming)
+            visible: !rowRoot.isUser && (rowRoot.hasRealReasoning || rowRoot.streaming)
             Layout.fillWidth: true
             spacing: Math.round(4 * Theme.uiScale)
 
@@ -57,7 +61,7 @@ Item {
                 implicitWidth: reasonHeaderRow.implicitWidth + Math.round(12 * Theme.uiScale)
                 implicitHeight: Math.round(24 * Theme.uiScale)
                 radius: Theme.radiusControl
-                color: reasonMa.containsMouse ? Theme.sidebarHover : "transparent"
+                color: (rowRoot.hasRealReasoning && reasonMa.containsMouse) ? Theme.sidebarHover : "transparent"
 
                 Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
@@ -93,7 +97,7 @@ Item {
                     }
 
                     VectorIcon {
-                        visible: rowRoot.hasTrace
+                        visible: rowRoot.hasRealReasoning
                         Layout.preferredWidth: Math.round(11 * Theme.uiScale)
                         Layout.preferredHeight: Math.round(11 * Theme.uiScale)
                         name: rowRoot.traceExpanded ? "chevronDown" : "chevronRight"
@@ -104,15 +108,15 @@ Item {
                 MouseArea {
                     id: reasonMa
                     anchors.fill: parent
-                    enabled: rowRoot.hasTrace
+                    enabled: rowRoot.hasRealReasoning
                     hoverEnabled: true
-                    cursorShape: rowRoot.hasTrace ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    cursorShape: rowRoot.hasRealReasoning ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: rowRoot.traceExpanded = !rowRoot.traceExpanded
                 }
             }
 
             TextEdit {
-                visible: rowRoot.traceExpanded && rowRoot.hasTrace
+                visible: rowRoot.traceExpanded && rowRoot.hasRealReasoning
                 Layout.fillWidth: true
                 Layout.leftMargin: Math.round(24 * Theme.uiScale)
                 Layout.rightMargin: Math.round(8 * Theme.uiScale)
@@ -120,13 +124,85 @@ Item {
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
-                text: rowRoot.traceText || ""
+                text: rowRoot.reasoningText || ""
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.fontXs
                 color: Theme.textReasoning
                 selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.textPrimary
                 renderType: Text.NativeRendering
+            }
+        }
+
+        // Restrained warning/error/info notice pills (compaction, model reroute, retries, config warnings)
+        ColumnLayout {
+            visible: !rowRoot.isUser && rowRoot.hasNotices
+            Layout.fillWidth: true
+            spacing: Math.round(4 * Theme.uiScale)
+
+            Repeater {
+                model: rowRoot.notices || []
+                delegate: Rectangle {
+                    id: noticeCard
+                    required property var modelData
+                    required property int index
+                    readonly property string severity: (modelData && modelData.severity) ? String(modelData.severity) : "info"
+                    readonly property bool isError: severity === "error"
+                    readonly property bool isWarning: severity === "warning"
+                    readonly property bool willRetry: Boolean(modelData && modelData.willRetry)
+                    readonly property color accentColor: isError
+                        ? Theme.calloutDangerAccent
+                        : (isWarning ? Theme.calloutWarningAccent : Theme.calloutNoteAccent)
+
+                    objectName: "chat_notice_" + rowRoot.index + "_" + index
+                    Layout.fillWidth: true
+                    implicitHeight: noticeText.implicitHeight + Math.round(12 * Theme.uiScale)
+                    radius: Theme.radiusControl
+                    color: (isError || isWarning) ? Theme.calloutBg : Theme.centerSubtleBg
+                    border.width: 1
+                    border.color: (isError || isWarning) ? Theme.border : Theme.borderSoft
+
+                    Rectangle {
+                        width: 2
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.margins: Math.round(4 * Theme.uiScale)
+                        radius: 1
+                        color: noticeCard.accentColor
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                        anchors.rightMargin: Math.round(10 * Theme.uiScale)
+                        spacing: Math.round(6 * Theme.uiScale)
+
+                        Text {
+                            id: noticeText
+                            Layout.fillWidth: true
+                            text: (noticeCard.modelData && noticeCard.modelData.text)
+                                ? String(noticeCard.modelData.text)
+                                : ""
+                            wrapMode: Text.Wrap
+                            font.family: Theme.uiFont
+                            font.pixelSize: Theme.fontXs
+                            color: noticeCard.isError
+                                ? Theme.calloutDangerAccent
+                                : (noticeCard.isWarning ? Theme.textPrimary : Theme.textMuted)
+                            renderType: Text.NativeRendering
+                        }
+
+                        Text {
+                            visible: noticeCard.willRetry
+                            text: "重试中"
+                            font.family: Theme.uiFont
+                            font.pixelSize: Theme.fontXs
+                            color: Theme.calloutWarningAccent
+                            renderType: Text.NativeRendering
+                        }
+                    }
+                }
             }
         }
 
@@ -197,7 +273,7 @@ Item {
 
         // Minimal assistant footer (Copy + clean seconds duration)
         RowLayout {
-            visible: !rowRoot.isUser && !rowRoot.streaming && (rowRoot.hasBody || rowRoot.hasTools)
+            visible: !rowRoot.isUser && !rowRoot.streaming && (rowRoot.hasBody || rowRoot.hasTools || rowRoot.hasNotices)
             Layout.fillWidth: true
             spacing: Math.round(8 * Theme.uiScale)
 

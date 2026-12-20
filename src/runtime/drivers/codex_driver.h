@@ -30,7 +30,7 @@ public:
 
     struct ToolCallEvent {
         std::string id;
-        std::string kind;   // "command" | "file" | "mcp" | "search" | "tool"
+        std::string kind;   // "command" | "file" | "mcp" | "search" | "plan" | "agent" | "sleep" | "tool"
         std::string title;
         std::string detail;
         std::string output;
@@ -39,6 +39,12 @@ public:
         std::string durationText;
         int exitCode = 0;
         bool hasExitCode = false;
+    };
+
+    struct NoticeEvent {
+        std::string severity; // "info" | "warning" | "error"
+        std::string text;
+        bool willRetry = false;
     };
 
     CodexDriver();
@@ -59,6 +65,14 @@ public:
     std::function<void(const ToolCallEvent &event)> onToolCallUpdated;
     std::function<void(const std::string &finalStatus, const std::string &errorDetail)>
         onTurnCompleted;
+    std::function<void(const NoticeEvent &event)> onNoticeEmitted;
+    std::function<void(std::int64_t inputTokens,
+                       std::int64_t outputTokens,
+                       std::int64_t cachedInputTokens,
+                       std::int64_t reasoningOutputTokens,
+                       std::int64_t totalTokens,
+                       std::int64_t modelContextWindow)>
+        onTokenUsageUpdated;
     std::function<void(const std::string &message)> onErrorOccurred;
     std::function<void()> onProcessStopped;
 
@@ -91,6 +105,10 @@ private:
     bool isRunningLocked() const noexcept;
     std::string elapsedMsLocked() const;
     void queueTraceLocked(OutboundBatch &batch, std::string icon, std::string text);
+    void queueNoticeLocked(OutboundBatch &batch,
+                           std::string severity,
+                           std::string text,
+                           bool willRetry = false);
     void queueErrorLocked(OutboundBatch &batch, std::string message);
     void flushOutbound(OutboundBatch &batch);
 
@@ -140,7 +158,10 @@ private:
     bool m_interruptPending = false;
     bool m_turnExpected = false;
     bool m_turnReceivedDelta = false;
+    bool m_turnReceivedReasoningDelta = false;
     bool m_pendingThreadOpen = false;
+    std::unordered_set<std::string> m_streamedReasoningItems;
+    std::unordered_set<std::string> m_reasoningItemsWithOutput;
     std::uint64_t m_turnEpoch = 0;
     std::deque<std::uint64_t> m_unidentifiedTurnEpochs;
     std::string m_workingDir;

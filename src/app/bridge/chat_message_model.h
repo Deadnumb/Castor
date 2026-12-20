@@ -59,6 +59,9 @@ public:
         TraceIconRole,
         TraceTextRole,
         TraceDurationRole,
+        ReasoningTextRole,
+        HasReasoningRole,
+        NoticesRole,
         ToolCallsRole,
         CommittedModelRole,
         TailBlocksRole,
@@ -82,6 +85,7 @@ public:
     // Incremental updates targeting the active streaming assistant row (last row).
     void appendAssistantDelta(const QString &delta, bool allowHeavyTailParse);
     void appendReasoningDelta(const QString &delta);
+    void appendNotice(const QVariantMap &notice);
     void updateTrace(const QString &icon, const QString &text, const QString &durationText);
     void updateLiveDuration(const QString &durationText);
     void upsertToolCall(const QVariantMap &toolCall);
@@ -92,6 +96,7 @@ public:
 
     static QString formatDurationSeconds(std::int64_t ms);
     static QString normalizeDurationLabel(const QString &raw);
+    static bool isPlaceholderTraceText(const QString &text);
     static int findSafeCommitBoundary(const QString &markdown, int fromOffset);
 
 signals:
