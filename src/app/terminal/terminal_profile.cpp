@@ -311,33 +311,53 @@ QString resolveShellFromProfileObj(const nlohmann::json &prof)
     return QString();
 }
 
+bool isMonoFontCandidate(const QString &fam)
+{
+    if (fam.isEmpty() || fam.startsWith(QLatin1Char('@')) || QFontDatabase::isPrivateFamily(fam)) {
+        return false;
+    }
+    if (QFontDatabase::isFixedPitch(fam)) return true;
+    const QString lower = fam.toLower();
+    if (lower.contains(QLatin1String("mono")) || lower.contains(QLatin1String("code"))
+        || lower.contains(QLatin1String("consolas")) || lower.contains(QLatin1String("courier"))
+        || lower.contains(QLatin1String("nfm")) || lower.contains(QLatin1String("nerd font"))
+        || lower.contains(QLatin1String(" nf")) || lower.endsWith(QLatin1String("nf"))) {
+        return true;
+    }
+    return false;
+}
+
 QStringList collectMonoFonts()
 {
     QStringList result;
     const QStringList preferred = {
-        QStringLiteral("Monaspace Xenon NF"),
-        QStringLiteral("CaskaydiaCove NFM"),
-        QStringLiteral("CaskaydiaCove NF"),
         QStringLiteral("Cascadia Mono"),
         QStringLiteral("Cascadia Code"),
         QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Consolas"),
         QStringLiteral("Fira Code"),
-        QStringLiteral("Consolas")
+        QStringLiteral("Sarasa Mono SC"),
     };
     const QStringList all = QFontDatabase::families();
     for (const QString &p : preferred) {
         for (const QString &f : all) {
-            if (f.compare(p, Qt::CaseInsensitive) == 0 && !result.contains(f)) {
+            if (f.compare(p, Qt::CaseInsensitive) == 0 && !result.contains(f, Qt::CaseInsensitive)) {
                 result.append(f);
+                break;
             }
         }
     }
+    QStringList rest;
     for (const QString &f : all) {
-        if (QFontDatabase::isFixedPitch(f) && !result.contains(f) && !f.startsWith(QLatin1Char('@'))) {
-            result.append(f);
-            if (result.size() >= 16) break;
+        if (isMonoFontCandidate(f) && !result.contains(f, Qt::CaseInsensitive)
+            && !rest.contains(f, Qt::CaseInsensitive)) {
+            rest.append(f);
         }
     }
+    std::sort(rest.begin(), rest.end(), [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+    result.append(rest);
     if (result.isEmpty()) {
         result.append(QStringLiteral("Consolas"));
     }
