@@ -10,17 +10,20 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 
+class ClaudeDriver;
 class CodexDriver;
 class ProjectStore;
 class SessionStore;
 
 /**
- * Desktop view adapter bridging pure C++20 `CodexDriver` background callbacks
- * onto the Qt GUI thread via a double-buffered frame-paced coalescer and an
- * incremental `ChatMessageModel`.
+ * Desktop view adapter bridging pure C++20 `CodexDriver` and `ClaudeDriver`
+ * background callbacks onto the Qt GUI thread via a double-buffered frame-paced
+ * coalescer and an incremental `ChatMessageModel`.
  */
 class DesktopSessionAdapter : public QObject {
     Q_OBJECT
@@ -74,7 +77,7 @@ public:
     void sendUserMessage(const QString &prompt);
     void stopStreaming();
 
-    // Inject raw NDJSON frames through CodexDriver for headless/sandbox streaming tests.
+    // Inject raw NDJSON frames through the active provider driver for headless tests.
     void injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines);
 
 signals:
@@ -92,6 +95,30 @@ signals:
 
 private:
     void wireCodexDriver();
+    void wireClaudeDriver();
+    void beginAssistantTurn(const QString &prompt,
+                            const QString &cwd,
+                            const QString &provider,
+                            const QString &traceLabel,
+                            bool persistUser);
+    void finishStreamingTurn(const QString &errorDetail,
+                             bool forceErrorKind = false,
+                             const QString &traceIcon = QString(),
+                             const QString &traceText = QString());
+    bool isProviderActive(QLatin1String provider) const;
+    bool isGenericModelName(const QString &model) const;
+    void stopInactiveDriver(const QString &nextProvider);
+    void onDriverTrace(const std::string &icon, const std::string &text, const std::string &dur);
+    void onDriverThreadReady(QLatin1String provider, const std::string &threadId, const std::string &modelName);
+    void onDriverDelta(const std::string &delta);
+    void onDriverReasoning(const std::string &delta);
+    void onDriverToolMap(const QVariantMap &toolMap);
+    void onDriverNoticeMap(const QVariantMap &noticeMap);
+    void onDriverTokenUsage(QLatin1String provider,
+                            std::int64_t inTok, std::int64_t outTok, std::int64_t cachedTok,
+                            std::int64_t reasonTok, std::int64_t totalTok, std::int64_t winTok);
+    void onDriverProcessStopped(QLatin1String provider);
+
     void scheduleStreamFlushFromWorker();
     void armStreamFlushTimer();
     void flushPendingStream(bool forceAll);
@@ -111,6 +138,7 @@ private:
     ProjectStore *m_projectStore = nullptr;
     SessionStore *m_sessionStore = nullptr;
     std::unique_ptr<CodexDriver> m_codex;
+    std::unique_ptr<ClaudeDriver> m_claude;
     ChatMessageModel m_messageModel;
 
     QString m_activeModel = QStringLiteral("codex app-server");

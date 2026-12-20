@@ -183,6 +183,8 @@ target("castor_core")
         "src/runtime/builtin_rpc.cpp",
         "src/runtime/ipc_server.cpp",
         "src/runtime/drivers/codex_driver.cpp",
+        "src/runtime/drivers/claude_protocol.cpp",
+        "src/runtime/drivers/claude_driver.cpp",
         "src/runtime/orchestration/child_worker_registry.cpp",
         "src/runtime/orchestration/orchestrator.cpp",
         "src/runtime/orchestration/orchestrator_rpc.cpp"
@@ -229,6 +231,7 @@ target("castor_tests")
         "tests/cpp/main_tests.cpp",
         "tests/cpp/test_contracts_arena.cpp",
         "tests/cpp/test_codex_driver.cpp",
+        "tests/cpp/test_claude_driver.cpp",
         "tests/cpp/test_runtime_core.cpp",
         "tests/cpp/test_orchestration.cpp",
         "tests/cpp/test_viewer_treesitter.cpp",
