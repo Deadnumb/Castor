@@ -212,6 +212,9 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     m_contextRecalcTimer.setSingleShot(true);
     m_contextRecalcTimer.setInterval(350);
     connect(&m_contextRecalcTimer, &QTimer::timeout, this, &AgentBridge::recalculateContextUsage);
+    connect(m_runtime.get(), &DesktopSessionAdapter::tokenUsageUpdated, this, [this]() {
+        recalculateContextUsage();
+    });
 
     connect(m_runtime.get(), &DesktopSessionAdapter::messagesChanged, this, [this]() {
         recalculateContextUsage();
@@ -548,19 +551,26 @@ void AgentBridge::applyDefaultDiscoveredModelIfUnset()
 
 void AgentBridge::recalculateContextUsage()
 {
-    const QVariantList msgs = m_runtime->messages();
     int used = 0;
-    if (!msgs.isEmpty()) {
-        used = kBaselineSystemOverheadTokens;
-        for (const QVariant &mv : msgs) {
-            const QVariantMap mm = mv.toMap();
-            used += estimateTextTokens(mm.value(QStringLiteral("text")).toString());
-            used += estimateTextTokens(mm.value(QStringLiteral("codeBody")).toString());
-            used += estimateTextTokens(mm.value(QStringLiteral("toolName")).toString());
+    int limit = qMax(1, m_runtime->activeContextLimitTokens());
+    if (m_runtime->hasExactTokenUsage()) {
+        used = qMax(0, m_runtime->contextUsedTokens());
+        if (m_runtime->contextWindowTokens() > 0) {
+            limit = m_runtime->contextWindowTokens();
+        }
+    } else {
+        const QVariantList msgs = m_runtime->messages();
+        if (!msgs.isEmpty()) {
+            used = kBaselineSystemOverheadTokens;
+            for (const QVariant &mv : msgs) {
+                const QVariantMap mm = mv.toMap();
+                used += estimateTextTokens(mm.value(QStringLiteral("text")).toString());
+                used += estimateTextTokens(mm.value(QStringLiteral("codeBody")).toString());
+                used += estimateTextTokens(mm.value(QStringLiteral("toolName")).toString());
+            }
         }
     }
 
-    const int limit = qMax(1, m_runtime->activeContextLimitTokens());
     const double ratio = std::clamp(static_cast<double>(used) / static_cast<double>(limit), 0.0, 1.0);
     if (m_contextUsedTokens != used
         || m_contextLimitTokens != limit

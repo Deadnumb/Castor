@@ -261,7 +261,10 @@ QFont WorkspaceLayoutStore::codeEditorFont(int pixelSize) const {
     font.setPixelSize(std::max(1, pixelSize));
     font.setStyleHint(QFont::Monospace);
     font.setFixedPitch(true);
-    for (const char *tag : {"calt", "liga", "dlig", "clig"}) font.setFeature(QFont::Tag(tag), 0);
+    font.setFeature(QFont::Tag("calt"), 0);
+    font.setFeature(QFont::Tag("liga"), 0);
+    font.setFeature(QFont::Tag("dlig"), 0);
+    font.setFeature(QFont::Tag("clig"), 0);
     return font;
 }
 

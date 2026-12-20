@@ -686,10 +686,12 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             const bool alreadyStreamed = m_streamedReasoningItems.contains(key)
                 || (msg.itemId.empty() && m_turnReceivedReasoningDelta);
             if (!alreadyStreamed) {
+                const bool hadPrior = !m_reasoningItemsWithOutput.empty();
                 m_turnReceivedReasoningDelta = true;
                 m_reasoningItemsWithOutput.insert(key);
                 if (auto cb = onReasoningDelta) {
-                    batch.events.push_back([cb = std::move(cb), text = msg.itemText]() { cb(text); });
+                    std::string text = hadPrior ? ("\n\n" + msg.itemText) : msg.itemText;
+                    batch.events.push_back([cb = std::move(cb), text = std::move(text)]() { cb(text); });
                 }
             }
         } else if (completed && msg.itemType == "contextCompaction") {

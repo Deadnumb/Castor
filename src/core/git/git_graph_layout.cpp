@@ -409,14 +409,10 @@ GitGraphLayoutResult computeGraphLayout(const std::vector<GitGraphCommitInput> &
 
         if (!c.parentHashes.empty()) {
             const std::string &firstParent = c.parentHashes[0];
-            const int existingFirst = findLaneIndex(lanes, firstParent);
-            if (existingFirst >= 0) {
-                row.segments.push_back(GitGraphSegment{commitCol, existingFirst, commitColor, "out"});
-            } else {
-                lanes[static_cast<std::size_t>(commitCol)] = firstParent;
-                laneColors[static_cast<std::size_t>(commitCol)] = commitColor;
-                row.segments.push_back(GitGraphSegment{commitCol, commitCol, commitColor, "out"});
-            }
+            // Keep first-parent lineage vertical on commitCol; parallel lanes converge on arrival.
+            lanes[static_cast<std::size_t>(commitCol)] = firstParent;
+            laneColors[static_cast<std::size_t>(commitCol)] = commitColor;
+            row.segments.push_back(GitGraphSegment{commitCol, commitCol, commitColor, "out"});
 
             for (std::size_t p = 1; p < c.parentHashes.size(); ++p) {
                 const std::string &parentHash = c.parentHashes[p];

@@ -172,7 +172,8 @@ void parseEnvBlock(const wchar_t *envStrings, EnvMap &out)
         const std::size_t eq = entry.find(L'=');
         if (eq == std::wstring::npos || eq == 0) continue;
         std::wstring key = entry.substr(0, eq);
-        out[toUpperInvariant(key)] = {std::move(key), entry.substr(eq + 1)};
+        std::wstring upperKey = toUpperInvariant(key);
+        out[std::move(upperKey)] = {std::move(key), entry.substr(eq + 1)};
     }
 }
 

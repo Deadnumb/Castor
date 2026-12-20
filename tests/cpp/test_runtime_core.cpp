@@ -690,13 +690,13 @@ int runRuntimeCoreTests()
         writeAllFile(
             probeFile,
             "@echo off\r\n"
-            "echo TERM=%TERM%>env_out.txt\r\n"
-            "echo COLORTERM=%COLORTERM%>>env_out.txt\r\n"
-            "echo TERM_PROGRAM=%TERM_PROGRAM%>>env_out.txt\r\n"
-            "echo FORCE_COLOR=%FORCE_COLOR%>>env_out.txt\r\n"
-            "echo WT_SESSION=%WT_SESSION%>>env_out.txt\r\n"
-            "echo INJECTED=%CASTOR_TEST_INJECTED%>>env_out.txt\r\n"
-            "echo PATH_VAL=%PATH%>>env_out.txt\r\n");
+            ">env_out.txt echo TERM=%TERM%\r\n"
+            ">>env_out.txt echo COLORTERM=%COLORTERM%\r\n"
+            ">>env_out.txt echo TERM_PROGRAM=%TERM_PROGRAM%\r\n"
+            ">>env_out.txt echo FORCE_COLOR=%FORCE_COLOR%\r\n"
+            ">>env_out.txt echo WT_SESSION=%WT_SESSION%\r\n"
+            ">>env_out.txt echo INJECTED=%CASTOR_TEST_INJECTED%\r\n"
+            ">>env_out.txt echo PATH_VAL=%PATH%\r\n");
 
         const DWORD savedPathLen = GetEnvironmentVariableW(L"PATH", nullptr, 0);
         std::wstring savedPath(savedPathLen > 0 ? savedPathLen : 1, L'\0');

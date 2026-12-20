@@ -115,9 +115,9 @@ struct ItemPayload {
     std::string kind;
     std::optional<int> exitCode;
     std::optional<std::int64_t> durationMs;
-    // Raw entries tolerate both string[] (v2 reasoning.content) and {text}[] (legacy agentMessage.content).
-    std::vector<glz::raw_json> content;
-    std::vector<std::string> summary;
+    // Raw JSON fields tolerate string, string[] (v2 reasoning), and {text}[] (legacy agentMessage).
+    glz::raw_json content;
+    glz::raw_json summary;
     std::vector<FileChangeEntry> changes;
 };
 
@@ -306,39 +306,45 @@ std::string joinStrings(const std::vector<std::string> &parts, std::string_view 
     return out;
 }
 
-std::string extractContentArrayText(const std::vector<glz::raw_json> &entries, bool separateWithNewline)
+std::string extractRawTextArray(const glz::raw_json &rawField, bool separateWithNewline)
 {
-    std::string out;
-    for (const auto &entry : entries) {
-        const std::string raw = trimAscii(entry.str);
-        if (raw.empty() || raw == "null") continue;
-        std::string piece;
-        if (raw.front() == '"') {
-            (void)glz::read_json(piece, raw);
-        } else if (raw.front() == '{') {
-            ContentPart obj;
-            if (!glz::read<kReadOpts>(obj, raw)) piece = std::move(obj.text);
-        }
-        if (piece.empty()) continue;
-        if (separateWithNewline && !out.empty()) out += "\n";
-        out += piece;
+    const std::string trimmed = trimAscii(rawField.str);
+    if (trimmed.empty() || trimmed == "null") return {};
+    if (trimmed.front() == '"') {
+        std::string single;
+        return (!glz::read_json(single, trimmed)) ? single : std::string{};
     }
-    return out;
+    if (trimmed.front() != '[') return {};
+    std::vector<std::string> strings;
+    if (!glz::read<kReadOpts>(strings, trimmed)) {
+        return joinStrings(strings, separateWithNewline ? "\n" : "");
+    }
+    std::vector<ContentPart> parts;
+    if (!glz::read<kReadOpts>(parts, trimmed)) {
+        std::string out;
+        for (const auto &part : parts) {
+            if (part.text.empty()) continue;
+            if (separateWithNewline && !out.empty()) out += "\n";
+            out += part.text;
+        }
+        return out;
+    }
+    return {};
 }
 
 std::string extractItemText(const ItemPayload &item)
 {
     if (item.type == "reasoning") {
-        const std::string summary = joinStrings(item.summary, "\n");
-        const std::string content = extractContentArrayText(item.content, true);
+        const std::string summary = extractRawTextArray(item.summary, true);
+        const std::string content = extractRawTextArray(item.content, true);
         if (summary.empty()) return content;
         if (content.empty() || content == summary) return summary;
         return summary + "\n\n" + content;
     }
     if (!item.text.empty()) return item.text;
-    const std::string content = extractContentArrayText(item.content, false);
+    const std::string content = extractRawTextArray(item.content, false);
     if (!content.empty()) return content;
-    return joinStrings(item.summary, "\n");
+    return extractRawTextArray(item.summary, true);
 }
 
 std::string joinFileChangePaths(const std::vector<FileChangeEntry> &changes)
@@ -574,12 +580,12 @@ IncomingMessage parseIncomingLine(std::string_view line)
                 : IncomingKind::ItemStarted;
             msg.turnId = pickTurnId(p.turn, p.turnId);
             if (p.item.has_value()) {
+                msg.itemDetail = extractItemDetail(*p.item);
+                msg.itemText = extractItemText(*p.item);
                 msg.itemId = std::move(p.item->id);
                 msg.itemType = std::move(p.item->type);
                 msg.itemStatus = std::move(p.item->status);
                 msg.itemCommand = std::move(p.item->command);
-                msg.itemDetail = extractItemDetail(*p.item);
-                msg.itemText = extractItemText(*p.item);
                 msg.itemOutput = !p.item->aggregatedOutput.empty()
                     ? std::move(p.item->aggregatedOutput)
                     : std::move(p.item->output);
