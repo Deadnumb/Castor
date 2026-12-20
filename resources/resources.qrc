@@ -48,6 +48,7 @@
         <file>qml/panels/SplitNodeView.qml</file>
         <file>qml/panels/MarkdownPane.qml</file>
         <file>qml/panels/CodeViewerPane.qml</file>
+        <file>qml/panels/GitGraphPane.qml</file>
         <file>qml/panels/AgentChatPane.qml</file>
         <file>qml/panels/TerminalPane.qml</file>
         <file>icons/castor.png</file>

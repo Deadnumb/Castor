@@ -126,7 +126,7 @@ model {
       technology 'QObject / C++20'
       description '把后端线程回调安全转到界面主线程，维护当前会话状态、流式输出和本地项目列表同步'
       metadata {
-        files 'src/app/bridge/agent_bridge.h, src/app/bridge/desktop_session_adapter.h'
+        files 'src/app/bridge/agent_bridge.h, src/app/bridge/desktop_session_adapter.h, src/app/bridge/git_graph_model.h'
       }
     }
 
@@ -233,7 +233,7 @@ model {
       technology 'libgit2 1.9.1'
       description '进程内直接读取仓库状态、提交历史、分支和 worktree，不靠反复启动 git.exe 命令行'
       metadata {
-        files 'src/core/git/libgit2_service.h'
+        files 'src/core/git/libgit2_service.h, src/core/git/git_graph_layout.h'
       }
     }
 

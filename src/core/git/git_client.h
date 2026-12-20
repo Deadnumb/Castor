@@ -29,4 +29,12 @@ public:
                                   bool *outCreated = nullptr);
     static GitStatusSnapshot readStatusAndLog(const QString &repoPath, int maxCommits = 15);
     static QString commitAllChanges(const QString &repoPath, const QString &message);
+    static QVariantMap loadCommitGraph(const QString &repoPath, int maxCommits = 300);
+    static QVariantList commitChangedFiles(const QString &repoPath, const QString &commitHash, QString *outError = nullptr);
+    static QVariantList commitFileDiff(const QString &repoPath,
+                                       const QString &commitHash,
+                                       const QString &filePath,
+                                       QString *outError = nullptr);
+    static QString checkoutRef(const QString &repoPath, const QString &refOrHash);
+    static QString createBranch(const QString &repoPath, const QString &branchName, const QString &targetHash);
 };
