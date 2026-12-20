@@ -178,12 +178,30 @@ Rectangle {
                     blocking: false
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: function(event) {
+                        if (event.modifiers & Qt.ControlModifier) {
+                            event.accepted = false
+                            return
+                        }
                         const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                        const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x
+                        if (dy === 0 || Math.abs(dx) > Math.abs(dy)) {
+                            event.accepted = false
+                            return
+                        }
                         if (dy > 0) {
                             msgList.stickToBottom = false
                             autoScrollTimer.stop()
                         }
-                        event.accepted = false
+                        const minY = msgList.originY - msgList.topMargin
+                        const maxY = Math.max(minY, msgList.originY + msgList.contentHeight + msgList.bottomMargin - msgList.height)
+                        if (maxY <= minY) {
+                            event.accepted = false
+                            return
+                        }
+                        const step = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y * 0.55)
+                        msgList.cancelFlick()
+                        msgList.contentY = Math.max(minY, Math.min(maxY, msgList.contentY - step))
+                        event.accepted = true
                     }
                 }
 

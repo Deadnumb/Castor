@@ -139,16 +139,15 @@ Rectangle {
                 : Math.max(width, codeText.implicitWidth + codeCard.padH * 2)
             contentHeight: codeCard.naturalContentH
             clip: true
-            interactive: canScrollV || canScrollH
-            flickableDirection: canScrollV
-                ? (canScrollH ? Flickable.HorizontalAndVerticalFlick : Flickable.VerticalFlick)
-                : (canScrollH ? Flickable.HorizontalFlick : Flickable.AutoFlickDirection)
+            interactive: canScrollV
+            flickableDirection: canScrollV ? Flickable.VerticalFlick : Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
 
             ScrollBar.horizontal: CastorScrollBar {}
             ScrollBar.vertical: CastorScrollBar {}
 
             WheelHandler {
+                enabled: codeFlick.canScrollH || codeFlick.canScrollV
                 target: null
                 blocking: false
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -163,6 +162,17 @@ Rectangle {
                             : (rawDelta * 0.6)
                         const maxX = Math.max(0, codeFlick.contentWidth - codeFlick.width)
                         codeFlick.contentX = Math.max(0, Math.min(maxX, codeFlick.contentX - step))
+                        event.accepted = true
+                        return
+                    }
+                    if (codeFlick.canScrollV && dy !== 0) {
+                        if ((dy > 0 && codeFlick.atYBeginning) || (dy < 0 && codeFlick.atYEnd)) {
+                            event.accepted = false
+                            return
+                        }
+                        const maxY = Math.max(0, codeFlick.contentHeight - codeFlick.height)
+                        const stepY = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y * 0.55)
+                        codeFlick.contentY = Math.max(0, Math.min(maxY, codeFlick.contentY - stepY))
                         event.accepted = true
                         return
                     }

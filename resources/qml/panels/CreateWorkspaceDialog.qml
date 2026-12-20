@@ -619,6 +619,9 @@ CastorPopup {
                                 if (worktreeMenu.isLogicallyOpen) {
                                     worktreeMenu.close()
                                     event.accepted = true
+                                } else {
+                                    dialog.close()
+                                    event.accepted = true
                                 }
                             }
                             Keys.onTabPressed: function(event) {

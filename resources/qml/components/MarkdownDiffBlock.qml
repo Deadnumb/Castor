@@ -136,13 +136,14 @@ Rectangle {
             contentWidth: Math.max(width, diffLinesCol.width)
             contentHeight: height
             clip: true
-            interactive: canScrollH
+            interactive: false
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
 
             ScrollBar.horizontal: CastorScrollBar {}
 
             WheelHandler {
+                enabled: diffFlick.canScrollH
                 target: null
                 blocking: false
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad

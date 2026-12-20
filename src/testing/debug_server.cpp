@@ -22,6 +22,7 @@
 #include <QTcpSocket>
 #include <QTest>
 #include <QVariant>
+#include <QWheelEvent>
 
 namespace {
 
@@ -487,6 +488,62 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line) {
                                          {QStringLiteral("from"), fromSel},
                                          {QStringLiteral("to"), toSel},
                                          {QStringLiteral("zone"), zone}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    if (cmd == QLatin1String("wheel")) {
+        const QString target = req.value(QStringLiteral("target")).toString();
+        const int deltaY = req.value(QStringLiteral("deltaY")).toInt(120);
+        const int deltaX = req.value(QStringLiteral("deltaX")).toInt(0);
+        QQuickItem *item = findItem(target);
+        if (!m_window || !item || !item->isVisible()) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("wheel target not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
+        }
+        const QPointF scenePos = item->mapToScene(QPointF(item->width() * 0.5, item->height() * 0.5));
+        const QPointF globalPos = m_window->mapToGlobal(scenePos);
+        QWheelEvent ev(scenePos, globalPos, QPoint(0, 0), QPoint(deltaX, deltaY),
+                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(m_window.data(), &ev);
+        QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("target"), target},
+                                         {QStringLiteral("accepted"), ev.isAccepted()}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    if (cmd == QLatin1String("select_drag")) {
+        const QString target = req.value(QStringLiteral("target")).toString();
+        const double x1 = req.value(QStringLiteral("x1")).toDouble(0.05);
+        const double y1 = req.value(QStringLiteral("y1")).toDouble(0.08);
+        const double x2 = req.value(QStringLiteral("x2")).toDouble(0.85);
+        const double y2 = req.value(QStringLiteral("y2")).toDouble(0.88);
+        QQuickItem *item = findItem(target);
+        if (!m_window || !item || !item->isVisible()) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("select_drag target not found: %1").arg(target)}})
+                .toJson(QJsonDocument::Compact);
+        }
+        const QPointF p0 = item->mapToScene(QPointF(item->width() * x1, item->height() * y1));
+        const QPointF p1 = item->mapToScene(QPointF(item->width() * x2, item->height() * y2));
+        const QPoint startPt(qRound(p0.x()), qRound(p0.y()));
+        const QPoint endPt(qRound(p1.x()), qRound(p1.y()));
+        QTest::mouseMove(m_window.data(), startPt, 5);
+        QTest::mousePress(m_window.data(), Qt::LeftButton, Qt::NoModifier, startPt, 10);
+        constexpr int kSteps = 10;
+        for (int s = 1; s <= kSteps; ++s) {
+            const double t = static_cast<double>(s) / kSteps;
+            const QPoint mid(qRound(p0.x() + (p1.x() - p0.x()) * t),
+                             qRound(p0.y() + (p1.y() - p0.y()) * t));
+            QTest::mouseMove(m_window.data(), mid, 10);
+        }
+        QTest::mouseRelease(m_window.data(), Qt::LeftButton, Qt::NoModifier, endPt, 10);
+        QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("target"), target}})
             .toJson(QJsonDocument::Compact);
     }
 

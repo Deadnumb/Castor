@@ -427,6 +427,7 @@ Window {
 
     Component.onCompleted: {
         if (!castorHeadlessCheck && castorVerifyOffscreen) { width = 1440; height = 880; x = -3200; y = 100 }
+        if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
         syncSkinState(); schedulePaneSync()
     }
 
