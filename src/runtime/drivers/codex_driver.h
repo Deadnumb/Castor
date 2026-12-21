@@ -113,6 +113,7 @@ private:
     void flushOutbound(OutboundBatch &batch);
 
     void resetSessionStateLocked(bool clearTurnTracking);
+    void resetTurnItemTrackingLocked();
     void sendInitializeLocked(OutboundBatch &batch);
     void openOrResumeThreadLocked(const std::string &workDir,
                                   const std::string &resumeThreadId,
@@ -159,9 +160,16 @@ private:
     bool m_turnExpected = false;
     bool m_turnReceivedDelta = false;
     bool m_turnReceivedReasoningDelta = false;
+    bool m_hadToolSinceLastAgentDelta = false;
+    bool m_lastDeltaEndedWithNewline = false;
+    bool m_lastDeltaEndedWithDoubleNewline = false;
     bool m_pendingThreadOpen = false;
+    std::string m_lastAgentMessageItemId;
+    std::string m_lastReasoningItemId;
+    std::unordered_set<std::string> m_streamedAgentMessageItems;
     std::unordered_set<std::string> m_streamedReasoningItems;
     std::unordered_set<std::string> m_reasoningItemsWithOutput;
+    std::unordered_map<std::string, std::string> m_streamedReasoningByItem;
     std::uint64_t m_turnEpoch = 0;
     std::deque<std::uint64_t> m_unidentifiedTurnEpochs;
     std::string m_workingDir;

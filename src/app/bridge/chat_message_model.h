@@ -31,6 +31,7 @@ public:
     int count() const { return static_cast<int>(m_blocks.size()); }
     const QVariantList &blocks() const { return m_blocks; }
     void appendBlocks(const QVariantList &blocks);
+    void syncBlocks(const QVariantList &blocks);
     void resetBlocks(const QVariantList &blocks);
     void clear();
 
@@ -65,6 +66,7 @@ public:
         NoticesRole,
         ToolCallsRole,
         CommittedModelRole,
+        TailModelRole,
         TailBlocksRole,
         StreamingRole,
         MessageSeqRole,
@@ -112,12 +114,16 @@ public:
 
 signals:
     void countChanged();
-    void messageContentMutated(qint64 messageSeq, bool streamingFlipped);
+    void messageContentMutated(qint64 messageSeq,
+                               int minUnitId,
+                               int maxUnitId,
+                               bool fullMessageReset);
 
 private:
     struct Entry {
         QVariantMap raw;
         std::unique_ptr<MarkdownBlockModel> committedModel;
+        std::unique_ptr<MarkdownBlockModel> tailModel;
         QVariantList tailBlocks;
         std::uint64_t messageSeq = 0;
         int committedOffset = 0;
@@ -127,6 +133,7 @@ private:
     };
 
     MarkdownBlockModel *ensureCommittedModel(Entry &entry) const;
+    MarkdownBlockModel *ensureTailModel(Entry &entry) const;
     void ensureBlocksParsed(Entry &entry) const;
     void refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse);
     void rebuildAllParsedBlocks();

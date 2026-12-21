@@ -83,31 +83,26 @@ void CodexDriver::flushOutbound(OutboundBatch &batch)
     batch.events.clear();
 }
 
+void CodexDriver::resetTurnItemTrackingLocked()
+{
+    m_turnReceivedDelta = m_turnReceivedReasoningDelta = m_hadToolSinceLastAgentDelta = false;
+    m_lastDeltaEndedWithNewline = m_lastDeltaEndedWithDoubleNewline = false;
+    m_lastAgentMessageItemId.clear(); m_lastReasoningItemId.clear();
+    m_streamedAgentMessageItems.clear(); m_streamedReasoningItems.clear();
+    m_reasoningItemsWithOutput.clear(); m_streamedReasoningByItem.clear();
+}
+
 void CodexDriver::resetSessionStateLocked(bool clearTurnTracking)
 {
-    m_initialized = false;
-    m_openingThread = false;
-    m_pendingThreadOpen = false;
-    m_interruptPending = false;
-    m_turnExpected = false;
-    m_turnReceivedDelta = false;
-    m_turnReceivedReasoningDelta = false;
-    m_streamedReasoningItems.clear();
-    m_reasoningItemsWithOutput.clear();
-    m_unidentifiedTurnEpochs.clear();
-    m_activeTurnId.clear();
-    m_requestedWorkingDir.clear();
-    m_requestedResumeThreadId.clear();
-    m_pendingWorkingDir.clear();
-    m_pendingResumeThreadId.clear();
-    m_pendingReplies.clear();
-    m_toolStartTimes.clear();
+    m_initialized = m_openingThread = m_pendingThreadOpen = m_interruptPending = m_turnExpected = false;
+    resetTurnItemTrackingLocked();
+    m_unidentifiedTurnEpochs.clear(); m_activeTurnId.clear();
+    m_requestedWorkingDir.clear(); m_requestedResumeThreadId.clear();
+    m_pendingWorkingDir.clear(); m_pendingResumeThreadId.clear();
+    m_pendingReplies.clear(); m_toolStartTimes.clear();
     if (clearTurnTracking) {
-        m_stoppedTurnIds.clear();
-        m_stoppedTurnOrder.clear();
-        m_lastTurnError.clear();
-        m_stdoutBuf.clear();
-        m_stderrTail.clear();
+        m_stoppedTurnIds.clear(); m_stoppedTurnOrder.clear();
+        m_lastTurnError.clear(); m_stdoutBuf.clear(); m_stderrTail.clear();
     }
 }
 
@@ -376,10 +371,7 @@ void CodexDriver::dispatchPendingPromptLocked(OutboundBatch &batch)
     const std::string targetThreadId = m_threadId;
     m_pendingPrompt.clear();
     m_lastTurnError.clear();
-    m_turnReceivedDelta = false;
-    m_turnReceivedReasoningDelta = false;
-    m_streamedReasoningItems.clear();
-    m_reasoningItemsWithOutput.clear();
+    resetTurnItemTrackingLocked();
     if (m_unidentifiedTurnEpochs.empty()) {
         m_interruptPending = false;
     }
@@ -570,12 +562,17 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
     }
     if (msg.kind == IncomingKind::ReasoningDelta) {
         if (isIgnoredTurnIdLocked(msg.turnId) || msg.delta.empty()) return;
-        m_turnReceivedReasoningDelta = true;
         const std::string key = msg.itemId.empty() ? std::string("_default") : msg.itemId;
+        const bool switchedItem = m_turnReceivedReasoningDelta && !msg.itemId.empty()
+            && !m_lastReasoningItemId.empty() && msg.itemId != m_lastReasoningItemId;
+        m_turnReceivedReasoningDelta = true;
+        m_lastReasoningItemId = msg.itemId;
         m_streamedReasoningItems.insert(key);
         m_reasoningItemsWithOutput.insert(key);
+        m_streamedReasoningByItem[key] += msg.delta;
         if (auto cb = onReasoningDelta) {
-            batch.events.push_back([cb = std::move(cb), text = msg.delta]() { cb(text); });
+            std::string out = switchedItem ? ("\n\n" + msg.delta) : msg.delta;
+            batch.events.push_back([cb = std::move(cb), text = std::move(out)]() { cb(text); });
         }
         return;
     }
@@ -605,8 +602,20 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             || (!m_turnExpected && m_activeTurnId.empty())
             || (m_interruptPending && m_activeTurnId.empty())) return;
         if (!msg.delta.empty()) {
+            const std::string key = msg.itemId.empty() ? std::string("_default") : msg.itemId;
+            const bool switchedItem = !msg.itemId.empty() && !m_lastAgentMessageItemId.empty()
+                && msg.itemId != m_lastAgentMessageItemId;
+            if (m_turnReceivedDelta && (switchedItem || m_hadToolSinceLastAgentDelta)) {
+                coalescedDelta += paragraphSeparatorBetween(
+                    m_lastDeltaEndedWithNewline, m_lastDeltaEndedWithDoubleNewline, msg.delta);
+            }
             m_turnReceivedDelta = true;
+            m_hadToolSinceLastAgentDelta = false;
+            if (!msg.itemId.empty()) m_lastAgentMessageItemId = msg.itemId;
+            m_streamedAgentMessageItems.insert(key);
             coalescedDelta += msg.delta;
+            m_lastDeltaEndedWithNewline = coalescedDelta.ends_with('\n');
+            m_lastDeltaEndedWithDoubleNewline = coalescedDelta.ends_with("\n\n");
             ++coalescedCount;
             if (coalescedDelta.size() >= kMaxMergedDeltaChars || coalescedCount >= kMaxMergedDeltaRecords) {
                 flushCoalescedDeltaLocked(coalescedDelta, coalescedCount, batch);
@@ -620,8 +629,7 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
         if (auto cb = onTokenUsageUpdated) {
             const auto &u = msg.tokenUsage;
             batch.events.push_back([cb = std::move(cb), u]() {
-                cb(u.inputTokens, u.outputTokens, u.cachedInputTokens,
-                   u.reasoningOutputTokens, u.totalTokens, u.modelContextWindow);
+                cb(u.inputTokens, u.outputTokens, u.cachedInputTokens, u.reasoningOutputTokens, u.totalTokens, u.modelContextWindow);
             });
         }
         return;
@@ -632,9 +640,7 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
     }
     if (msg.kind == IncomingKind::ModelRerouted) {
         if (!msg.toModel.empty()) m_reportedModel = msg.toModel;
-        queueNoticeLocked(batch, "info",
-                          msg.errorMessage.empty() ? formatModelReroutedNotice(msg.fromModel, msg.toModel)
-                                                   : msg.errorMessage);
+        queueNoticeLocked(batch, "info", msg.errorMessage.empty() ? formatModelReroutedNotice(msg.fromModel, msg.toModel) : msg.errorMessage);
         return;
     }
     if (msg.kind == IncomingKind::TurnPlanUpdated) {
@@ -651,24 +657,15 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
     if (msg.kind == IncomingKind::TurnStarted) {
         if (!msg.turnId.empty() && m_stoppedTurnIds.contains(msg.turnId)) return;
         std::uint64_t startedEpoch = 0;
-        if (!m_unidentifiedTurnEpochs.empty()) {
-            startedEpoch = m_unidentifiedTurnEpochs.front();
-            m_unidentifiedTurnEpochs.pop_front();
-        }
+        if (!m_unidentifiedTurnEpochs.empty()) { startedEpoch = m_unidentifiedTurnEpochs.front(); m_unidentifiedTurnEpochs.pop_front(); }
         if ((startedEpoch != 0 && startedEpoch != m_turnEpoch) || m_interruptPending || !m_turnExpected) {
-            if (!msg.turnId.empty()) {
-                sendTurnInterruptLocked(m_threadId, msg.turnId, batch);
-                if (m_activeTurnId == msg.turnId) m_activeTurnId.clear();
-            }
+            if (!msg.turnId.empty()) { sendTurnInterruptLocked(m_threadId, msg.turnId, batch); if (m_activeTurnId == msg.turnId) m_activeTurnId.clear(); }
             refreshPendingInterruptLocked();
             return;
         }
         if (!msg.turnId.empty()) m_activeTurnId = msg.turnId;
         m_lastTurnError.clear();
-        m_turnReceivedDelta = false;
-        m_turnReceivedReasoningDelta = false;
-        m_streamedReasoningItems.clear();
-        m_reasoningItemsWithOutput.clear();
+        resetTurnItemTrackingLocked();
         return;
     }
     if (msg.kind == IncomingKind::ItemStarted || msg.kind == IncomingKind::ItemCompleted) {
@@ -676,10 +673,21 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             || (!m_turnExpected && m_activeTurnId.empty())
             || (m_interruptPending && m_activeTurnId.empty())) return;
         const bool completed = (msg.kind == IncomingKind::ItemCompleted);
-        if (completed && msg.itemType == "agentMessage" && !m_turnReceivedDelta && !msg.itemText.empty()) {
-            m_turnReceivedDelta = true;
-            if (auto cb = onDeltaReceived) {
-                batch.events.push_back([cb = std::move(cb), text = msg.itemText]() { cb(text); });
+        if (completed && msg.itemType == "agentMessage" && !msg.itemText.empty()) {
+            const std::string key = msg.itemId.empty() ? std::string("_default") : msg.itemId;
+            if (!m_streamedAgentMessageItems.contains(key) && !(msg.itemId.empty() && m_turnReceivedDelta)) {
+                std::string text = m_turnReceivedDelta
+                    ? (paragraphSeparatorBetween(m_lastDeltaEndedWithNewline, m_lastDeltaEndedWithDoubleNewline, msg.itemText) + msg.itemText)
+                    : msg.itemText;
+                m_turnReceivedDelta = true;
+                m_hadToolSinceLastAgentDelta = false;
+                if (!msg.itemId.empty()) m_lastAgentMessageItemId = msg.itemId;
+                m_streamedAgentMessageItems.insert(key);
+                m_lastDeltaEndedWithNewline = text.ends_with('\n');
+                m_lastDeltaEndedWithDoubleNewline = text.ends_with("\n\n");
+                if (auto cb = onDeltaReceived) {
+                    batch.events.push_back([cb = std::move(cb), text = std::move(text)]() { cb(text); });
+                }
             }
         } else if (completed && msg.itemType == "reasoning" && !msg.itemText.empty()) {
             const std::string key = msg.itemId.empty() ? std::string("_default") : msg.itemId;
@@ -688,15 +696,23 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             if (!alreadyStreamed) {
                 const bool hadPrior = !m_reasoningItemsWithOutput.empty();
                 m_turnReceivedReasoningDelta = true;
+                m_lastReasoningItemId = msg.itemId;
                 m_reasoningItemsWithOutput.insert(key);
                 if (auto cb = onReasoningDelta) {
                     std::string text = hadPrior ? ("\n\n" + msg.itemText) : msg.itemText;
                     batch.events.push_back([cb = std::move(cb), text = std::move(text)]() { cb(text); });
                 }
+            } else if (!msg.itemReasoningContent.empty()
+                       && m_streamedReasoningByItem[key].find(msg.itemReasoningContent) == std::string::npos) {
+                m_streamedReasoningByItem[key] += "\n\n" + msg.itemReasoningContent;
+                if (auto cb = onReasoningDelta) {
+                    batch.events.push_back([cb = std::move(cb), text = "\n\n" + msg.itemReasoningContent]() { cb(text); });
+                }
             }
         } else if (completed && msg.itemType == "contextCompaction") {
             queueNoticeLocked(batch, "info", "上下文已压缩");
         } else if (isCodexTimelineToolItem(msg.itemType)) {
+            if (m_turnReceivedDelta) m_hadToolSinceLastAgentDelta = true;
             std::string dur;
             const std::string itemKey = msg.itemId.empty()
                 ? (msg.itemType + ":" + truncateBytes(msg.itemDetail, 40)) : msg.itemId;
@@ -713,9 +729,7 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             }
             ToolCallEvent ev;
             populateTimelineToolEvent(ev, msg, completed, std::move(dur));
-            if (auto cb = onToolCallUpdated) {
-                batch.events.push_back([cb = std::move(cb), ev = std::move(ev)]() { cb(ev); });
-            }
+            if (auto cb = onToolCallUpdated) batch.events.push_back([cb = std::move(cb), ev = std::move(ev)]() { cb(ev); });
         }
         return;
     }
@@ -731,15 +745,11 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
             refreshPendingInterruptLocked();
             return;
         }
-        std::string errDetail = msg.errorMessage;
-        if (errDetail.empty() && msg.turnStatus == "failed") {
-            errDetail = m_lastTurnError.empty()
-                ? "Codex turn failed (check provider auth / proxy / model config)." : m_lastTurnError;
-        }
+        std::string errDetail = formatTurnFailureFallback(msg.errorMessage, msg.turnStatus, m_lastTurnError);
         m_activeTurnId.clear(); m_turnExpected = false; m_lastTurnError.clear();
         queueTraceLocked(batch, "zap", "codex · turn " + msg.turnStatus);
         if (auto cb = onTurnCompleted) {
-            batch.events.push_back([cb = std::move(cb), status = msg.turnStatus, errDetail]() {
+            batch.events.push_back([cb = std::move(cb), status = msg.turnStatus, errDetail = std::move(errDetail)]() {
                 cb(status, errDetail);
             });
         }
@@ -753,14 +763,11 @@ void CodexDriver::handleParsedMessageLocked(const IncomingMessage &msg,
     if (msg.kind == IncomingKind::ErrorNotification) {
         if (isIgnoredTurnIdLocked(msg.turnId) || msg.errorMessage.empty()) return;
         queueNoticeLocked(batch, msg.willRetry ? "warning" : "error", msg.errorMessage, msg.willRetry);
-        if (msg.willRetry) {
-            queueTraceLocked(batch, "zap", "codex retry: " + truncateBytes(msg.errorMessage, 72));
-        } else if (!m_activeTurnId.empty() || m_turnExpected) {
+        if (msg.willRetry) queueTraceLocked(batch, "zap", "codex retry: " + truncateBytes(msg.errorMessage, 72));
+        else if (!m_activeTurnId.empty() || m_turnExpected) {
             m_lastTurnError = msg.errorMessage;
             queueTraceLocked(batch, "zap", "codex error: " + truncateBytes(msg.errorMessage, 72));
-        } else {
-            queueErrorLocked(batch, msg.errorMessage);
-        }
+        } else queueErrorLocked(batch, msg.errorMessage);
     }
 }
 
@@ -768,9 +775,7 @@ void CodexDriver::handleStderrChunk(std::string_view chunk)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_stderrTail.append(chunk);
-    if (m_stderrTail.size() > kMaxStderrTailBytes) {
-        m_stderrTail.erase(0, m_stderrTail.size() - kMaxStderrTailBytes);
-    }
+    if (m_stderrTail.size() > kMaxStderrTailBytes) m_stderrTail.erase(0, m_stderrTail.size() - kMaxStderrTailBytes);
 }
 
 void CodexDriver::handleProcessExit(int exitCode)
@@ -782,16 +787,11 @@ void CodexDriver::handleProcessExit(int exitCode)
         const std::string stderrText = trimAscii(m_stderrTail);
         m_threadId.clear();
         resetSessionStateLocked(false);
-
         if (stopping) return;
         if (exitCode != 0 && !stderrText.empty()) {
-            queueErrorLocked(batch,
-                             "codex app-server 退出(" + std::to_string(exitCode) + ")：" +
-                                 truncateBytes(stderrText, 200));
+            queueErrorLocked(batch, "codex app-server 退出(" + std::to_string(exitCode) + ")：" + truncateBytes(stderrText, 200));
         }
-        if (auto cb = onProcessStopped) {
-            batch.events.push_back(std::move(cb));
-        }
+        if (auto cb = onProcessStopped) batch.events.push_back(std::move(cb));
     }
     flushOutbound(batch);
 }

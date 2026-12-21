@@ -36,17 +36,17 @@ QString headingFontPercent(int level, bool compact)
 {
     if (compact) {
         switch (level) {
-        case 1: return QStringLiteral("130%");
-        case 2: return QStringLiteral("115%");
-        case 3: return QStringLiteral("107%");
-        default: return QStringLiteral("100%");
+        case 1: return QStringLiteral("140%");
+        case 2: return QStringLiteral("124%");
+        case 3: return QStringLiteral("112%");
+        default: return QStringLiteral("104%");
         }
     }
     switch (level) {
-    case 1: return QStringLiteral("150%");
-    case 2: return QStringLiteral("122%");
-    case 3: return QStringLiteral("108%");
-    default: return QStringLiteral("100%");
+    case 1: return QStringLiteral("152%");
+    case 2: return QStringLiteral("124%");
+    case 3: return QStringLiteral("110%");
+    default: return QStringLiteral("102%");
     }
 }
 
@@ -56,13 +56,13 @@ QString headingToProseHtml(const QVariantMap &blk, bool isFirst, bool compact)
     const int lvl = (rawLevel >= 1 && rawLevel <= 4) ? rawLevel : 2;
     int topGap = 0;
     if (!isFirst) {
-        if (lvl == 1) topGap = compact ? 14 : 18;
-        else if (lvl == 2) topGap = compact ? 12 : 16;
-        else if (lvl == 3) topGap = compact ? 10 : 12;
-        else topGap = compact ? 6 : 8;
+        if (lvl == 1) topGap = compact ? 18 : 22;
+        else if (lvl == 2) topGap = compact ? 16 : 18;
+        else if (lvl == 3) topGap = compact ? 12 : 14;
+        else topGap = compact ? 8 : 10;
     }
-    const int botGap = compact ? 2 : 4;
-    const int weight = (lvl <= 3) ? 700 : 600;
+    const int botGap = compact ? (lvl <= 2 ? 6 : 4) : 6;
+    const int weight = 700;
     const QString pct = headingFontPercent(lvl, compact);
     const QString html = blk.value(QStringLiteral("html")).toString();
     const QString extra = QStringLiteral("margin:%1px 0 %2px 0;font-size:%3;font-weight:%4;")
@@ -88,7 +88,7 @@ QString blockToProseHtml(const QVariantMap &blk,
                          const QString &quoteColorCss)
 {
     const QString kind = blk.value(QStringLiteral("kind")).toString();
-    const int blockGap = compact ? 6 : 10;
+    const int blockGap = compact ? 8 : 11;
 
     if (kind == QLatin1String("heading")) {
         return headingToProseHtml(blk, isFirst, compact);

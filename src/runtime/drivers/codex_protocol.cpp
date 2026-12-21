@@ -527,7 +527,9 @@ IncomingMessage parseIncomingLine(std::string_view line)
 
     if (msg.method == "item/agentMessage/delta"
         || msg.method == "item/reasoning/summaryTextDelta"
+        || msg.method == "item/reasoning/summaryDelta"
         || msg.method == "item/reasoning/textDelta"
+        || msg.method == "item/reasoning/rawContentDelta"
         || msg.method == "item/plan/delta"
         || msg.method == "item/commandExecution/outputDelta"
         || msg.method == "item/fileChange/outputDelta") {
@@ -582,6 +584,10 @@ IncomingMessage parseIncomingLine(std::string_view line)
             if (p.item.has_value()) {
                 msg.itemDetail = extractItemDetail(*p.item);
                 msg.itemText = extractItemText(*p.item);
+                if (p.item->type == "reasoning") {
+                    msg.itemReasoningSummary = extractRawTextArray(p.item->summary, true);
+                    msg.itemReasoningContent = extractRawTextArray(p.item->content, true);
+                }
                 msg.itemId = std::move(p.item->id);
                 msg.itemType = std::move(p.item->type);
                 msg.itemStatus = std::move(p.item->status);

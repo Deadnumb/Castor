@@ -528,12 +528,18 @@ QString TranscriptSelectionArea::buildExportText() const {
             pit->second.kind != castor::text::PieceKind::AtomicCard) {
             const int s = qBound(0, slice.start, static_cast<int>(docText.size()));
             const int e = qBound(s, slice.end, static_cast<int>(docText.size()));
+            QString frag = docText.mid(s, e - s);
+            frag.remove(QChar(0x2009));
+            frag.remove(QChar(0x200A));
             pit->second.fullUnit = false;
-            pit->second.text = docText.mid(s, e - s).toStdString();
+            pit->second.text = frag.toStdString();
         } else {
             pit->second.fullUnit = true;
             if (pit->second.text.empty() && !docText.isEmpty()) {
-                pit->second.text = docText.toStdString();
+                QString fullClean = docText;
+                fullClean.remove(QChar(0x2009));
+                fullClean.remove(QChar(0x200A));
+                pit->second.text = fullClean.toStdString();
             }
         }
     };
@@ -610,4 +616,102 @@ void TranscriptSelectionArea::clearSelection() {
     m_pressedLink.clear();
     clearAllVisualSlices();
     markSelectionDirty(hadSelection);
+}
+
+void TranscriptSelectionArea::onMessageContentMutated(qint64 messageSeq,
+                                                      int minUnitId,
+                                                      int maxUnitId,
+                                                      bool fullMessageReset) {
+    if ((!hasSelection() && !m_dragging) || messageSeq <= 0) {
+        return;
+    }
+    const std::uint64_t seq = static_cast<std::uint64_t>(messageSeq);
+    const std::uint32_t minUid = static_cast<std::uint32_t>(qMax(0, minUnitId));
+    const std::uint32_t maxUid = static_cast<std::uint32_t>(qMax(minUnitId, maxUnitId));
+
+    if (m_range.isValid()) {
+        const castor::text::UnitKey startKey = m_range.start().key;
+        const castor::text::UnitKey endKey = m_range.end().key;
+        if (seq < startKey.messageSeq || seq > endKey.messageSeq) {
+            return;
+        }
+        if (seq == startKey.messageSeq && maxUid < startKey.unitId) {
+            return;
+        }
+        if (seq == endKey.messageSeq && minUid > endKey.unitId) {
+            return;
+        }
+    } else if (!m_dragging) {
+        return;
+    }
+
+    auto clampEndpoint = [&](castor::text::SelectionEndpoint &ep, EndpointSnapshot &snap,
+                             bool updateSnap) {
+        if (!ep.isValid() || ep.key.messageSeq != seq || ep.key.unitId < minUid ||
+            ep.key.unitId > maxUid) {
+            return true;
+        }
+        if (auto it = m_units.find(ep.key); it != m_units.end() && it->second) {
+            const int len = unitDocumentLength(it->second);
+            ep.offset = qBound(0, ep.offset, len);
+            if (updateSnap) {
+                snap = captureSnapshot(it->second);
+            }
+            return true;
+        }
+        return false;
+    };
+
+    const bool anchorAlive = clampEndpoint(m_range.anchor, m_anchorSnapshot, true);
+    const bool focusAlive = clampEndpoint(m_range.focus, m_focusSnapshot, true);
+    (void)clampEndpoint(m_anchorBaseStart, m_anchorSnapshot, false);
+    (void)clampEndpoint(m_anchorBaseEnd, m_anchorSnapshot, false);
+
+    if (fullMessageReset && !m_dragging && (!anchorAlive || !focusAlive)) {
+        scheduleDeferredVisualReapply();
+        return;
+    }
+
+    if (m_dragging && m_movedBeyondDrag) {
+        polish();
+    }
+    applySelectionDiff(true);
+    scheduleDeferredVisualReapply();
+    markSelectionDirty();
+}
+
+void TranscriptSelectionArea::applySelectionDiff(bool forceTextReapply) {
+    for (auto &[key, unit] : m_units) {
+        if (!unit) {
+            continue;
+        }
+        const int len = unitDocumentLength(unit);
+        const castor::text::UnitSlice next =
+            hasSelection() ? m_range.sliceFor(key, len) : castor::text::UnitSlice{};
+        const bool shouldForce = forceTextReapply && unit->role() == TranscriptUnit::Text &&
+                                 next.kind != castor::text::SliceKind::None && !next.isEmpty();
+        if (shouldForce || next != unit->lastAppliedSlice()) {
+            applyUnitVisualSlice(unit, next);
+        }
+    }
+}
+
+void TranscriptSelectionArea::scheduleDeferredVisualReapply() {
+    if (m_deferredReapplyQueued) {
+        return;
+    }
+    m_deferredReapplyQueued = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            m_deferredReapplyQueued = false;
+            if (m_dragging && m_movedBeyondDrag) {
+                flushDragUpdate();
+            }
+            if (hasSelection()) {
+                applySelectionDiff(true);
+                markSelectionDirty();
+            }
+        },
+        Qt::QueuedConnection);
 }

@@ -228,7 +228,10 @@ protected:
     void updatePolish() override;
 
 private slots:
-    void onMessageContentMutated(qint64 messageSeq, bool fullReset);
+    void onMessageContentMutated(qint64 messageSeq,
+                                 int minUnitId,
+                                 int maxUnitId,
+                                 bool fullMessageReset);
     void onModelStructureReset();
     void onAutoscrollTick();
 
@@ -243,7 +246,8 @@ private:
     bool shouldConsumePress(QQuickItem *target, TranscriptUnitAttached **outUnit) const;
     void handlePress(const QPointF &scenePos, Qt::KeyboardModifiers mods, quint64 timestampMs);
     void flushDragUpdate();
-    void applySelectionDiff();
+    void applySelectionDiff(bool forceTextReapply = false);
+    void scheduleDeferredVisualReapply();
     void applyUnitVisualSlice(TranscriptUnitAttached *unit, const castor::text::UnitSlice &slice);
     void clearAllVisualSlices();
     void markSelectionDirty(bool emitSignal = true);
@@ -296,4 +300,5 @@ private:
     mutable bool m_exportDirty = true;
     mutable QString m_cachedExportText;
     bool m_lastHasSelection = false;
+    bool m_deferredReapplyQueued = false;
 };

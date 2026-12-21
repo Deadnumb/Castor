@@ -226,6 +226,9 @@ bool WindowHost::eventFilter(QObject *watched, QEvent *event) {
             m_lastResizeSyncTimer.isValid() && m_lastResizeSyncTimer.elapsed() < 50) {
             return true;
         }
+        if (event->type() == QEvent::CursorChange) {
+            reapplyNativeCursor();
+        }
         if (event->type() == QEvent::KeyRelease) {
             auto *ke = static_cast<QKeyEvent *>(event);
             if (ke->key() == Qt::Key_Control) {

@@ -94,6 +94,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
   private:
     void attachNativeWindow();
     void detachNativeWindow();
+    void reapplyNativeCursor();
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();

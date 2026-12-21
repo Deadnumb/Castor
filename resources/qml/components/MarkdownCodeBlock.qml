@@ -16,8 +16,8 @@ Rectangle {
     property bool expanded: false
     readonly property font codeFont: layoutStore.codeEditorFont(codeCard.sf(Theme.fontCode))
     readonly property int maxCollapsedH: Math.round(440 * Theme.uiScale)
-    readonly property int padH: Math.round(12 * Theme.uiScale)
-    readonly property int padV: Math.round(10 * Theme.uiScale)
+    readonly property int padH: Math.round(14 * Theme.uiScale)
+    readonly property int padV: Math.round(12 * Theme.uiScale)
     readonly property int naturalContentH: Math.max(Math.round(28 * Theme.uiScale), codeText.implicitHeight + padV * 2)
     readonly property bool isOverflowing: naturalContentH > maxCollapsedH
 
@@ -45,7 +45,7 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(30 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(34 * Theme.uiScale)
             color: Theme.codeHeaderBg
 
             RowLayout {
@@ -195,7 +195,7 @@ Rectangle {
                 persistentSelection: true
                 wrapMode: codeCard.wrapLines ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                 textFormat: TextEdit.RichText
-                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:142%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
+                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:150%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
                 font: codeCard.codeFont
                 color: Theme.codeText
                 selectionColor: Theme.accentSelection

@@ -41,7 +41,8 @@ bool isInteractiveClassName(const QByteArray &className) {
 bool isInteractiveObjectName(const QString &name) {
     return name.startsWith(QLatin1String("btn_")) ||
            name.startsWith(QLatin1String("chat_trace_toggle_")) ||
-           name.startsWith(QLatin1String("chat_tool_toggle_"));
+           name.startsWith(QLatin1String("chat_tool_toggle_")) ||
+           name.startsWith(QLatin1String("chat_tool_group_toggle"));
 }
 
 bool isInsideAncestor(QQuickItem *item, const QQuickItem *ancestor) {
@@ -219,11 +220,11 @@ void TranscriptSelectionArea::reconnectModelSignals() {
     }
     const QMetaObject *mo = m_model->metaObject();
     const QByteArray mutatedSig =
-        QMetaObject::normalizedSignature("messageContentMutated(qint64,bool)");
+        QMetaObject::normalizedSignature("messageContentMutated(qint64,int,int,bool)");
     if (mo->indexOfSignal(mutatedSig.constData()) >= 0) {
         m_modelConnections.append(
-            connect(m_model, SIGNAL(messageContentMutated(qint64,bool)), this,
-                    SLOT(onMessageContentMutated(qint64,bool))));
+            connect(m_model, SIGNAL(messageContentMutated(qint64,int,int,bool)), this,
+                    SLOT(onMessageContentMutated(qint64,int,int,bool))));
     }
     if (auto *aim = qobject_cast<QAbstractItemModel *>(m_model)) {
         m_modelConnections.append(
@@ -232,22 +233,6 @@ void TranscriptSelectionArea::reconnectModelSignals() {
         m_modelConnections.append(
             connect(aim, &QAbstractItemModel::rowsRemoved, this,
                     [this](const QModelIndex &, int, int) { onModelStructureReset(); }));
-    }
-}
-
-void TranscriptSelectionArea::onMessageContentMutated(qint64 messageSeq, bool fullReset) {
-    if (fullReset) {
-        clearSelection();
-        return;
-    }
-    if (!hasSelection() || messageSeq <= 0) {
-        return;
-    }
-    const std::uint64_t seq = static_cast<std::uint64_t>(messageSeq);
-    const std::uint64_t startSeq = m_range.start().key.messageSeq;
-    const std::uint64_t endSeq = m_range.end().key.messageSeq;
-    if (seq >= startSeq && seq <= endSeq) {
-        clearSelection();
     }
 }
 
@@ -660,20 +645,6 @@ void TranscriptSelectionArea::onAutoscrollTick() {
 
     if (scrolled) {
         polish();
-    }
-}
-
-void TranscriptSelectionArea::applySelectionDiff() {
-    for (auto &[key, unit] : m_units) {
-        if (!unit) {
-            continue;
-        }
-        const int len = unitDocumentLength(unit);
-        const castor::text::UnitSlice next =
-            hasSelection() ? m_range.sliceFor(key, len) : castor::text::UnitSlice{};
-        if (next != unit->lastAppliedSlice()) {
-            applyUnitVisualSlice(unit, next);
-        }
     }
 }
 

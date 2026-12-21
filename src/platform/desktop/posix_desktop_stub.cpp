@@ -68,6 +68,8 @@ void WindowHost::attachNativeWindow() {}
 
 void WindowHost::detachNativeWindow() {}
 
+void WindowHost::reapplyNativeCursor() {}
+
 void WindowHost::minimizeWindow() {
     if (m_window) {
         m_window->showMinimized();

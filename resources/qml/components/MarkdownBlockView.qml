@@ -67,7 +67,7 @@ Item {
             selectByMouse: true
             activeFocusOnPress: false
             persistentSelection: true
-            wrapMode: TextEdit.Wrap
+            wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
             color: Theme.textPrimary
@@ -153,7 +153,7 @@ Item {
                     selectByMouse: true
                     activeFocusOnPress: false
                     persistentSelection: true
-                    wrapMode: TextEdit.Wrap
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                     textFormat: TextEdit.RichText
                     text: (root.block && root.block.html) || ""
                     color: Theme.textPrimary
@@ -206,7 +206,7 @@ Item {
             selectByMouse: true
             activeFocusOnPress: false
             persistentSelection: true
-            wrapMode: TextEdit.Wrap
+            wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
             color: Theme.textPrimary
@@ -414,7 +414,7 @@ Item {
                     selectByMouse: true
                     activeFocusOnPress: false
                     persistentSelection: true
-                    wrapMode: TextEdit.Wrap
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                     textFormat: TextEdit.RichText
                     text: bodyHtml
                     font.family: Theme.uiFont

@@ -4,13 +4,46 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
 
-// Compact single-line collapsible tool-call timeline with recessed expandable output cards.
-// Output cards stay bounded with horizontal and vertical overlay scrollbars and a copy button.
+// Calm collapsible tool-call timeline. Groups 2+ calls behind a quiet summary
+// row (keeping live running calls visible) and strips shell-wrapper noise from titles.
 ColumnLayout {
     id: toolList
+    property int rowIndex: 0
     property real messageSeq: 0
     property var toolCalls: []
-    spacing: Math.round(2 * Theme.uiScale)
+    property bool groupExpanded: false
+    spacing: Math.round(3 * Theme.uiScale)
+
+    readonly property var safeCalls: toolCalls || []
+    readonly property int totalCount: safeCalls.length
+    readonly property bool shouldGroup: totalCount >= 2
+
+    readonly property var groupStats: {
+        let running = 0
+        let failed = 0
+        let commands = 0
+        for (let i = 0; i < safeCalls.length; ++i) {
+            const c = safeCalls[i]
+            if (!c) continue
+            const st = String(c.status || "running")
+            if (st === "running") ++running
+            else if (st === "failed") ++failed
+            if (String(c.kind || "") === "command") ++commands
+        }
+        return { running: running, failed: failed, commands: commands }
+    }
+
+    readonly property bool allCommands: totalCount > 0 && groupStats.commands === totalCount
+    readonly property string groupSummaryText: {
+        const done = totalCount - groupStats.running
+        if (groupStats.running > 0) {
+            return (allCommands ? "正在运行命令 (" : "正在执行操作 (") + done + "/" + totalCount + ")"
+        }
+        const base = allCommands
+            ? ("已运行 " + totalCount + " 条命令")
+            : ("已完成 " + totalCount + " 项操作")
+        return groupStats.failed > 0 ? (base + " · " + groupStats.failed + " 个失败") : base
+    }
 
     function iconForKind(kind) {
         if (kind === "command") return "terminal"
@@ -26,8 +59,108 @@ ColumnLayout {
         return "工具调用"
     }
 
+    function cleanCommandTitle(rawTitle, kind) {
+        let s = String(rawTitle || "").trim()
+        if (kind !== "command" || s.length === 0) return s
+        const shellRe = /^(?:"[^"]*(?:pwsh|powershell|cmd|bash|sh|zsh)(?:\.exe)?"|'[^']*(?:pwsh|powershell|cmd|bash|sh|zsh)(?:\.exe)?'|\S*(?:pwsh|powershell|cmd|bash|sh|zsh)(?:\.exe)?)\s+(?:(?:-\w+|\/\w+)(?:\s+(?![-/"'])\S+)?\s+)*(?:-Command|-c|\/c|\/k|-lc|-cl)\s+([\s\S]+)$/i
+        const m = s.match(shellRe)
+        if (m && m[1]) {
+            s = m[1].trim()
+            if (s.length >= 2 && ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"')
+                                  || (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'"))) {
+                s = s.slice(1, -1).trim()
+            }
+        }
+        return s.replace(/\s+/g, " ")
+    }
+
+    // Grouped summary row shown whenever 2+ tool calls belong to one turn
+    Rectangle {
+        id: groupSummaryRow
+        visible: toolList.shouldGroup
+        readonly property bool isUnitSelected: TranscriptUnit.selected
+        Layout.minimumWidth: 0
+        Layout.maximumWidth: Math.max(40, toolList.width)
+        Layout.preferredWidth: Math.min(Math.max(40, toolList.width),
+                                        groupSummaryContent.implicitWidth + Math.round(14 * Theme.uiScale))
+        implicitHeight: Math.round(26 * Theme.uiScale)
+        radius: Theme.radiusControl
+        color: isUnitSelected
+            ? Theme.accentSelection
+            : (groupMa.containsMouse ? Theme.sidebarHover : "transparent")
+        border.width: isUnitSelected ? 1 : 0
+        border.color: isUnitSelected ? Theme.linkColor : "transparent"
+
+        Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+        Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+        TranscriptUnit.messageSeq: (toolList.shouldGroup && !toolList.groupExpanded) ? toolList.messageSeq : 0
+        TranscriptUnit.unitId: 299
+        TranscriptUnit.sub: 0
+        TranscriptUnit.role: TranscriptUnit.Atomic
+        TranscriptUnit.pieceKind: TranscriptUnit.AtomicCard
+        TranscriptUnit.exportText: toolList.groupSummaryText
+
+        RowLayout {
+            id: groupSummaryContent
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Math.round(4 * Theme.uiScale)
+            anchors.rightMargin: Math.round(6 * Theme.uiScale)
+            spacing: Math.round(6 * Theme.uiScale)
+
+            CastorRingSpinner {
+                visible: toolList.groupStats.running > 0
+                running: visible
+                Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                Layout.preferredHeight: Math.round(13 * Theme.uiScale)
+            }
+
+            VectorIcon {
+                visible: toolList.groupStats.running === 0
+                Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                Layout.preferredHeight: Math.round(13 * Theme.uiScale)
+                name: toolList.allCommands ? "terminal" : "tools"
+                color: Theme.textMuted
+            }
+
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: toolList.groupSummaryText
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontSm
+                font.weight: Font.Normal
+                color: Theme.textSecondary
+                elide: Text.ElideRight
+                renderType: Text.NativeRendering
+            }
+
+            VectorIcon {
+                Layout.preferredWidth: Math.round(11 * Theme.uiScale)
+                Layout.preferredHeight: Math.round(11 * Theme.uiScale)
+                name: "chevronRight"
+                color: Theme.textMuted
+                rotation: toolList.groupExpanded ? 90 : 0
+                Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
+            }
+        }
+
+        MouseArea {
+            id: groupMa
+            objectName: "chat_tool_group_toggle_" + toolList.rowIndex
+            Accessible.role: Accessible.Button
+            Accessible.name: (toolList.groupExpanded ? "Collapse " : "Expand ") + toolList.groupSummaryText
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: toolList.groupExpanded = !toolList.groupExpanded
+        }
+    }
+
     Repeater {
-        model: toolList.toolCalls || []
+        model: toolList.safeCalls
         delegate: ColumnLayout {
             id: card
             required property var modelData
@@ -38,7 +171,9 @@ ColumnLayout {
             readonly property string status: String(modelData.status || "running")
             readonly property bool isRunning: status === "running"
             readonly property bool isFailed: status === "failed"
-            readonly property string titleText: String(modelData.title || toolList.kindLabel(modelData.kind))
+            readonly property bool rowShown: !toolList.shouldGroup || toolList.groupExpanded || isRunning
+            readonly property string rawTitleText: String(modelData.title || toolList.kindLabel(modelData.kind))
+            readonly property string titleText: toolList.cleanCommandTitle(rawTitleText, modelData.kind)
             readonly property string detailText: String(modelData.detail || "")
             readonly property string outputText: String(modelData.output || "")
             readonly property string durText: String(modelData.durationText || "")
@@ -51,7 +186,9 @@ ColumnLayout {
             }
 
             objectName: "chat_tool_card_" + card.index
+            visible: card.rowShown
             Layout.fillWidth: true
+            Layout.leftMargin: toolList.shouldGroup ? Math.round(14 * Theme.uiScale) : 0
             spacing: Math.round(4 * Theme.uiScale)
 
             Timer {
@@ -64,7 +201,7 @@ ColumnLayout {
                 id: headerRow
                 readonly property bool isUnitSelected: TranscriptUnit.selected
                 Layout.fillWidth: true
-                implicitHeight: Math.round(25 * Theme.uiScale)
+                implicitHeight: Math.round(26 * Theme.uiScale)
                 radius: Theme.radiusControl
                 color: isUnitSelected
                     ? Theme.accentSelection
@@ -75,7 +212,7 @@ ColumnLayout {
                 Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
                 Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
 
-                TranscriptUnit.messageSeq: toolList.messageSeq
+                TranscriptUnit.messageSeq: card.rowShown ? toolList.messageSeq : 0
                 TranscriptUnit.unitId: 300 + card.index * 2
                 TranscriptUnit.sub: 0
                 TranscriptUnit.role: TranscriptUnit.Atomic
@@ -86,13 +223,13 @@ ColumnLayout {
                     anchors.fill: parent
                     anchors.leftMargin: Math.round(6 * Theme.uiScale)
                     anchors.rightMargin: Math.round(6 * Theme.uiScale)
-                    spacing: Math.round(6 * Theme.uiScale)
+                    spacing: Math.round(7 * Theme.uiScale)
 
                     VectorIcon {
                         Layout.preferredWidth: Math.round(13 * Theme.uiScale)
                         Layout.preferredHeight: Math.round(13 * Theme.uiScale)
                         name: toolList.iconForKind(card.modelData.kind)
-                        color: card.isFailed ? Theme.statusFailed : Theme.textSecondary
+                        color: card.isFailed ? Theme.statusFailed : Theme.textMuted
                     }
 
                     Text {
@@ -100,8 +237,8 @@ ColumnLayout {
                         text: card.titleText
                         font.family: card.modelData.kind === "command" ? Theme.monoFont : Theme.uiFont
                         font.pixelSize: Theme.fontXs
-                        font.weight: Font.Bold
-                        color: card.isFailed ? Theme.statusFailed : Theme.textPrimary
+                        font.weight: Font.Normal
+                        color: card.isFailed ? Theme.statusFailed : Theme.textSecondary
                         elide: Text.ElideRight
                         renderType: Text.NativeRendering
                     }
@@ -127,7 +264,7 @@ ColumnLayout {
                         Layout.preferredWidth: Math.round(12 * Theme.uiScale)
                         Layout.preferredHeight: Math.round(12 * Theme.uiScale)
                         name: card.isFailed ? "close" : "check"
-                        color: card.isFailed ? Theme.statusFailed : Theme.statusGreen
+                        color: card.isFailed ? Theme.statusFailed : Theme.textMuted
                     }
 
                     VectorIcon {
@@ -155,15 +292,15 @@ ColumnLayout {
             }
 
             Rectangle {
-                visible: card.expanded && card.canExpand
+                visible: card.rowShown && card.expanded && card.canExpand
                 Layout.fillWidth: true
                 Layout.leftMargin: Math.round(18 * Theme.uiScale)
-                Layout.preferredHeight: Math.min(Math.round(280 * Theme.uiScale),
-                                                 Math.max(Math.round(38 * Theme.uiScale), detailEdit.implicitHeight + Math.round(18 * Theme.uiScale)))
+                Layout.preferredHeight: Math.min(Math.round(288 * Theme.uiScale),
+                                                 Math.max(Math.round(42 * Theme.uiScale), detailEdit.implicitHeight + Math.round(22 * Theme.uiScale)))
                 radius: Theme.radiusCard
                 color: Theme.codeCardBg
                 border.width: 1
-                border.color: card.isFailed ? Theme.calloutDangerAccent : Theme.borderSoft
+                border.color: card.isFailed ? Theme.calloutDangerAccent : Theme.border
                 clip: true
 
                 Flickable {
@@ -171,8 +308,10 @@ ColumnLayout {
                     readonly property bool canScrollV: contentHeight > height + 1
                     readonly property bool canScrollH: contentWidth > width + 1
                     anchors.fill: parent
-                    anchors.margins: Math.round(8 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(32 * Theme.uiScale)
+                    anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                    anchors.topMargin: Math.round(10 * Theme.uiScale)
+                    anchors.bottomMargin: Math.round(10 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(34 * Theme.uiScale)
                     contentWidth: Math.max(width, detailEdit.implicitWidth)
                     contentHeight: detailEdit.implicitHeight
                     clip: true
@@ -233,7 +372,7 @@ ColumnLayout {
                         selectedTextColor: Theme.textPrimary
                         renderType: Text.NativeRendering
 
-                        TranscriptUnit.messageSeq: (card.expanded && card.canExpand) ? toolList.messageSeq : 0
+                        TranscriptUnit.messageSeq: (card.rowShown && card.expanded && card.canExpand) ? toolList.messageSeq : 0
                         TranscriptUnit.unitId: 300 + card.index * 2 + 1
                         TranscriptUnit.sub: 0
                         TranscriptUnit.role: TranscriptUnit.Text
@@ -250,12 +389,12 @@ ColumnLayout {
                     tooltipText: card.copied ? "已复制" : "复制输出"
                     iconName: card.copied ? "check" : "copy"
                     iconSize: Math.round(12 * Theme.uiScale)
-                    implicitWidth: Math.round(22 * Theme.uiScale)
-                    implicitHeight: Math.round(22 * Theme.uiScale)
+                    implicitWidth: Math.round(24 * Theme.uiScale)
+                    implicitHeight: Math.round(24 * Theme.uiScale)
                     anchors.top: parent.top
                     anchors.right: parent.right
-                    anchors.topMargin: Math.round(6 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                    anchors.topMargin: Math.round(7 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(7 * Theme.uiScale)
                     onClicked: {
                         agentBridge.copyToClipboard(card.combinedOutput)
                         card.copied = true

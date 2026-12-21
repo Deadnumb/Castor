@@ -61,6 +61,8 @@ struct IncomingMessage {
     std::string itemCommand;
     std::string itemDetail;
     std::string itemText;
+    std::string itemReasoningSummary;
+    std::string itemReasoningContent;
     std::string itemOutput;
     int itemExitCode = 0;
     bool hasItemExitCode = false;

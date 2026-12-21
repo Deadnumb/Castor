@@ -22,9 +22,12 @@ Rectangle {
         onActiveChanged: if (active) docPane.paneActivated()
     }
 
-    readonly property int sidePad: 24
-    readonly property int maxMeasure: 840
-    readonly property int availableW: Math.max(160, docList.width - sidePad * 2)
+    readonly property int sidePad: Math.round(24 * Theme.uiScale)
+    readonly property int effectiveSidePad: docList.width < Math.round(160 * Theme.uiScale)
+        ? Math.round(14 * Theme.uiScale)
+        : sidePad
+    readonly property int maxMeasure: Math.round(840 * Theme.uiScale)
+    readonly property int availableW: Math.max(40, docList.width - effectiveSidePad * 2)
     readonly property int contentMeasureW: (docData && docData.isMarkdown === false)
                                            ? availableW
                                            : Math.min(availableW, maxMeasure)

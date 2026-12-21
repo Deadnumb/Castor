@@ -41,14 +41,17 @@ Rectangle {
         contextMenuHost.openContextMenu(anchorItem, localX, localY, items)
     }
 
-    readonly property int sidePad: Math.round(16 * Theme.uiScale)
+    readonly property int sidePad: Math.round(24 * Theme.uiScale)
+    readonly property int effectiveSidePad: width < Math.round(160 * Theme.uiScale)
+        ? Math.round(14 * Theme.uiScale)
+        : sidePad
     readonly property int maxMeasure: Math.round(736 * Theme.uiScale)
-    readonly property int contentMeasure: Math.max(180, Math.min(width - sidePad * 2, maxMeasure))
+    readonly property int contentMeasure: Math.max(40, Math.min(width - effectiveSidePad * 2, maxMeasure))
 
-    // Compact floating composer height: ~48px editor area (~98px total card), grows smoothly to 220px.
-    readonly property real minComposerH: Math.round(98 * Theme.uiScale)
-    readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(220 * Theme.uiScale, height * 0.36)))
-    readonly property real contentComposerH: Math.round(Math.max(48 * Theme.uiScale, promptInput.contentHeight + 8 * Theme.uiScale) + 50 * Theme.uiScale)
+    // Compact floating composer height: ~54px editor area (~106px total card), grows smoothly to 228px.
+    readonly property real minComposerH: Math.round(106 * Theme.uiScale)
+    readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(228 * Theme.uiScale, height * 0.36)))
+    readonly property real contentComposerH: Math.round(Math.max(52 * Theme.uiScale, promptInput.contentHeight + 10 * Theme.uiScale) + 54 * Theme.uiScale)
     readonly property real composerBoxH: Math.max(minComposerH, Math.min(maxComposerH, contentComposerH))
 
     function sendCurrentPrompt() {
@@ -141,7 +144,7 @@ Rectangle {
             id: msgList
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sidePad: chatPane.sidePad
+            sidePad: chatPane.effectiveSidePad
             maxMeasure: chatPane.maxMeasure
             onPaneActivated: chatPane.paneActivated()
             onTypeAheadRequested: function(text) {
@@ -177,7 +180,7 @@ Rectangle {
                 anchors.top: parent.top
                 anchors.topMargin: Math.round(6 * Theme.uiScale)
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: Math.round(14 * Theme.uiScale)
+                anchors.bottomMargin: Math.round(16 * Theme.uiScale)
                 radius: Theme.radiusComposer
                 color: Theme.composerBg
                 border.width: 1
@@ -187,11 +190,11 @@ Rectangle {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Math.round(12 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                    anchors.topMargin: Math.round(8 * Theme.uiScale)
-                    anchors.bottomMargin: Math.round(8 * Theme.uiScale)
-                    spacing: Math.round(6 * Theme.uiScale)
+                    anchors.leftMargin: Math.round(14 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(12 * Theme.uiScale)
+                    anchors.topMargin: Math.round(10 * Theme.uiScale)
+                    anchors.bottomMargin: Math.round(10 * Theme.uiScale)
+                    spacing: Math.round(8 * Theme.uiScale)
 
                     ScrollView {
                         id: inputScroll

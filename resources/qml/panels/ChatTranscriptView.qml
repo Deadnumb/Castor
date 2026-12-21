@@ -10,7 +10,7 @@ import "../ui"
 Item {
     id: transcriptView
 
-    property int sidePad: Math.round(16 * Theme.uiScale)
+    property int sidePad: Math.round(24 * Theme.uiScale)
     property int maxMeasure: Math.round(736 * Theme.uiScale)
     property alias stickToBottom: msgList.stickToBottom
     readonly property bool hasSelection: Boolean(selectionArea.hasSelection)
@@ -38,6 +38,13 @@ Item {
         model: agentBridge.messageModel
         flickable: msgList
 
+        onDraggingChanged: {
+            if (dragging) {
+                msgList.pendingWheelDelta = 0
+                msgList.stickToBottom = false
+                autoScrollTimer.stop()
+            }
+        }
         onAutoscrollStarted: {
             msgList.pendingWheelDelta = 0
             msgList.stickToBottom = false
@@ -88,7 +95,7 @@ Item {
             interval: 60
             repeat: false
             onTriggered: {
-                if (msgList.stickToBottom && msgList.count > 0) {
+                if (msgList.stickToBottom && !selectionArea.dragging && !selectionArea.hasSelection && msgList.count > 0) {
                     msgList.scrollToBottom()
                 }
             }
@@ -207,7 +214,7 @@ Item {
             }
         }
         onContentHeightChanged: {
-            if (agentBridge.streaming && stickToBottom && !autoScrollTimer.running) {
+            if (agentBridge.streaming && msgList.stickToBottom && !selectionArea.dragging && !selectionArea.hasSelection && !autoScrollTimer.running) {
                 autoScrollTimer.start()
             }
         }

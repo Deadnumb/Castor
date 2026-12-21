@@ -19,10 +19,11 @@ Item {
     required property var notices
     required property var toolCalls
     required property var committedModel
+    required property var tailModel
     required property var tailBlocks
     required property bool streaming
 
-    property int sidePad: Math.round(16 * Theme.uiScale)
+    property int sidePad: Math.round(24 * Theme.uiScale)
     property int maxMeasure: Math.round(736 * Theme.uiScale)
 
     readonly property double msgSeq: Number(messageSeq || 0)
@@ -32,11 +33,15 @@ Item {
     readonly property bool hasNotices: Boolean(notices && notices.length > 0)
     readonly property bool hasTools: Boolean(toolCalls && toolCalls.length > 0)
     readonly property bool hasCommitted: Boolean(committedModel && committedModel.count > 0)
-    readonly property bool hasTail: Boolean(tailBlocks && tailBlocks.length > 0)
+    readonly property bool hasTail: Boolean((tailModel && tailModel.count > 0) || (tailBlocks && tailBlocks.length > 0))
     readonly property bool hasBody: hasCommitted || hasTail
-    readonly property int maxUserBubbleW: Math.max(Math.round(140 * Theme.uiScale), Math.round(msgCol.width * 0.80))
-    readonly property int userPadH: Math.round(14 * Theme.uiScale)
-    readonly property int userPadV: Math.round(10 * Theme.uiScale)
+    readonly property int effectiveSidePad: (width > 0 && width < Math.round(160 * Theme.uiScale))
+        ? Math.round(14 * Theme.uiScale)
+        : sidePad
+    readonly property int maxUserBubbleW: Math.max(Math.min(msgCol.width, Math.round(140 * Theme.uiScale)),
+                                                   Math.round(msgCol.width * 0.80))
+    readonly property int userPadH: Math.round(15 * Theme.uiScale)
+    readonly property int userPadV: Math.round(11 * Theme.uiScale)
     readonly property int maxUserTextW: Math.max(60, maxUserBubbleW - userPadH * 2)
     readonly property int collapsedUserTextH: Math.round(Theme.chatFontSize * 1.48 * 8)
     readonly property bool isLongUserPrompt: isUser && (rawText.length > 600 || rawText.split("\n").length > 8)
@@ -77,20 +82,24 @@ Item {
 
     ColumnLayout {
         id: msgCol
-        width: Math.max(180, Math.min(parent.width - rowRoot.sidePad * 2, rowRoot.maxMeasure))
+        width: Math.max(40, Math.min(parent.width - rowRoot.effectiveSidePad * 2, rowRoot.maxMeasure))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Math.round(6 * Theme.uiScale)
+        spacing: Math.round(8 * Theme.uiScale)
 
         // Quiet collapsible reasoning disclosure (shimmer while active; hidden once finished if no real reasoning exists)
         ColumnLayout {
             visible: !rowRoot.isUser && (rowRoot.hasRealReasoning || rowRoot.streaming)
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
             spacing: Math.round(4 * Theme.uiScale)
 
             Rectangle {
                 objectName: "chat_trace_toggle_" + rowRoot.index
                 Accessible.role: Accessible.Button
                 Accessible.name: rowRoot.traceExpanded ? "Collapse reasoning" : "Expand reasoning"
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: msgCol.width
                 implicitWidth: reasonHeaderRow.implicitWidth + Math.round(12 * Theme.uiScale)
                 implicitHeight: Math.round(24 * Theme.uiScale)
                 radius: Theme.radiusControl
@@ -161,7 +170,7 @@ Item {
                 selectByMouse: true
                 activeFocusOnPress: false
                 persistentSelection: true
-                wrapMode: TextEdit.Wrap
+                wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                 text: rowRoot.reasoningText || ""
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.fontXs
@@ -184,6 +193,8 @@ Item {
         ColumnLayout {
             visible: !rowRoot.isUser && rowRoot.hasNotices
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
             spacing: Math.round(4 * Theme.uiScale)
 
             Repeater {
@@ -271,6 +282,9 @@ Item {
         ChatToolCallList {
             visible: !rowRoot.isUser && rowRoot.hasTools
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
+            rowIndex: rowRoot.index
             messageSeq: rowRoot.isUser ? 0 : rowRoot.msgSeq
             toolCalls: rowRoot.toolCalls
         }
@@ -315,7 +329,7 @@ Item {
                         selectByMouse: true
                         activeFocusOnPress: false
                         persistentSelection: true
-                        wrapMode: TextEdit.Wrap
+                        wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                         text: rowRoot.rawText
                         font.family: Theme.uiFont
                         font.pixelSize: Theme.chatFontSize
@@ -402,7 +416,9 @@ Item {
         ColumnLayout {
             visible: !rowRoot.isUser && rowRoot.hasCommitted
             Layout.fillWidth: true
-            spacing: Math.round(6 * Theme.uiScale)
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
+            spacing: Math.round(8 * Theme.uiScale)
 
             Repeater {
                 model: rowRoot.isUser ? null : rowRoot.committedModel
@@ -414,27 +430,33 @@ Item {
                     messageSeq: rowRoot.msgSeq
                     compact: true
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: msgCol.width
                     Layout.preferredHeight: implicitHeight
                 }
             }
         }
 
-        // Live streaming tail display units share the identical MarkdownBlockView path
+        // Live streaming tail display units update in place via tailModel (zero delegate teardown)
         ColumnLayout {
             visible: !rowRoot.isUser && rowRoot.streaming && rowRoot.hasTail
             Layout.fillWidth: true
-            spacing: Math.round(6 * Theme.uiScale)
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
+            spacing: Math.round(8 * Theme.uiScale)
 
             Repeater {
-                model: (!rowRoot.isUser && rowRoot.streaming) ? (rowRoot.tailBlocks || []) : []
+                model: (!rowRoot.isUser && rowRoot.streaming) ? rowRoot.tailModel : null
                 delegate: MarkdownBlockView {
-                    required property var modelData
+                    required property var blockData
                     required property int index
-                    block: modelData
+                    block: blockData
                     blockIndex: index
                     messageSeq: rowRoot.msgSeq
                     compact: true
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: msgCol.width
                     Layout.preferredHeight: implicitHeight
                 }
             }
@@ -444,6 +466,8 @@ Item {
         RowLayout {
             visible: !rowRoot.isUser && !rowRoot.streaming && (rowRoot.hasBody || rowRoot.hasTools || rowRoot.hasNotices)
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
             spacing: Math.round(8 * Theme.uiScale)
 
             CastorIconButton {

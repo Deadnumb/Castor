@@ -68,9 +68,9 @@ Rectangle {
     readonly property int innerAvailableW: Math.max(120, width - 2)
     readonly property var colWidths: TableLayout.scaleTableColumns(colUnits, innerAvailableW, sf(Theme.fontSm), Theme.uiScale)
     readonly property int totalTableW: TableLayout.sumWidths(colWidths, innerAvailableW)
-    readonly property int cellPadH: Math.round(10 * Theme.uiScale)
-    readonly property int cellPadV: Math.round(6 * Theme.uiScale)
-    readonly property int minRowH: Math.round(30 * Theme.uiScale)
+    readonly property int cellPadH: Math.round(12 * Theme.uiScale)
+    readonly property int cellPadV: Math.round(8 * Theme.uiScale)
+    readonly property int minRowH: Math.round(34 * Theme.uiScale)
 
     function colWidthAt(idx) {
         if (idx >= 0 && idx < colWidths.length) return colWidths[idx]
@@ -147,7 +147,7 @@ Rectangle {
                                 selectByMouse: true
                                 activeFocusOnPress: false
                                 persistentSelection: true
-                                wrapMode: TextEdit.Wrap
+                                wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                                 textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                 horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                 text: rawHtml
@@ -221,7 +221,7 @@ Rectangle {
                                     selectByMouse: true
                                     activeFocusOnPress: false
                                     persistentSelection: true
-                                    wrapMode: TextEdit.Wrap
+                                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                                     textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                     horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
                                     text: rawHtml

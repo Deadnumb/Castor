@@ -3,9 +3,14 @@
 #include "platform/desktop/window_backdrop.h"
 
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -40,6 +45,178 @@ struct CastorProcessMemoryCountersEx2 {
 };
 
 constexpr UINT_PTR kResizeSubclassId = 1;
+
+// Build a DPI-scaled 32-bit ARGB I-beam cursor (dark core + 1px light halo) so Windows 11
+// DirectComposition/MPO never renders the legacy monochrome XOR IDC_IBEAM transparent during
+// high-frequency D3D11 frame presentation across light, dark, and acrylic surfaces.
+HCURSOR createColorIBeamCursorForDpi(UINT dpi) {
+    const int baseSize = GetSystemMetricsForDpi(SM_CXCURSOR, dpi > 0 ? dpi : 96);
+    const int size = std::clamp(baseSize, 24, 64);
+    const double scale = static_cast<double>(dpi > 0 ? dpi : 96) / 96.0;
+
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(BITMAPV5HEADER);
+    bi.bV5Width = size;
+    bi.bV5Height = -size;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    void *bits = nullptr;
+    HDC screenDc = GetDC(nullptr);
+    HBITMAP colorBmp =
+        CreateDIBSection(screenDc, reinterpret_cast<const BITMAPINFO *>(&bi), DIB_RGB_COLORS,
+                         &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+    if (!colorBmp || !bits) {
+        if (colorBmp) {
+            DeleteObject(colorBmp);
+        }
+        return nullptr;
+    }
+
+    auto *pixels = static_cast<std::uint32_t *>(bits);
+    std::fill_n(pixels, size * size, 0u);
+
+    const int cx = size / 2;
+    const int cy = size / 2;
+    const int halfH = std::max(7, static_cast<int>(std::lround(8.5 * scale)));
+    const int topY = std::max(2, cy - halfH);
+    const int botY = std::min(size - 3, cy + halfH);
+    const int serifHalf = std::max(3, static_cast<int>(std::lround(3.2 * scale)));
+    const int stemHalf = (scale >= 1.75) ? 1 : 0;
+
+    std::vector<std::uint8_t> coreMask(static_cast<std::size_t>(size * size), 0);
+    auto markCore = [&](int x, int y) {
+        if (x >= 1 && x < size - 1 && y >= 1 && y < size - 1) {
+            coreMask[static_cast<std::size_t>(y * size + x)] = 1;
+        }
+    };
+
+    for (int y = topY + 1; y <= botY - 1; ++y) {
+        for (int dx = -stemHalf; dx <= stemHalf; ++dx) {
+            markCore(cx + dx, y);
+        }
+    }
+    for (int dx = -serifHalf; dx <= serifHalf; ++dx) {
+        const int capOffset = (std::abs(dx) <= 1) ? 1 : 0;
+        markCore(cx + dx, topY + capOffset);
+        markCore(cx + dx, botY - capOffset);
+        if (scale >= 1.45 && std::abs(dx) > 1) {
+            markCore(cx + dx, topY);
+            markCore(cx + dx, botY);
+        }
+    }
+
+    constexpr std::uint32_t kHaloPixel = 0xEBF8FAFCu;
+    constexpr std::uint32_t kCorePixel = 0xFF111318u;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            if (coreMask[static_cast<std::size_t>(y * size + x)]) {
+                pixels[y * size + x] = kCorePixel;
+                continue;
+            }
+            bool adjacent = false;
+            for (int oy = -1; oy <= 1 && !adjacent; ++oy) {
+                const int ny = y + oy;
+                if (ny < 0 || ny >= size) continue;
+                for (int ox = -1; ox <= 1; ++ox) {
+                    const int nx = x + ox;
+                    if (nx >= 0 && nx < size &&
+                        coreMask[static_cast<std::size_t>(ny * size + nx)]) {
+                        adjacent = true;
+                        break;
+                    }
+                }
+            }
+            if (adjacent) {
+                pixels[y * size + x] = kHaloPixel;
+            }
+        }
+    }
+
+    HBITMAP maskBmp = CreateBitmap(size, size, 1, 1, nullptr);
+    ICONINFO ii{};
+    ii.fIcon = FALSE;
+    ii.xHotspot = static_cast<DWORD>(cx);
+    ii.yHotspot = static_cast<DWORD>(cy);
+    ii.hbmMask = maskBmp;
+    ii.hbmColor = colorBmp;
+    HCURSOR cursor = reinterpret_cast<HCURSOR>(CreateIconIndirect(&ii));
+
+    DeleteObject(colorBmp);
+    if (maskBmp) {
+        DeleteObject(maskBmp);
+    }
+    return cursor;
+}
+
+HCURSOR cachedColorIBeamCursor(UINT dpi) {
+    struct Cache {
+        std::unordered_map<UINT, HCURSOR> byDpi;
+        ~Cache() {
+            for (auto &[key, hc] : byDpi) {
+                (void)key;
+                if (hc) {
+                    DestroyIcon(reinterpret_cast<HICON>(hc));
+                }
+            }
+        }
+    };
+    static Cache cache;
+    const UINT key = dpi > 0 ? dpi : 96;
+    if (auto it = cache.byDpi.find(key); it != cache.byDpi.end() && it->second) {
+        return it->second;
+    }
+    HCURSOR created = createColorIBeamCursorForDpi(key);
+    if (created) {
+        cache.byDpi[key] = created;
+        return created;
+    }
+    return LoadCursor(nullptr, IDC_IBEAM);
+}
+
+HCURSOR resolveNativeCursorForWindow(QWindow *window, UINT dpi) {
+    const Qt::CursorShape shape = window ? window->cursor().shape() : Qt::ArrowCursor;
+    switch (shape) {
+    case Qt::IBeamCursor:
+        return cachedColorIBeamCursor(dpi);
+    case Qt::PointingHandCursor:
+        return LoadCursor(nullptr, IDC_HAND);
+    case Qt::SplitHCursor:
+    case Qt::SizeHorCursor:
+        return LoadCursor(nullptr, IDC_SIZEWE);
+    case Qt::SplitVCursor:
+    case Qt::SizeVerCursor:
+        return LoadCursor(nullptr, IDC_SIZENS);
+    case Qt::SizeFDiagCursor:
+        return LoadCursor(nullptr, IDC_SIZENWSE);
+    case Qt::SizeBDiagCursor:
+        return LoadCursor(nullptr, IDC_SIZENESW);
+    case Qt::SizeAllCursor:
+        return LoadCursor(nullptr, IDC_SIZEALL);
+    case Qt::WaitCursor:
+        return LoadCursor(nullptr, IDC_WAIT);
+    case Qt::BusyCursor:
+        return LoadCursor(nullptr, IDC_APPSTARTING);
+    case Qt::CrossCursor:
+        return LoadCursor(nullptr, IDC_CROSS);
+    case Qt::ForbiddenCursor:
+        return LoadCursor(nullptr, IDC_NO);
+    case Qt::UpArrowCursor:
+        return LoadCursor(nullptr, IDC_UPARROW);
+    case Qt::OpenHandCursor:
+    case Qt::ClosedHandCursor:
+    case Qt::BitmapCursor:
+        return nullptr;
+    default:
+        return LoadCursor(nullptr, IDC_ARROW);
+    }
+}
 
 // Round physical dimensions to the nearest value that survives Qt's integer logical-pixel
 // round-trip (qRound(phys / dpr) * dpr) so DXGI_SCALING_STRETCH never blurs or shimmers by 1px.
@@ -206,6 +383,34 @@ void WindowHost::detachNativeWindow() {
         }
     }
     m_inSizeMove = false;
+}
+
+void WindowHost::reapplyNativeCursor() {
+    if (!m_window || m_nativeHandle == 0 || QGuiApplication::overrideCursor()) {
+        return;
+    }
+    if (m_window->cursor().shape() != Qt::IBeamCursor) {
+        return;
+    }
+    HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle);
+    if (!IsWindow(hwnd) || IsIconic(hwnd)) {
+        return;
+    }
+    POINT pt{};
+    if (!GetCursorPos(&pt) || WindowFromPoint(pt) != hwnd) {
+        return;
+    }
+    RECT cr{};
+    if (!GetClientRect(hwnd, &cr)) {
+        return;
+    }
+    POINT clientPt = pt;
+    if (!ScreenToClient(hwnd, &clientPt) || !PtInRect(&cr, clientPt)) {
+        return;
+    }
+    if (HCURSOR hc = cachedColorIBeamCursor(GetDpiForWindow(hwnd))) {
+        SetCursor(hc);
+    }
 }
 
 void WindowHost::minimizeWindow() {
@@ -525,6 +730,20 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
             refreshWindowBackdropAndFrame(m_nativeHandle, m_darkMode, m_maximized, m_windowActive,
                                           backdropStyle, true);
             scheduleWindowRepaint();
+        }
+        break;
+    }
+
+    case WM_SETCURSOR: {
+        // Qt leaves WNDCLASS.hCursor null and only handles override cursors on WM_SETCURSOR.
+        // Explicitly re-apply the live cursor in HTCLIENT so Windows mouse-vanish, identical-shape
+        // QPA cache skips, or DComp XOR I-beam glitches never leave the pointer invisible.
+        if (LOWORD(msg->lParam) == HTCLIENT && !QGuiApplication::overrideCursor()) {
+            if (HCURSOR hc = resolveNativeCursorForWindow(m_window, GetDpiForWindow(msg->hwnd))) {
+                SetCursor(hc);
+                *result = TRUE;
+                return true;
+            }
         }
         break;
     }

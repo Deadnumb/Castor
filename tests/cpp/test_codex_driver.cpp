@@ -392,6 +392,70 @@ int testCodexReasoningNoticesCompactionRerouteAndTokenUsage()
     return 0;
 }
 
+int testCodexMultiItemSeparationShellStripAndFullReasoning()
+{
+    std::vector<nlohmann::json> sent;
+    CodexDriver driver([&](std::string_view line) {
+        auto doc = nlohmann::json::parse(line, nullptr, false);
+        if (!doc.is_object()) return false;
+        sent.push_back(std::move(doc));
+        return true;
+    });
+
+    std::string body;
+    std::string reasoning;
+    std::vector<CodexDriver::ToolCallEvent> tools;
+    driver.onDeltaReceived = [&](const std::string &d) { body += d; };
+    driver.onReasoningDelta = [&](const std::string &d) { reasoning += d; };
+    driver.onToolCallUpdated = [&](const CodexDriver::ToolCallEvent &ev) { tools.push_back(ev); };
+
+    driver.sendPrompt(".", "", "Analyze repo");
+    const int initId = sent.back()["id"].get<int>();
+    driver.feedOutputForTesting(
+        nlohmann::json{{"id", initId}, {"result", nlohmann::json::object()}}.dump() + "\n");
+    const int threadReqId = sent.back()["id"].get<int>();
+    driver.feedOutputForTesting(
+        nlohmann::json{{"id", threadReqId}, {"result", {{"thread", {{"id", "thr-sep"}}}}}}.dump() + "\n");
+    const int turnReqId = sent.back()["id"].get<int>();
+
+    std::string stream;
+    stream += nlohmann::json{{"id", turnReqId}, {"result", {{"turn", {{"id", "turn-sep"}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "turn/started"}, {"params", {{"turn", {{"id", "turn-sep"}}}}}}.dump() + "\n";
+    // Streamed short summary followed by full content[] on item/completed.
+    stream += nlohmann::json{{"method", "item/reasoning/summaryTextDelta"},
+                             {"params", {{"turnId", "turn-sep"}, {"itemId", "rs-1"}, {"delta", "Scanning repo"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/completed"},
+                             {"params", {{"turnId", "turn-sep"},
+                                         {"item", {{"id", "rs-1"}, {"type", "reasoning"},
+                                                   {"summary", {"Scanning repo"}},
+                                                   {"content", {"Detailed step A", "Detailed step B"}}}}}}}.dump() + "\n";
+    // First commentary agentMessage item, then pwsh-wrapped commandExecution, then second heading item.
+    stream += nlohmann::json{{"method", "item/agentMessage/delta"},
+                             {"params", {{"turnId", "turn-sep"}, {"itemId", "msg-1"}, {"delta", "我先浏览仓库。"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/started"},
+                             {"params", {{"turnId", "turn-sep"},
+                                         {"item", {{"id", "cmd-1"}, {"type", "commandExecution"},
+                                                   {"command", "\"C:\\Users\\Conqu\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe\" -Command \"Get-ChildItem -Name\""}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/completed"},
+                             {"params", {{"turnId", "turn-sep"},
+                                         {"item", {{"id", "cmd-1"}, {"type", "commandExecution"},
+                                                   {"command", "\"C:\\Users\\Conqu\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe\" -Command \"Get-ChildItem -Name\""},
+                                                   {"exitCode", 0}, {"durationMs", 900}}}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "item/agentMessage/delta"},
+                             {"params", {{"turnId", "turn-sep"}, {"itemId", "msg-2"}, {"delta", "## Castor 项目概览\n\n- 定位：原生客户端"}}}}.dump() + "\n";
+    stream += nlohmann::json{{"method", "turn/completed"},
+                             {"params", {{"turn", {{"id", "turn-sep"}, {"status", "completed"}}}}}}.dump() + "\n";
+    driver.feedOutputForTesting(stream);
+
+    CODEX_CHECK(body == "我先浏览仓库。\n\n## Castor 项目概览\n\n- 定位：原生客户端");
+    CODEX_CHECK(reasoning.find("Scanning repo") != std::string::npos);
+    CODEX_CHECK(reasoning.find("Detailed step A\nDetailed step B") != std::string::npos);
+    CODEX_CHECK(!tools.empty());
+    CODEX_CHECK(tools.back().title == "Get-ChildItem -Name");
+    CODEX_CHECK(tools.back().detail.find("pwsh.exe") != std::string::npos);
+    return 0;
+}
+
 int testChildProcessPipeRoundTrip()
 {
     castor::platform::ChildProcess proc;
@@ -450,6 +514,7 @@ int runCodexDriverTests()
     if (testCodexResumeFallbackAndItemCompletedText() != 0) return 1;
     if (testCodexFiveBucketClassification() != 0) return 1;
     if (testCodexReasoningNoticesCompactionRerouteAndTokenUsage() != 0) return 1;
+    if (testCodexMultiItemSeparationShellStripAndFullReasoning() != 0) return 1;
     if (testChildProcessPipeRoundTrip() != 0) return 1;
     std::fprintf(stdout, "PASS test_codex_driver (handshake + coalescing + reverse decline + interrupt + resume fallback + 5-bucket + reasoning + notices + tokenUsage + child_process pipes)\n");
     return 0;
