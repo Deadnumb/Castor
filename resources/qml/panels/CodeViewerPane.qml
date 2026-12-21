@@ -13,7 +13,6 @@ Rectangle {
     property string zoomCategory: "code"
     property real codeScale: Theme.codeScale
     property bool isActivePane: true
-    property int cornerActionsInset: 0
     property var contextMenuHost: null
     signal paneActivated()
 
@@ -175,7 +174,7 @@ Rectangle {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                anchors.rightMargin: Math.round(8 * Theme.uiScale) + viewer.cornerActionsInset
+                anchors.rightMargin: Math.round(8 * Theme.uiScale)
                 spacing: Math.round(8 * Theme.uiScale)
 
                 Rectangle {

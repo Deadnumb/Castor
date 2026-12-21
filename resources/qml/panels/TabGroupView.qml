@@ -20,12 +20,6 @@ Rectangle {
     readonly property string groupId: (groupData && groupData.id) ? groupData.id : ""
     readonly property var tabIds: (groupData && groupData.tabIds) ? groupData.tabIds : []
     readonly property string activeTabId: (groupData && groupData.activeTabId) ? groupData.activeTabId : ""
-    readonly property var activeTabMeta: {
-        const _rev = layoutStore.allTabs.length
-        return activeTabId.length > 0 ? layoutStore.tabInfo(activeTabId) : null
-    }
-    readonly property string activeTabKind: (activeTabMeta && activeTabMeta.kind) ? activeTabMeta.kind : ""
-    readonly property int cornerActionsWidth: Math.ceil(cornerActions.width) + Math.round(16 * Theme.uiScale)
     readonly property bool isFocusedGroup: layoutStore.activeGroupId === groupId
 
     objectName: "group_" + groupId
@@ -44,6 +38,23 @@ Rectangle {
             }
         }
         return ""
+    }
+
+    function openBarContextMenu(anchorItem, mx, my) {
+        if (!dragHost) return
+        const items = [
+            { id: "bar_new_chat", label: "新建对话", icon: "messageSquare", action: function() { dragHost.openAgentPicker("", groupId) } },
+            { id: "bar_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupId) } },
+            { separator: true },
+            { id: "bar_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
+            { id: "bar_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "vertical", "terminal", agentBridge.workspacePath) } }
+        ]
+        if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
+            const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === groupId
+            items.push({ separator: true })
+            items.push({ id: "bar_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(groupId) } })
+        }
+        dragHost.openContextMenu(anchorItem, mx, my, items)
     }
 
     function registerSelf() {
@@ -117,15 +128,23 @@ Rectangle {
                     Layout.fillHeight: true
 
                     MouseArea {
+                        id: topBarDragMa
                         objectName: "title_drag_area_" + groupRoot.groupId
                         visible: groupRoot.isTopEdge
                         anchors.fill: parent
-                        onPressed: {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: function(mouse) {
                             if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
                             if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
+                            if (mouse.button === Qt.RightButton) {
+                                groupRoot.openBarContextMenu(topBarDragMa, mouse.x, mouse.y)
+                                return
+                            }
                             windowHost.startSystemMove()
                         }
-                        onDoubleClicked: windowHost.toggleMaximizeWindow()
+                        onDoubleClicked: function(mouse) {
+                            if (mouse.button === Qt.LeftButton) windowHost.toggleMaximizeWindow()
+                        }
                     }
 
                     MouseArea {
@@ -138,14 +157,8 @@ Rectangle {
                             if (groupRoot.groupId.length > 0) {
                                 layoutStore.activeGroupId = groupRoot.groupId
                             }
-                            if (mouse.button === Qt.RightButton && groupRoot.dragHost) {
-                                groupRoot.dragHost.openContextMenu(emptyBarMa, mouse.x, mouse.y, [
-                                    { id: "bar_new_chat", label: "新建对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
-                                    { id: "bar_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId) } },
-                                    { separator: true },
-                                    { id: "bar_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
-                                    { id: "bar_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
-                                ])
+                            if (mouse.button === Qt.RightButton) {
+                                groupRoot.openBarContextMenu(emptyBarMa, mouse.x, mouse.y)
                             }
                         }
                     }
@@ -334,7 +347,7 @@ Rectangle {
                                                         const gid = groupRoot.groupId
                                                         const canCloseOthers = groupRoot.tabIds.length > 1
                                                         const canMoveSplit = groupRoot.tabIds.length > 1
-                                                        groupRoot.dragHost.openContextMenu(tabMa, mouse.x, mouse.y, [
+                                                        const tabMenuItems = [
                                                             { id: "tab_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
                                                                 if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "right")
                                                                 else layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
@@ -342,12 +355,17 @@ Rectangle {
                                                             { id: "tab_split_down", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
                                                                 if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "bottom")
                                                                 else layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
-                                                            } },
-                                                            { separator: true },
-                                                            { id: "tab_close_others", label: "关闭其他选项卡", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } },
-                                                            { separator: true },
-                                                            { id: "tab_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { groupRoot.dragHost.requestCloseTab(tid) } }
-                                                        ])
+                                                            } }
+                                                        ]
+                                                        if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
+                                                            const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === gid
+                                                            tabMenuItems.push({ id: "tab_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(gid) } })
+                                                        }
+                                                        tabMenuItems.push({ separator: true })
+                                                        tabMenuItems.push({ id: "tab_close_others", label: "关闭其他选项卡", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } })
+                                                        tabMenuItems.push({ separator: true })
+                                                        tabMenuItems.push({ id: "tab_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { groupRoot.dragHost.requestCloseTab(tid) } })
+                                                        groupRoot.dragHost.openContextMenu(tabMa, mouse.x, mouse.y, tabMenuItems)
                                                     }
                                                     return
                                                 }
@@ -454,23 +472,6 @@ Rectangle {
             onYChanged: groupRoot.notifyGeometry()
             onWidthChanged: groupRoot.notifyGeometry()
             onHeightChanged: groupRoot.notifyGeometry()
-
-            HoverHandler {
-                id: slotHover
-            }
-
-            PaneCornerActions {
-                id: cornerActions
-                z: 10
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: Math.round(6 * Theme.uiScale)
-                anchors.rightMargin: isChatPane ? Math.round(14 * Theme.uiScale) : Math.round(8 * Theme.uiScale)
-                groupId: groupRoot.groupId
-                parentHovered: slotHover.hovered
-                isTerminalPane: groupRoot.activeTabKind === "terminal"
-                isChatPane: groupRoot.activeTabKind === "chat"
-            }
 
             MouseArea {
                 id: emptyCanvasMa
