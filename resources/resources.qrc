@@ -50,6 +50,7 @@
         <file>qml/panels/TabDragMath.js</file>
         <file>qml/panels/TabDragOverlay.qml</file>
         <file>qml/panels/TabGroupView.qml</file>
+        <file>qml/panels/PaneCornerActions.qml</file>
         <file>qml/panels/SplitNodeView.qml</file>
         <file>qml/panels/MarkdownPane.qml</file>
         <file>qml/panels/CodeViewerPane.qml</file>

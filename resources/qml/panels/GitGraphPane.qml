@@ -16,6 +16,7 @@ Rectangle {
     property string repoPath: ""
     property string zoomCategory: "code"
     property bool isActivePane: true
+    property int cornerActionsInset: 0
     property var contextMenuHost: null
     signal paneActivated()
 
@@ -108,7 +109,7 @@ Rectangle {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                anchors.rightMargin: Math.round(10 * Theme.uiScale)
+                anchors.rightMargin: Math.round(10 * Theme.uiScale) + pane.cornerActionsInset
                 spacing: Math.round(8 * Theme.uiScale)
 
                 CastorTextField {

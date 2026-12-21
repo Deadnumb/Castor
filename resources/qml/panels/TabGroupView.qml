@@ -20,6 +20,12 @@ Rectangle {
     readonly property string groupId: (groupData && groupData.id) ? groupData.id : ""
     readonly property var tabIds: (groupData && groupData.tabIds) ? groupData.tabIds : []
     readonly property string activeTabId: (groupData && groupData.activeTabId) ? groupData.activeTabId : ""
+    readonly property var activeTabMeta: {
+        const _rev = layoutStore.allTabs.length
+        return activeTabId.length > 0 ? layoutStore.tabInfo(activeTabId) : null
+    }
+    readonly property string activeTabKind: (activeTabMeta && activeTabMeta.kind) ? activeTabMeta.kind : ""
+    readonly property int cornerActionsWidth: Math.ceil(cornerActions.width) + Math.round(16 * Theme.uiScale)
     readonly property bool isFocusedGroup: layoutStore.activeGroupId === groupId
 
     objectName: "group_" + groupId
@@ -75,10 +81,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: groupRoot.isTopEdge ? Theme.topBarHeight : Theme.tabBarHeight
             color: groupRoot.isTopEdge ? Theme.topBarBg : Theme.paneHeaderBg
-
-            HoverHandler {
-                id: tabBarHover
-            }
 
             MouseArea {
                 visible: groupRoot.isTopEdge
@@ -431,64 +433,6 @@ Rectangle {
                         }
                     }
                 }
-
-                // Subtle hover-revealed secondary actions
-                RowLayout {
-                    spacing: Math.round(2 * Theme.uiScale)
-                    opacity: tabBarHover.hovered ? 1.0 : 0.42
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
-
-                    CastorIconButton {
-                        objectName: "btn_add_chat_" + groupRoot.groupId
-                        accessibleName: "New Chat Tab"
-                        tooltipText: "创建工作区 / 对话"
-                        iconName: "messageSquare"
-                        iconSize: Math.round(13 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: {
-                            if (groupRoot.dragHost) {
-                                groupRoot.dragHost.openAgentPicker("", groupRoot.groupId)
-                            }
-                        }
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_split_h_" + groupRoot.groupId
-                        accessibleName: "Split Right"
-                        tooltipText: "向右分屏"
-                        iconName: "splitV"
-                        iconSize: Math.round(13 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: Qt.callLater(function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) })
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_split_v_" + groupRoot.groupId
-                        accessibleName: "Split Down"
-                        tooltipText: "向下分屏"
-                        iconName: "splitH"
-                        iconSize: Math.round(13 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        onClicked: Qt.callLater(function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) })
-                    }
-
-                    CastorIconButton {
-                        objectName: "btn_zoom_group_" + groupRoot.groupId
-                        accessibleName: layoutStore.isGroupZoomed ? "Restore Pane" : "Maximize Pane"
-                        tooltipText: layoutStore.isGroupZoomed ? "退出放大" : "放大窗格"
-                        tooltipShortcut: "Ctrl+Shift+M"
-                        iconName: layoutStore.isGroupZoomed ? "restore" : "maximize"
-                        iconSize: Math.round(13 * Theme.uiScale)
-                        implicitWidth: Math.round(24 * Theme.uiScale)
-                        implicitHeight: Math.round(24 * Theme.uiScale)
-                        visible: layoutStore.groupCount > 1 || layoutStore.isGroupZoomed
-                        active: layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === groupRoot.groupId
-                        onClicked: layoutStore.toggleZoomGroup(groupRoot.groupId)
-                    }
-                }
             }
 
             CastorDivider {
@@ -510,6 +454,23 @@ Rectangle {
             onYChanged: groupRoot.notifyGeometry()
             onWidthChanged: groupRoot.notifyGeometry()
             onHeightChanged: groupRoot.notifyGeometry()
+
+            HoverHandler {
+                id: slotHover
+            }
+
+            PaneCornerActions {
+                id: cornerActions
+                z: 10
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: Math.round(6 * Theme.uiScale)
+                anchors.rightMargin: isChatPane ? Math.round(14 * Theme.uiScale) : Math.round(8 * Theme.uiScale)
+                groupId: groupRoot.groupId
+                parentHovered: slotHover.hovered
+                isTerminalPane: groupRoot.activeTabKind === "terminal"
+                isChatPane: groupRoot.activeTabKind === "chat"
+            }
 
             MouseArea {
                 id: emptyCanvasMa

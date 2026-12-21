@@ -277,6 +277,7 @@ Window {
         const active = layoutStore.isTabActiveInItsGroup(tid)
         const entry = gid ? groupRegistry[gid] : null
         if (pane.isActivePane !== undefined) pane.isActivePane = (gid === layoutStore.activeGroupId && active)
+        if (pane.cornerActionsInset !== undefined) pane.cornerActionsInset = (entry && entry.group && entry.group.cornerActionsWidth !== undefined) ? entry.group.cornerActionsWidth : 0
         if (active && entry && entry.slot && entry.group && entry.group.visible) {
             if (pane.parent !== entry.slot) {
                 pane.parent = entry.slot; pane.x = 0; pane.y = 0
