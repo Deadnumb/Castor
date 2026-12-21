@@ -92,7 +92,8 @@ QtObject {
     readonly property int zDragPill: 200
     readonly property int zThemeReveal: 900
 
-    // Motion durations and cubic-bezier curves (single source for all QML animations)
+    // Motion scale, durations, cubic-bezier curves, and spring physics (single source for all QML animations)
+    property real motionScale: 1.0
     readonly property int motionInstantMs: 110
     readonly property int motionFastMs: 150
     readonly property int motionNormalMs: 220
@@ -115,13 +116,23 @@ QtObject {
     readonly property var easeSpringPopCurve: [0.34, 1.38, 0.64, 1.0, 1.0, 1.0]
     readonly property var easeModelPopUpCurve: [0.22, 1.28, 0.36, 1.0, 1.0, 1.0]
     readonly property var easeEmphasizedCurve: [0.05, 0.7, 0.1, 1.0, 1.0, 1.0]
+    // Qt Quick SpringAnimation tuning pairs (damping in [0.0, 1.0])
+    readonly property real springSnappy: 4.8
+    readonly property real springDampingSnappy: 0.42
+    readonly property real springBouncy: 4.2
+    readonly property real springDampingBouncy: 0.26
+    readonly property real springGentle: 2.8
+    readonly property real springDampingGentle: 0.38
 
-    // Elevation shadow metrics
+    // Elevation shadow metrics and dark-surface top specular highlight
     readonly property color shadowColor: pure
         ? Qt.rgba(0.0, 0.0, 0.0, 0.42)
         : (dark ? Qt.rgba(0.0, 0.0, 0.0, 0.50) : Qt.rgba(0.10, 0.10, 0.10, Palette.METRICS.shadowOpacity))
     readonly property real shadowBlur: 0.45
     readonly property int shadowOffsetY: Math.max(2, Palette.METRICS.shadowY * 3)
+    readonly property color surfaceTopHighlight: pure
+        ? Qt.rgba(1, 1, 1, pureInactive ? 0.06 : 0.11)
+        : (dark ? Qt.rgba(1, 1, 1, 0.07) : "transparent")
 
     // Monochrome project monogram tokens
     readonly property color projectBadgeBg: pure

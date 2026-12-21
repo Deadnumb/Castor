@@ -151,6 +151,15 @@ QML_UI_FLUFF_RE = re.compile(
 # Interactive QML click handler check (excluding frameless window move drag handlers)
 MOUSE_AREA_CLICK_RE = re.compile(r"\bonClicked\s*:")
 
+QML_EFFECT_HEADER_RE = re.compile(r"(?<![A-Za-z0-9_])(ShaderEffect|MultiEffect)\s*\{")
+QML_TIMER_HEADER_RE = re.compile(r"(?<![A-Za-z0-9_])Timer\s*\{")
+QML_INFINITE_LOOP_RE = re.compile(r"\bloops\s*:\s*Animation\.Infinite\b")
+QML_SHADER_QSB_RE = re.compile(r"""["'](?:qrc:/)?/?shaders/([A-Za-z0-9_.-]+\.(?:frag|vert))\.qsb["']""")
+QML_PROP_KV_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*:\s*(.+?)\s*;?\s*$")
+SKILL_BACKTICK_RE = re.compile(r"`([^`\r\n]+)`")
+SKILL_PATH_PREFIXES = ("resources/", "src/", "tests/", "schema/", "docs/")
+SKILL_EXACT_PATHS = frozenset({"AGENTS.md", "xmake.lua"})
+
 # Bilingual tombstone, changelog-narration, and milestone-bragging patterns.
 # Code comments and active docs must describe what exists now, never git history or deleted items.
 TOMBSTONE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -503,6 +512,231 @@ def iter_files(root: Path) -> Iterable[Path]:
 
 
 CASTOR_UI_CONTROLS = ("CastorIconButton", "CastorButton", "CastorTreeRow")
+
+
+def _parse_qml_blocks(text: str) -> list[dict[str, object]]:
+    """Parse QML object blocks with their direct property bindings (ignoring nested sub-blocks)."""
+    blocks: list[dict[str, object]] = []
+    stack: list[dict[str, object]] = []
+    depth = 0
+    in_block_comment = False
+
+    for line_no, raw in enumerate(text.splitlines(), 1):
+        code_parts: list[str] = []
+        i = 0
+        n = len(raw)
+        while i < n:
+            if in_block_comment:
+                end = raw.find("*/", i)
+                if end == -1:
+                    i = n
+                else:
+                    in_block_comment = False
+                    i = end + 2
+                continue
+            ch = raw[i]
+            if ch in {'"', "'"}:
+                quote = ch
+                start = i
+                i += 1
+                while i < n and raw[i] != quote:
+                    if raw[i] == "\\" and i + 1 < n:
+                        i += 2
+                    else:
+                        i += 1
+                if i < n:
+                    i += 1
+                code_parts.append(raw[start:i])
+                continue
+            if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+                break
+            if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+                in_block_comment = True
+                i += 2
+                continue
+            code_parts.append(ch)
+            i += 1
+
+        code = "".join(code_parts)
+        stripped = code.strip()
+        if not stripped:
+            continue
+
+        # Record direct property bindings on the innermost active block before brace changes.
+        if stack and "{" not in stripped and "}" not in stripped:
+            props = stack[-1]["props"]
+            assert isinstance(props, dict)
+            for stmt in stripped.split(";"):
+                m_prop = QML_PROP_KV_RE.match(stmt)
+                if m_prop:
+                    props[m_prop.group(1)] = m_prop.group(2).strip()
+            continue
+
+        # Handle single-line blocks like `Timer { interval: 16; repeat: true }` cleanly.
+        in_str: str | None = None
+        escaped = False
+        seg_start = 0
+        for idx, ch in enumerate(code):
+            if escaped:
+                escaped = False
+                continue
+            if in_str:
+                if ch == "\\":
+                    escaped = True
+                elif ch == in_str:
+                    in_str = None
+                continue
+            if ch in {'"', "'"}:
+                in_str = ch
+                continue
+            if ch == "{":
+                header = code[seg_start:idx].strip()
+                depth += 1
+                blk: dict[str, object] = {
+                    "header": header,
+                    "line": line_no,
+                    "depth": depth,
+                    "props": {},
+                }
+                stack.append(blk)
+                blocks.append(blk)
+                seg_start = idx + 1
+            elif ch == "}":
+                tail = code[seg_start:idx].strip()
+                if stack and tail:
+                    props = stack[-1]["props"]
+                    assert isinstance(props, dict)
+                    for stmt in tail.split(";"):
+                        m_prop = QML_PROP_KV_RE.match(stmt)
+                        if m_prop:
+                            props[m_prop.group(1)] = m_prop.group(2).strip()
+                if stack:
+                    stack.pop()
+                if depth > 0:
+                    depth -= 1
+                seg_start = idx + 1
+
+        tail = code[seg_start:].strip()
+        if stack and tail:
+            props = stack[-1]["props"]
+            assert isinstance(props, dict)
+            for stmt in tail.split(";"):
+                m_prop = QML_PROP_KV_RE.match(stmt)
+                if m_prop:
+                    props[m_prop.group(1)] = m_prop.group(2).strip()
+
+    return blocks
+
+
+def _is_dynamic_gate(expr: str | None) -> bool:
+    if expr is None:
+        return False
+    cleaned = expr.strip()
+    return bool(cleaned) and cleaned != "true"
+
+
+def check_qml_idle_gpu_burn(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    for blk in _parse_qml_blocks(text):
+        header = str(blk["header"])
+        line_no = int(blk["line"])
+        props = blk["props"]
+        assert isinstance(props, dict)
+
+        if props.get("loops", "").strip() == "Animation.Infinite":
+            if not _is_dynamic_gate(props.get("running")):
+                violations.append(
+                    f"{rel}:{line_no} [qml-no-idle-gpu-burn] Animation.Infinite requires a dynamic "
+                    f"'running:' gate (not missing or constant true) so hidden items burn zero GPU frames."
+                )
+
+        if QML_EFFECT_HEADER_RE.search(header + " {"):
+            gates = (props.get("visible"), props.get("enabled"), props.get("shadowEnabled"))
+            if not any(_is_dynamic_gate(g) for g in gates):
+                violations.append(
+                    f"{rel}:{line_no} [qml-no-idle-gpu-burn] ShaderEffect/MultiEffect requires a dynamic "
+                    f"'visible:', 'enabled:', or 'shadowEnabled:' gate (not missing or constant true)."
+                )
+    return violations
+
+
+def check_qml_timer_animation(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    for blk in _parse_qml_blocks(text):
+        header = str(blk["header"])
+        line_no = int(blk["line"])
+        props = blk["props"]
+        assert isinstance(props, dict)
+
+        if not QML_TIMER_HEADER_RE.search(header + " {"):
+            continue
+        repeat_val = props.get("repeat", "").strip().lower()
+        interval_raw = props.get("interval", "").strip()
+        if repeat_val == "true" and re.fullmatch(r"\d+", interval_raw):
+            interval_ms = int(interval_raw)
+            if interval_ms <= 50:
+                violations.append(
+                    f"{rel}:{line_no} [qml-no-timer-animation] Repeating Timer with interval {interval_ms}ms "
+                    f"is banned for animations; use NumberAnimation, SpringAnimation, or FrameAnimation."
+                )
+    return violations
+
+
+def _extract_xmake_shaders(xmake_text: str) -> set[str]:
+    m = re.search(r"\blocal\s+shaders\s*=\s*\{([^}]*)\}", xmake_text, re.DOTALL)
+    if not m:
+        return set()
+    return set(re.findall(r"""["']([A-Za-z0-9_.-]+\.(?:frag|vert))["']""", m.group(1)))
+
+
+def check_qml_shader_registered(
+    root: Path,
+    rel: str,
+    text: str,
+    registered_shaders: set[str] | None,
+) -> list[str]:
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        for m in QML_SHADER_QSB_RE.finditer(code):
+            shader_src = m.group(1)
+            src_path = root / "resources" / "shaders" / shader_src
+            if not src_path.is_file():
+                violations.append(
+                    f"{rel}:{idx} [qml-shader-registered] Referenced shader '{shader_src}.qsb' has no "
+                    f"source file at resources/shaders/{shader_src}."
+                )
+            if registered_shaders is not None and shader_src not in registered_shaders:
+                violations.append(
+                    f"{rel}:{idx} [qml-shader-registered] Shader '{shader_src}' is not registered in "
+                    f"xmake.lua's shader compilation list."
+                )
+    return violations
+
+
+def check_skill_ref_drift(root: Path) -> list[str]:
+    skills_dir = root / ".agents" / "skills"
+    if not skills_dir.is_dir():
+        return []
+    violations: list[str] = []
+    for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+        rel = skill_md.relative_to(root).as_posix()
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+        for idx, raw in enumerate(text.splitlines(), 1):
+            for m in SKILL_BACKTICK_RE.finditer(raw):
+                token = m.group(1).strip()
+                if not token or any(ch in token for ch in ("*", "<", ">", "$", "{", "}", " ")):
+                    continue
+                if not (token in SKILL_EXACT_PATHS or token.startswith(SKILL_PATH_PREFIXES)):
+                    continue
+                cleaned = re.sub(r"(?:#L\d+(?:-L\d+)?|:\d+(?::\d+)?)$", "", token).rstrip("/")
+                if not cleaned:
+                    continue
+                if not (root / cleaned).exists():
+                    violations.append(
+                        f"{rel}:{idx} [skill-ref-drift] Backticked path '{token}' does not exist in the repository."
+                    )
+    return violations
 
 
 def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]:
@@ -1558,7 +1792,9 @@ def check_architecture_drift(root: Path, xmake_text: str | None) -> list[str]:
 def lint_repo(root: Path) -> list[str]:
     violations: list[str] = []
     term_rules = load_canonical_term_rules(root)
-    xmake_text: str | None = None
+    xmake_path = root / "xmake.lua"
+    xmake_text: str | None = xmake_path.read_text(encoding="utf-8", errors="replace") if xmake_path.is_file() else None
+    registered_shaders: set[str] | None = _extract_xmake_shaders(xmake_text) if xmake_text is not None else None
 
     for path in iter_files(root):
         rel = path.relative_to(root).as_posix()
@@ -1686,6 +1922,9 @@ def lint_repo(root: Path) -> list[str]:
 
             violations.extend(check_file_size_budget(rel, text))
             violations.extend(check_qml_accessibility(path, rel, lines))
+            violations.extend(check_qml_idle_gpu_burn(rel, text))
+            violations.extend(check_qml_timer_animation(rel, text))
+            violations.extend(check_qml_shader_registered(root, rel, text, registered_shaders))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             violations.extend(check_canonical_terms(rel, text, term_rules))
@@ -1707,6 +1946,7 @@ def lint_repo(root: Path) -> list[str]:
 
     violations.extend(check_dependency_licenses(root, xmake_text))
     violations.extend(check_architecture_drift(root, xmake_text))
+    violations.extend(check_skill_ref_drift(root))
     violations.extend(check_theme_codegen(root))
     violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))

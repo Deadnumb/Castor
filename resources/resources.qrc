@@ -22,12 +22,17 @@
         <file>qml/ui/CastorButton.qml</file>
         <file>qml/ui/CastorDivider.qml</file>
         <file>qml/ui/CastorEffortSlider.qml</file>
+        <file>qml/ui/CastorExpandable.qml</file>
+        <file>qml/ui/CastorFloatingHighlight.qml</file>
         <file>qml/ui/CastorPopup.qml</file>
+        <file>qml/ui/CastorPresence.qml</file>
         <file>qml/ui/CastorRingSpinner.qml</file>
         <file>qml/ui/CastorScrollBar.qml</file>
         <file>qml/ui/CastorSectionHeader.qml</file>
         <file>qml/ui/CastorSegmentedControl.qml</file>
         <file>qml/ui/CastorSplitHandle.qml</file>
+        <file>qml/ui/CastorSpringList.qml</file>
+        <file>qml/ui/CastorSurface.qml</file>
         <file>qml/ui/CastorTextField.qml</file>
         <file>qml/ui/CastorThinkingShimmer.qml</file>
         <file>qml/ui/CastorTooltip.qml</file>

@@ -18,7 +18,8 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths                                                                                                              | `xmake lint` (`[banned-api]`)                                                                                    |
 | No `QtQuick.Shapes`, no Emoji UI icons, no unsolicited UI helper/tutorial captions or shortcut hint bars                                                                                                                                      | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`, `[no-ui-fluff]`)                                                                                |
 | All QML colors, font families, animation durations, and easing curves come from `resources/qml/Theme.qml` (compiled from `resources/themes/vercel.css`)                                              | `xmake lint` (`[theme-tokens-only]`, `[theme-codegen-drift]`, `[qml-no-hardcoded-font]`, `[qml-no-magic-motion]`, `[qml-no-magic-easing]`) |
-| Panels reuse `resources/qml/ui/` primitives (`CastorPopup`, `CastorContextMenu`, `CastorTooltip`, `CastorScrollBar`, `CastorTextField`, `CastorSegmentedControl`) and pass Qt 6 `qmllint` (`.qmllint.ini`)                 | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup]`, `[qml-no-raw-tooltip]`, `[qml-no-raw-menu]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`)          |
+| Panels reuse `resources/qml/ui/` primitives (`CastorPopup`, `CastorContextMenu`, `CastorTooltip`, `CastorScrollBar`, `CastorTextField`, `CastorSegmentedControl`, `CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`) and pass Qt 6 `qmllint` (`.qmllint.ini`) | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup]`, `[qml-no-raw-tooltip]`, `[qml-no-raw-menu]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`) |
+| Dynamic gating on `Animation.Infinite`, `ShaderEffect`, and `MultiEffect`; no `Timer` animation loops; registered `.qsb` shaders; valid skill file path references | `xmake lint` (`[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, `[skill-ref-drift]`) |
 | Interactive QML controls expose `objectName` and `Accessible.name` (or use `resources/qml/ui/`)                                                                                                    | `xmake lint` (`[qml-a11y]`)                                                                                      |
 | No tombstone comments or stage/changelog narration in comments or docs (ZH+EN)                                                                                                                     | `xmake lint` (`[no-tombstones]`)                                                                                 |
 | No internal workflow jargon or opaque shorthand in comments or docs                                                                                                                                | `xmake lint` (`[no-internal-jargon]`)                                                                            |
@@ -62,6 +63,11 @@ All panels and dialogs must compose these shared controls instead of hand-rollin
 | Single-line search / text input | `CastorTextField` | Leading icon/prefix + clear button + focus border |
 | Sliding pill mode switcher | `CastorSegmentedControl` | Spring-animated elevated thumb (`Chat` / `Terminal`, etc.) |
 | Overlay scrollbar & 1px hairline | `CastorScrollBar`, `CastorDivider` | 5px auto-fade scrollbar; crisp `Theme.border` / `soft` hairline |
+| Layered surface & top specular hairline | `CastorSurface` | `"flat"` / `"card"` / `"elevated"` container with dark/pure 1px top highlight and gated `MultiEffect` shadow |
+| Animated enter/exit presence | `CastorPresence` | GPU-composited `opacity` + `scale` + `Translate.y` wrapper with asymmetric timing; hides when faded out |
+| Shared sliding highlight pill | `CastorFloatingHighlight` | Tracks `targetItem` in `coordinateSpace` via interruptible `SpringAnimation` |
+| Damped animated list | `CastorSpringList` | `ListView` with `add`/`remove`/`displaced` spring transitions and built-in `CastorScrollBar` |
+| Smooth clipped expand/collapse | `CastorExpandable` | Normalized progress animating `implicitHeight` and `opacity`; hidden when collapsed |
 | GPU motion & status primitives | `CastorRingSpinner`, `CastorThinkingShimmer`, `ThemeRevealOverlay` | RHI GLSL 440 shaders (`resources/shaders/*.frag`), zero `QtQuick.Shapes` |
 
 
@@ -71,3 +77,4 @@ All panels and dialogs must compose these shared controls instead of hand-rollin
 2. **UI restraint**: zero helper fluff, onboarding captions, or decorative pills. Every visual element must serve a concrete purpose.
 3. **Clear code comments**: use concise English comments describing module contracts and non-obvious invariants. Leave change rationale in Git commit messages.
 4. **Automated UI verification**: project-specific UI test recipes live in `.agents/skills/verify/SKILL.md` for agents running local verification.
+5. **Motion & shader craft**: read `.agents/skills/castor-motion/SKILL.md` before creating, editing, or reviewing any `.qml` or `resources/shaders/*` file.

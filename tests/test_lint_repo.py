@@ -667,6 +667,122 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("Fluffy.qml:5 [no-ui-fluff]" in x for x in v), v)
         self.assertTrue(any("Fluffy.qml:6 [no-ui-fluff]" in x for x in v), v)
 
+    def test_catches_idle_gpu_burn_and_allows_gated_effects(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/ui/BadGpu.qml": (
+                "import QtQuick\n"
+                "import QtQuick.Effects\n"
+                "Item {\n"
+                "    NumberAnimation {\n"
+                "        target: parent\n"
+                '        property: "opacity"\n'
+                "        loops: Animation.Infinite\n"
+                "        running: true\n"
+                "    }\n"
+                "    MultiEffect {\n"
+                "        source: parent\n"
+                "        shadowEnabled: true\n"
+                "    }\n"
+                "    ShaderEffect {\n"
+                "        anchors.fill: parent\n"
+                "    }\n"
+                "}\n"
+            ),
+            "resources/qml/ui/GoodGpu.qml": (
+                "import QtQuick\n"
+                "import QtQuick.Effects\n"
+                "Item {\n"
+                "    property bool active: false\n"
+                "    NumberAnimation {\n"
+                "        target: parent\n"
+                '        property: "opacity"\n'
+                "        loops: Animation.Infinite\n"
+                "        running: parent.visible && parent.active\n"
+                "    }\n"
+                "    MultiEffect {\n"
+                "        source: parent\n"
+                "        visible: parent.visible && parent.active\n"
+                "        shadowEnabled: visible\n"
+                "    }\n"
+                "    ShaderEffect {\n"
+                "        anchors.fill: parent\n"
+                "        visible: parent.active\n"
+                "    }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len([x for x in v if "BadGpu.qml" in x and "[qml-no-idle-gpu-burn]" in x]), 3, v)
+        self.assertFalse(any("GoodGpu.qml" in x for x in v), v)
+
+    def test_catches_timer_animation_and_allows_oneshot_or_slow_timer(self) -> None:
+        v = self._run_on_tree({
+            "resources/qml/panels/BadTimer.qml": (
+                "import QtQuick\n"
+                "Item {\n"
+                "    Timer {\n"
+                "        interval: 16\n"
+                "        repeat: true\n"
+                "    }\n"
+                "    Timer { interval: 33; repeat: true }\n"
+                "    Timer {\n"
+                "        interval: 16\n"
+                "        repeat: false\n"
+                "    }\n"
+                "    Timer {\n"
+                "        interval: 1000\n"
+                "        repeat: true\n"
+                "    }\n"
+                "}\n"
+            ),
+        })
+        hits = [x for x in v if "[qml-no-timer-animation]" in x]
+        self.assertEqual(len(hits), 2, v)
+        self.assertTrue(any("BadTimer.qml:3" in x for x in hits), hits)
+        self.assertTrue(any("BadTimer.qml:7" in x for x in hits), hits)
+
+    def test_catches_unregistered_or_missing_shader_qsb(self) -> None:
+        v = self._run_on_tree({
+            "xmake.lua": 'local shaders = {"ok_fx.frag"}\n',
+            "resources/shaders/ok_fx.frag": "#version 440\nvoid main() {}\n",
+            "resources/shaders/unreg_fx.frag": "#version 440\nvoid main() {}\n",
+            "resources/qml/ui/Fx.qml": (
+                "import QtQuick\n"
+                "Item {\n"
+                "    property bool on: false\n"
+                "    ShaderEffect {\n"
+                "        visible: parent.on\n"
+                '        fragmentShader: "qrc:/shaders/ok_fx.frag.qsb"\n'
+                "    }\n"
+                "    ShaderEffect {\n"
+                "        visible: parent.on\n"
+                '        fragmentShader: "qrc:/shaders/unreg_fx.frag.qsb"\n'
+                "    }\n"
+                "    ShaderEffect {\n"
+                "        visible: parent.on\n"
+                '        fragmentShader: "qrc:/shaders/missing_fx.vert.qsb"\n'
+                "    }\n"
+                "}\n"
+            ),
+        })
+        self.assertTrue(any("unreg_fx.frag" in x and "not registered" in x for x in v), v)
+        self.assertTrue(any("missing_fx.vert" in x and "no source file" in x for x in v), v)
+        self.assertFalse(any("ok_fx.frag" in x for x in v), v)
+
+    def test_catches_skill_ref_drift_and_skips_globs_and_placeholders(self) -> None:
+        v = self._run_on_tree({
+            "AGENTS.md": "# Guardrails\n",
+            "resources/qml/Theme.qml": "pragma Singleton\nimport QtQuick\nQtObject {}\n",
+            ".agents/skills/sample/SKILL.md": (
+                "---\nname: sample\ndescription: test\n---\n"
+                "Valid: `AGENTS.md`, `resources/qml/Theme.qml`, `resources/qml/*.qml`, `src/<mod>/main.cpp`.\n"
+                "Broken: `resources/qml/DoesNotExist.qml` and `src/missing/file.cpp`.\n"
+            ),
+        })
+        hits = [x for x in v if "[skill-ref-drift]" in x]
+        self.assertEqual(len(hits), 2, v)
+        self.assertTrue(any("DoesNotExist.qml" in x for x in hits), hits)
+        self.assertTrue(any("src/missing/file.cpp" in x for x in hits), hits)
+
 
 if __name__ == "__main__":
     unittest.main()
