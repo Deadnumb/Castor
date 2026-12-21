@@ -105,6 +105,7 @@ QtObject {
     readonly property int motionSidebarOpenMs: 380
     readonly property int motionSidebarCloseMs: 300
     readonly property int motionThemeRevealMs: 320
+    readonly property int motionWheelSmoothMs: 140
     readonly property int motionSpinnerRotateMs: 2000
     readonly property int motionSpinnerDashMs: 1500
     readonly property int motionShimmerMs: 1800
