@@ -10,6 +10,7 @@
 #endif
 #include <windows.h>
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <psapi.h>
 #include <shobjidl.h>
@@ -36,6 +37,44 @@ struct CastorProcessMemoryCountersEx2 {
     ULONG64 SharedCommitUsage;
 };
 
+constexpr UINT_PTR kResizeSubclassId = 1;
+
+// Flush Qt's queued geometry via a synchronous WM_PAINT during interactive drag-resizing so
+// DirectComposition presents the resized D3D11 frame before USER32 finishes the move-size step.
+LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                          UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
+    auto *self = reinterpret_cast<WindowHost *>(dwRefData);
+    switch (msg) {
+    case WM_ENTERSIZEMOVE:
+        if (self) {
+            self->setInSizeMove(true);
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+
+    case WM_EXITSIZEMOVE:
+        if (self) {
+            self->setInSizeMove(false);
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+
+    case WM_SIZE: {
+        const LRESULT lr = DefSubclassProc(hwnd, msg, wParam, lParam);
+        if (self && self->inSizeMove() && wParam != SIZE_MINIMIZED && !IsIconic(hwnd)) {
+            RedrawWindow(hwnd, nullptr, nullptr,
+                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOFRAME);
+        }
+        return lr;
+    }
+
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(hwnd, castorResizeSubclassProc, uIdSubclass);
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+
+    default:
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+}
+
 } // namespace
 
 void WindowHost::attachNativeWindow() {
@@ -59,6 +98,19 @@ void WindowHost::attachNativeWindow() {
 
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+    SetWindowSubclass(hwnd, castorResizeSubclassProc, kResizeSubclassId,
+                      reinterpret_cast<DWORD_PTR>(this));
+}
+
+void WindowHost::detachNativeWindow() {
+    if (m_nativeHandle != 0) {
+        HWND hwnd = reinterpret_cast<HWND>(m_nativeHandle);
+        if (IsWindow(hwnd)) {
+            RemoveWindowSubclass(hwnd, castorResizeSubclassProc, kResizeSubclassId);
+        }
+    }
+    m_inSizeMove = false;
 }
 
 void WindowHost::minimizeWindow() {
@@ -319,12 +371,6 @@ bool WindowHost::nativeEventFilter(const QByteArray &eventType, void *message, q
             }
         }
         break;
-    }
-
-    case WM_ERASEBKGND: {
-        // Prevent GDI from flashing or leaving stale border pixels on DWM Acrylic surfaces.
-        *result = 1;
-        return true;
     }
 
     case WM_ACTIVATE: {

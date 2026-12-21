@@ -4,6 +4,10 @@
 
 namespace castor::platform {
 
+void prepareNativeWindowCreation() {}
+
+void cleanupAfterNativeWindowCreation() {}
+
 void applyWindowBackdrop(std::uintptr_t nativeHandle, bool darkMode, bool maximized,
                          bool windowActive, BackdropStyle style) {
     (void)nativeHandle;
@@ -61,6 +65,8 @@ void SystemTray::restoreOwnerWindow() {}
 void SystemTray::showContextMenu() {}
 
 void WindowHost::attachNativeWindow() {}
+
+void WindowHost::detachNativeWindow() {}
 
 void WindowHost::minimizeWindow() {
     if (m_window) {

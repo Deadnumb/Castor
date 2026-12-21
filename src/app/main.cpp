@@ -7,6 +7,7 @@
 #include "app/viewer/code_document_model.h"
 #include "core/storage/workspace_layout.h"
 #include "platform/desktop/system_tray.h"
+#include "platform/desktop/window_backdrop.h"
 #include "platform/desktop/window_host.h"
 #include "testing/debug_server.h"
 #include "testing/self_tests.h"
@@ -137,6 +138,7 @@ int main(int argc, char *argv[]) {
         return castor::testing::runHeadlessQmlCheck(engine, mainQmlUrl, logDir);
     }
 
+    castor::platform::prepareNativeWindowCreation();
     engine.load(mainQmlUrl);
     return engine.rootObjects().isEmpty() ? -1 : app.exec();
 }

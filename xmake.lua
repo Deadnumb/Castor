@@ -323,7 +323,7 @@ target("castor")
         add_files("src/platform/desktop/win_dwrite_rasterizer.h", "src/platform/desktop/win_dwrite_rasterizer.cpp")
         add_files("src/platform/pty/conpty_process.h", "src/platform/pty/conpty_process.cpp")
         add_files("resources/castor.rc")
-        add_syslinks("dwmapi", "dwrite", "psapi", "user32", "gdi32", "kernel32", "ole32", "shell32")
+        add_syslinks("comctl32", "dwmapi", "dwrite", "psapi", "user32", "gdi32", "kernel32", "ole32", "shell32")
     else
         add_files("src/platform/desktop/posix_desktop_stub.cpp")
         add_files("src/platform/pty/posix_pty_process.cpp")
