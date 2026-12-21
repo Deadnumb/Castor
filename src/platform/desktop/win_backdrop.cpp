@@ -1,5 +1,7 @@
 #include "platform/desktop/window_backdrop.h"
 
+#include <cstdlib>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -36,6 +38,18 @@
 #endif
 
 namespace castor::platform {
+
+void prepareNativeWindowCreation() {
+    // Disable Qt's Win32 GDI redirection surface (WS_EX_NOREDIRECTIONBITMAP) for the D3D11/DComp
+    // window so non-client frame highlights cannot bleed through Acrylic translucency.
+    _wputenv_s(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", L"1");
+    SetEnvironmentVariableW(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", L"1");
+}
+
+void cleanupAfterNativeWindowCreation() {
+    _wputenv_s(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", L"");
+    SetEnvironmentVariableW(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", nullptr);
+}
 
 void updateWindowBorderColor(std::uintptr_t nativeHandle, bool darkMode, bool windowActive,
                              bool maximized) {
@@ -91,30 +105,16 @@ void refreshWindowBackdropAndFrame(std::uintptr_t nativeHandle, bool darkMode, b
         return;
     }
 
-    if (style == BackdropStyle::Acrylic) {
-        if (rebuildBackdrop) {
-            // Cycle DWM backdrop type so Win11 discards the cached Acrylic surface and ghost border.
-            const DWORD noneType = DWMSBT_NONE;
-            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &noneType, sizeof(noneType));
-        }
-        const DWORD acrylicType = DWMSBT_TRANSIENTWINDOW;
-        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &acrylicType, sizeof(acrylicType));
-    } else {
-        const DWORD noneType = DWMSBT_NONE;
-        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &noneType, sizeof(noneType));
+    if (rebuildBackdrop) {
+        const DWORD backdropType =
+            (style == BackdropStyle::Acrylic) ? DWMSBT_TRANSIENTWINDOW : DWMSBT_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdropType, sizeof(backdropType));
     }
 
     const MARGINS margins = {-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
     updateWindowCornerRounding(nativeHandle, maximized);
     updateWindowBorderColor(nativeHandle, darkMode, windowActive, maximized);
-    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    if (style == BackdropStyle::Acrylic && rebuildBackdrop) {
-        DwmFlush();
-    }
-    RedrawWindow(hwnd, nullptr, nullptr,
-                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 } // namespace castor::platform

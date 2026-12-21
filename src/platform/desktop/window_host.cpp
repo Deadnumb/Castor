@@ -61,6 +61,7 @@ void WindowHost::detachWindow() {
     if (auto *app = QCoreApplication::instance()) {
         app->removeNativeEventFilter(this);
     }
+    detachNativeWindow();
     m_nativeHandle = 0;
 }
 
@@ -99,6 +100,7 @@ void WindowHost::attachWindow(QQuickWindow *window) {
     });
 
     attachNativeWindow();
+    cleanupAfterNativeWindowCreation();
     syncMaximizedState();
     updateMemoryStats();
 }

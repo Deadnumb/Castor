@@ -65,6 +65,9 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     bool eventFilter(QObject *watched, QEvent *event) override;
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
+    bool inSizeMove() const { return m_inSizeMove; }
+    void setInSizeMove(bool active) { m_inSizeMove = active; }
+
   signals:
     void darkModeChanged();
     void pureAcrylicChanged();
@@ -78,6 +81,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
 
   private:
     void attachNativeWindow();
+    void detachNativeWindow();
     void setWindowActiveState(bool active);
     void updateMemoryStats();
     void syncMaximizedState();
@@ -92,6 +96,7 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     bool m_maximized = false;
     bool m_windowActive = true;
     bool m_wasMinimized = false;
+    bool m_inSizeMove = false;
     QString m_backgroundImagePath;
     double m_backgroundOpacity = 0.35;
     mutable QString m_memoryText = QStringLiteral("Castor --MB");
