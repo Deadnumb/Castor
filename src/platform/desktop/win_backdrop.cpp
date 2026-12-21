@@ -44,6 +44,13 @@ void prepareNativeWindowCreation() {
     // window so non-client frame highlights cannot bleed through Acrylic translucency.
     _wputenv_s(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", L"1");
     SetEnvironmentVariableW(L"QT_QPA_DISABLE_REDIRECTION_SURFACE", L"1");
+
+    // Cap D3D11 swapchain frame latency to 1 unless the user explicitly overrides it, keeping
+    // DirectComposition resize commits in lockstep with Win32 window origin updates.
+    if (GetEnvironmentVariableW(L"QT_D3D_MAX_FRAME_LATENCY", nullptr, 0) == 0) {
+        _wputenv_s(L"QT_D3D_MAX_FRAME_LATENCY", L"1");
+        SetEnvironmentVariableW(L"QT_D3D_MAX_FRAME_LATENCY", L"1");
+    }
 }
 
 void cleanupAfterNativeWindowCreation() {

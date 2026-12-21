@@ -220,6 +220,12 @@ void WindowHost::startSystemMove() {
 
 bool WindowHost::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_window && event) {
+        // Suppress asynchronous UpdateRequests right after a synchronous WM_SIZE present so
+        // stray ticks cannot backfill the DXGI flip queue ahead of the next drag-resize step.
+        if (event->type() == QEvent::UpdateRequest && m_inSizeMove &&
+            m_lastResizeSyncTimer.isValid() && m_lastResizeSyncTimer.elapsed() < 50) {
+            return true;
+        }
         if (event->type() == QEvent::KeyRelease) {
             auto *ke = static_cast<QKeyEvent *>(event);
             if (ke->key() == Qt::Key_Control) {

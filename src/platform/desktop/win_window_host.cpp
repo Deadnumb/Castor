@@ -2,6 +2,7 @@
 
 #include "platform/desktop/window_backdrop.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 
@@ -39,8 +40,8 @@ struct CastorProcessMemoryCountersEx2 {
 
 constexpr UINT_PTR kResizeSubclassId = 1;
 
-// Flush Qt's queued geometry via a synchronous WM_PAINT during interactive drag-resizing so
-// DirectComposition presents the resized D3D11 frame before USER32 finishes the move-size step.
+// Synchronize left/top-edge interactive drag-resizing with DWM's composition boundary so
+// win32k origin shifts and DirectComposition swapchain commits land in the same frame.
 LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                           UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
     auto *self = reinterpret_cast<WindowHost *>(dwRefData);
@@ -48,6 +49,10 @@ LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LP
     case WM_ENTERSIZEMOVE:
         if (self) {
             self->setInSizeMove(true);
+            RECT cr{};
+            if (GetClientRect(hwnd, &cr)) {
+                self->setLastResizeSize(cr.right - cr.left, cr.bottom - cr.top);
+            }
         }
         return DefSubclassProc(hwnd, msg, wParam, lParam);
 
@@ -57,11 +62,48 @@ LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
         return DefSubclassProc(hwnd, msg, wParam, lParam);
 
-    case WM_SIZE: {
+    case WM_WINDOWPOSCHANGING: {
         const LRESULT lr = DefSubclassProc(hwnd, msg, wParam, lParam);
-        if (self && self->inSizeMove() && wParam != SIZE_MINIMIZED && !IsIconic(hwnd)) {
-            RedrawWindow(hwnd, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOFRAME);
+        auto *wp = reinterpret_cast<const WINDOWPOS *>(lParam);
+        if (self && self->inSizeMove() && wp && !IsIconic(hwnd) &&
+            !(wp->flags & SWP_NOMOVE) && !(wp->flags & SWP_NOSIZE)) {
+            RECT wr{};
+            if (GetWindowRect(hwnd, &wr)) {
+                const bool originMoved = (wp->x != wr.left) || (wp->y != wr.top);
+                const bool sizeChanged =
+                    (wp->cx != (wr.right - wr.left)) || (wp->cy != (wr.bottom - wr.top));
+                if (originMoved && sizeChanged) {
+                    DwmFlush();
+                }
+            }
+        }
+        return lr;
+    }
+
+    case WM_SIZE: {
+        const int prevW = self ? self->lastResizeWidth() : 0;
+        const int prevH = self ? self->lastResizeHeight() : 0;
+        const int newW = LOWORD(lParam);
+        const int newH = HIWORD(lParam);
+        const LRESULT lr = DefSubclassProc(hwnd, msg, wParam, lParam);
+        if (self && wParam != SIZE_MINIMIZED && newW > 0 && newH > 0) {
+            self->setLastResizeSize(newW, newH);
+        }
+        if (self && self->inSizeMove() && wParam != SIZE_MINIMIZED && !IsIconic(hwnd) &&
+            newW > 0 && newH > 0 && (newW != prevW || newH != prevH)) {
+            const bool grew = (prevW <= 0 || prevH <= 0 || newW > prevW || newH > prevH);
+            if (grew) {
+                RedrawWindow(hwnd, nullptr, nullptr,
+                             RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOFRAME);
+            } else {
+                // QWindowsWindow::handleGeometryChange already synthesized fireFullExpose(true)
+                // when shrinking; clear the CS_HREDRAW/CS_VREDRAW dirty region so WM_PAINT does
+                // not present a redundant second frame and stall the DXGI flip queue.
+                ValidateRect(hwnd, nullptr);
+                QCoreApplication::processEvents(
+                    QEventLoop::ExcludeUserInputEvents | QEventLoop::ExcludeSocketNotifiers);
+            }
+            self->markResizeSyncPresented();
         }
         return lr;
     }

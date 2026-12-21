@@ -66,7 +66,19 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
     bool inSizeMove() const { return m_inSizeMove; }
-    void setInSizeMove(bool active) { m_inSizeMove = active; }
+    void setInSizeMove(bool active) {
+        m_inSizeMove = active;
+        if (!active) {
+            m_lastResizeSyncTimer.invalidate();
+        }
+    }
+    int lastResizeWidth() const { return m_lastResizeWidth; }
+    int lastResizeHeight() const { return m_lastResizeHeight; }
+    void setLastResizeSize(int width, int height) {
+        m_lastResizeWidth = width;
+        m_lastResizeHeight = height;
+    }
+    void markResizeSyncPresented() { m_lastResizeSyncTimer.restart(); }
 
   signals:
     void darkModeChanged();
@@ -97,6 +109,9 @@ class WindowHost : public QObject, public QAbstractNativeEventFilter {
     bool m_windowActive = true;
     bool m_wasMinimized = false;
     bool m_inSizeMove = false;
+    QElapsedTimer m_lastResizeSyncTimer;
+    int m_lastResizeWidth = 0;
+    int m_lastResizeHeight = 0;
     QString m_backgroundImagePath;
     double m_backgroundOpacity = 0.35;
     mutable QString m_memoryText = QStringLiteral("Castor --MB");

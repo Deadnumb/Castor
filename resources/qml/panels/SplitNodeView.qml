@@ -69,9 +69,9 @@ Item {
             }
 
             Component.onCompleted: registerSelf()
-            onFirstSizeChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-            onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-            onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+            onFirstSizeChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+            onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+            onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
             Component.onDestruction: {
                 if (nodeRoot.dragHost && nodeRoot.splitId.length > 0) {
                     nodeRoot.dragHost.unregisterSplitter(nodeRoot.splitId, splitBox)
@@ -86,8 +86,8 @@ Item {
                 y: 0
                 width: splitBox.isolateFirst ? splitBox.width : (splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? splitBox.firstSize : splitBox.width))
                 height: splitBox.isolateFirst ? splitBox.height : (splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? splitBox.height : splitBox.firstSize))
-                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
 
                 Loader {
                     anchors.fill: parent
@@ -110,10 +110,10 @@ Item {
                 y: splitBox.isolateSecond ? 0 : (nodeRoot.isHorizontal ? 0 : (splitBox.firstSize + 1))
                 width: splitBox.isolateSecond ? splitBox.width : (splitBox.isolateFirst ? 0 : (nodeRoot.isHorizontal ? Math.max(1, splitBox.width - splitBox.firstSize - 1) : splitBox.width))
                 height: splitBox.isolateSecond ? splitBox.height : (splitBox.isolateFirst ? 0 : (nodeRoot.isHorizontal ? splitBox.height : Math.max(1, splitBox.height - splitBox.firstSize - 1)))
-                onXChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-                onYChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
-                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.schedulePaneSync()
+                onXChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+                onYChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+                onWidthChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
+                onHeightChanged: if (nodeRoot.dragHost) nodeRoot.dragHost.syncSplitHandles()
 
                 Loader {
                     anchors.fill: parent
