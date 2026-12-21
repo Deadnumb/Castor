@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <cmath>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -40,8 +41,23 @@ struct CastorProcessMemoryCountersEx2 {
 
 constexpr UINT_PTR kResizeSubclassId = 1;
 
-// Synchronize left/top-edge interactive drag-resizing with DWM's composition boundary so
-// win32k origin shifts and DirectComposition swapchain commits land in the same frame.
+// Round physical dimensions to the nearest value that survives Qt's integer logical-pixel
+// round-trip (qRound(phys / dpr) * dpr) so DXGI_SCALING_STRETCH never blurs or shimmers by 1px.
+int snapPhysicalExtentToDpr(int phys, double dpr) {
+    if (phys <= 0 || dpr <= 1.0) {
+        return phys;
+    }
+    const int logical = static_cast<int>(std::lround(static_cast<double>(phys) / dpr));
+    int snapped = static_cast<int>(std::lround(static_cast<double>(logical) * dpr));
+    if (snapped < phys) {
+        snapped = static_cast<int>(std::lround(static_cast<double>(logical + 1) * dpr));
+    }
+    return snapped > 0 ? snapped : phys;
+}
+
+// Keep interactive drag-resizing to <= 1 frame of latency without stalling the Win32 modal loop:
+// snap fractional-DPI edges to exact swapchain sizes, coalesce stale mouse moves, and present
+// exactly once per size step (avoiding Qt's duplicate shrink expose).
 LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                           UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
     auto *self = reinterpret_cast<WindowHost *>(dwRefData);
@@ -62,19 +78,47 @@ LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
         return DefSubclassProc(hwnd, msg, wParam, lParam);
 
-    case WM_WINDOWPOSCHANGING: {
+    case WM_SIZING: {
         const LRESULT lr = DefSubclassProc(hwnd, msg, wParam, lParam);
-        auto *wp = reinterpret_cast<const WINDOWPOS *>(lParam);
-        if (self && self->inSizeMove() && wp && !IsIconic(hwnd) &&
-            !(wp->flags & SWP_NOMOVE) && !(wp->flags & SWP_NOSIZE)) {
-            RECT wr{};
-            if (GetWindowRect(hwnd, &wr)) {
-                const bool originMoved = (wp->x != wr.left) || (wp->y != wr.top);
-                const bool sizeChanged =
-                    (wp->cx != (wr.right - wr.left)) || (wp->cy != (wr.bottom - wr.top));
-                if (originMoved && sizeChanged) {
-                    DwmFlush();
+        auto *rect = reinterpret_cast<RECT *>(lParam);
+        const UINT dpi = GetDpiForWindow(hwnd);
+        if (rect && dpi > 96) {
+            const double dpr = static_cast<double>(dpi) / 96.0;
+            const bool dragLeft =
+                (wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT || wParam == WMSZ_BOTTOMLEFT);
+            const bool dragRight =
+                (wParam == WMSZ_RIGHT || wParam == WMSZ_TOPRIGHT || wParam == WMSZ_BOTTOMRIGHT);
+            const bool dragTop =
+                (wParam == WMSZ_TOP || wParam == WMSZ_TOPLEFT || wParam == WMSZ_TOPRIGHT);
+            const bool dragBottom =
+                (wParam == WMSZ_BOTTOM || wParam == WMSZ_BOTTOMLEFT || wParam == WMSZ_BOTTOMRIGHT);
+            bool adjusted = false;
+            if (dragLeft || dragRight) {
+                const int curW = static_cast<int>(rect->right - rect->left);
+                const int snappedW = snapPhysicalExtentToDpr(curW, dpr);
+                if (snappedW != curW) {
+                    if (dragLeft) {
+                        rect->left = rect->right - snappedW;
+                    } else {
+                        rect->right = rect->left + snappedW;
+                    }
+                    adjusted = true;
                 }
+            }
+            if (dragTop || dragBottom) {
+                const int curH = static_cast<int>(rect->bottom - rect->top);
+                const int snappedH = snapPhysicalExtentToDpr(curH, dpr);
+                if (snappedH != curH) {
+                    if (dragTop) {
+                        rect->top = rect->bottom - snappedH;
+                    } else {
+                        rect->bottom = rect->top + snappedH;
+                    }
+                    adjusted = true;
+                }
+            }
+            if (adjusted) {
+                return TRUE;
             }
         }
         return lr;
@@ -92,9 +136,18 @@ LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         if (self && self->inSizeMove() && wParam != SIZE_MINIMIZED && !IsIconic(hwnd) &&
             newW > 0 && newH > 0 && (newW != prevW || newH != prevH)) {
             const bool grew = (prevW <= 0 || prevH <= 0 || newW > prevW || newH > prevH);
+            MSG pendingMouse{};
+            const bool newerMouseQueued =
+                PeekMessageW(&pendingMouse, nullptr, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) !=
+                FALSE;
             if (grew) {
-                RedrawWindow(hwnd, nullptr, nullptr,
-                             RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOFRAME);
+                if (!newerMouseQueued) {
+                    RedrawWindow(hwnd, nullptr, nullptr,
+                                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOFRAME);
+                    self->markResizeSyncPresented();
+                } else {
+                    ValidateRect(hwnd, nullptr);
+                }
             } else {
                 // QWindowsWindow::handleGeometryChange already synthesized fireFullExpose(true)
                 // when shrinking; clear the CS_HREDRAW/CS_VREDRAW dirty region so WM_PAINT does
@@ -102,8 +155,8 @@ LRESULT CALLBACK castorResizeSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 ValidateRect(hwnd, nullptr);
                 QCoreApplication::processEvents(
                     QEventLoop::ExcludeUserInputEvents | QEventLoop::ExcludeSocketNotifiers);
+                self->markResizeSyncPresented();
             }
-            self->markResizeSyncPresented();
         }
         return lr;
     }
