@@ -20,6 +20,15 @@ public:
                                             bool dark,
                                             const QString &baseDir = QString());
 
+    /**
+     * Coalesces consecutive prose blocks into rich-text "prose" display units
+     * and assigns stable unitId values starting at baseUnitId.
+     */
+    static QVariantList buildDisplayUnits(const QVariantList &rawBlocks,
+                                          bool compact,
+                                          bool dark,
+                                          int baseUnitId = 1000);
+
     /** Wraps a full source file into a single syntax-highlighted code block. */
     static QVariantList renderSourceCodeBlocks(const QString &filePath,
                                                const QString &content,

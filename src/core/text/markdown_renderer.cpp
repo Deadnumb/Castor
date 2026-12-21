@@ -32,55 +32,6 @@ QString escapeInlineCodeText(const QString &text)
     return escaped;
 }
 
-bool isGfmTableDelimiter(QStringView line)
-{
-    const QStringView t = line.trimmed();
-    if (t.isEmpty()) return false;
-    bool hasDash = false;
-    for (QChar ch : t) {
-        if (ch == QLatin1Char('-')) hasDash = true;
-        else if (ch != QLatin1Char('|') && ch != QLatin1Char(':')
-                 && ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) return false;
-    }
-    return hasDash;
-}
-bool matchFenceMarker(QStringView line, QChar &outChar, int &outLen)
-{
-    int lead = 0, len = 0;
-    while (lead < line.size() && lead < 3 && line[lead] == QLatin1Char(' ')) ++lead;
-    if (lead >= line.size() || (line[lead] != QLatin1Char('`') && line[lead] != QLatin1Char('~'))) return false;
-    const QChar c = line[lead];
-    while (lead + len < line.size() && line[lead + len] == c) ++len;
-    if (len < 3) return false;
-    outChar = c; outLen = len;
-    return true;
-}
-QString preprocessMarkdownForTables(const QString &markdown)
-{
-    if (!markdown.contains(QLatin1Char('|'))) return markdown;
-    const QString norm = markdown.contains(QLatin1Char('\r'))
-        ? QString(markdown).replace(QStringLiteral("\r\n"), QStringLiteral("\n")) : markdown;
-    const QStringList lines = norm.split(QLatin1Char('\n'));
-    const qsizetype n = lines.size();
-    QStringList out; out.reserve(n + 4);
-    bool inFence = false; QChar fenceChar; int fenceLen = 0;
-    for (qsizetype i = 0; i < n; ++i) {
-        const QString &cur = lines[i];
-        QChar ch; int len = 0;
-        if (matchFenceMarker(cur, ch, len)) {
-            if (!inFence) { inFence = true; fenceChar = ch; fenceLen = len; }
-            else if (ch == fenceChar && len >= fenceLen) inFence = false;
-        } else if (!inFence && i > 0 && i + 1 < n && cur.contains(QLatin1Char('|'))
-                   && isGfmTableDelimiter(lines[i + 1])
-                   && (lines[i + 1].contains(QLatin1Char('|')) || cur.trimmed().startsWith(QLatin1Char('|')))) {
-            const QStringView prev = lines[i - 1].trimmed();
-            if (!prev.isEmpty() && !prev.startsWith(QLatin1Char('|')) && !isGfmTableDelimiter(prev)) out.append(QString());
-        }
-        out.append(cur);
-    }
-    return (out.size() == n) ? markdown : out.join(QLatin1Char('\n'));
-}
-
 QString alignToString(MD_ALIGN align)
 {
     if (align == MD_ALIGN_CENTER) return QStringLiteral("center");
@@ -110,6 +61,7 @@ struct Md4cCollector {
         bool awaitingFirstP = false;
         bool inExplicitP = false;
         int indentPx = 0;
+        int plainIndent = 0;
     };
 
     bool dark = false;
@@ -120,7 +72,7 @@ struct Md4cCollector {
     QString linkColor, borderCol, thBg, markerColor, taskCheckedColor, taskUncheckedColor;
 
     int depth = 0, headingLevel = 1, emittedParaCount = 0, nestedQuoteDepth = 0;
-    QString topKind, codeLang, rawCode, htmlBuf;
+    QString topKind, codeLang, rawCode, htmlBuf, plainBuf;
     bool inCodeBlock = false, inInlineCode = false, blockHasContent = false;
     bool paragraphHasContent = false, paragraphSplitByImage = false;
     bool quoteFirstChildRecorded = false, quoteFirstChildIsParagraph = false;
@@ -132,8 +84,9 @@ struct Md4cCollector {
 
     bool collectingTopTable = false, inTableHead = false, inTableCell = false;
     int currentTableCol = 0;
-    QString cellHtmlBuf;
-    QVariantList tableHeaders, tableRows, tableAlignments, currentTableRow;
+    QString cellHtmlBuf, cellPlainBuf;
+    QVariantList tableHeaders, tableRows, tableAlignments, currentTableRow, tableRowPlainTexts;
+    QStringList tableHeaderPlainTexts, currentTableRowPlain;
 
     // Active MD_SPAN_IMG capture state; nested spans inside alt text accumulate as plain text.
     int imageDepth = 0;
@@ -177,6 +130,8 @@ struct Md4cCollector {
     }
 
     QString &targetBuf() { return inTableCell ? cellHtmlBuf : htmlBuf; }
+    QString &targetPlainBuf() { return inTableCell ? cellPlainBuf : plainBuf; }
+    QString quotePlainPrefix() const { return QString(qMax(1, nestedQuoteDepth + 1), QLatin1Char('>')) + QLatin1Char(' '); }
 
     QString activeTextColor() const
     {
@@ -217,17 +172,27 @@ struct Md4cCollector {
     void emitHtmlBlock(const QString &kind, const QString &closingTag)
     {
         htmlBuf += closingTag;
-        blocks.append(QVariantMap{{QStringLiteral("kind"), kind}, {QStringLiteral("html"), htmlBuf}});
+        while (plainBuf.endsWith(QLatin1Char('\n'))) plainBuf.chop(1);
+        const QString plain = (kind == QLatin1String("paragraph")) ? plainBuf.trimmed() : plainBuf;
+        blocks.append(QVariantMap{
+            {QStringLiteral("kind"), kind},
+            {QStringLiteral("html"), htmlBuf},
+            {QStringLiteral("plainText"), plain},
+        });
     }
 
     void emitImageBlock()
     {
+        const QString imgPlain = imageAlt.isEmpty()
+            ? imageRawSrc
+            : QStringLiteral("![%1](%2)").arg(imageAlt, imageRawSrc);
         const QVariantMap imgBlock{
             {QStringLiteral("kind"), QStringLiteral("image")},
             {QStringLiteral("source"), MarkdownHelpers::resolveImageSource(imageRawSrc, baseDir)},
             {QStringLiteral("rawSource"), imageRawSrc},
             {QStringLiteral("alt"), imageAlt},
             {QStringLiteral("title"), imageTitle},
+            {QStringLiteral("plainText"), imgPlain},
         };
 
         if (inTopParagraph()) {
@@ -237,6 +202,7 @@ struct Md4cCollector {
             }
             blocks.append(imgBlock);
             htmlBuf = QStringLiteral("<p style=\"margin:0;line-height:145%;color:%1;\">").arg(bodyColor);
+            plainBuf.clear();
             for (const OpenSpan &span : openSpans) htmlBuf += span.openHtml;
             paragraphHasContent = false;
             paragraphSplitByImage = true;
@@ -254,17 +220,16 @@ struct Md4cCollector {
         if (type == MD_BLOCK_DOC) return 0;
 
         if (depth == 0) {
-            htmlBuf.clear();
-            rawCode.clear();
-            codeLang.clear();
+            htmlBuf.clear(); plainBuf.clear(); rawCode.clear(); codeLang.clear();
             inCodeBlock = blockHasContent = paragraphHasContent = paragraphSplitByImage = false;
             emittedParaCount = 0; nestedQuoteDepth = 0;
             quoteFirstChildRecorded = quoteFirstChildIsParagraph = false;
             listStack.clear(); liStack.clear(); openSpans.clear(); pendingBlocks.clear();
             collectingTopTable = inTableHead = inTableCell = false;
             currentTableCol = 0;
-            cellHtmlBuf.clear(); tableHeaders.clear(); tableRows.clear();
-            tableAlignments.clear(); currentTableRow.clear();
+            cellHtmlBuf.clear(); cellPlainBuf.clear();
+            tableHeaders.clear(); tableRows.clear(); tableAlignments.clear(); currentTableRow.clear();
+            tableHeaderPlainTexts.clear(); tableRowPlainTexts.clear(); currentTableRowPlain.clear();
 
             switch (type) {
             case MD_BLOCK_H: {
@@ -318,6 +283,7 @@ struct Md4cCollector {
             case MD_BLOCK_CODE: {
                 closeOpenListParagraph();
                 inCodeBlock = true;
+                if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
                 const int indent = liStack.isEmpty() ? 0 : (liStack.last().indentPx + 16);
                 targetBuf() += QStringLiteral("<pre style=\"margin:6px 0 4px %1px;font-family:'Cascadia Mono','Consolas',monospace;background-color:%2;color:%3;white-space:pre-wrap;\">")
                                    .arg(indent)
@@ -352,34 +318,40 @@ struct Md4cCollector {
                 auto *ld = static_cast<MD_BLOCK_LI_DETAIL *>(detail);
                 const int listDepth = qMax(1, static_cast<int>(listStack.size()));
                 const int indentPx = (listDepth - 1) * 18 + qMax(0, nestedQuoteDepth) * 12;
+                const int plainIndent = (listDepth - 1) * 2 + qMax(0, nestedQuoteDepth) * 2;
                 const int topMargin = (emittedParaCount == 0) ? 0 : 3;
 
                 QString markerHtml;
+                QString markerPlain;
                 if (ld && ld->is_task) {
                     if (ld->task_mark == 'x' || ld->task_mark == 'X') {
                         markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:700;\">&#x2611;</span>&nbsp;&nbsp;")
                                          .arg(taskCheckedColor);
+                        markerPlain = QStringLiteral("[x] ");
                     } else {
                         markerHtml = QStringLiteral("<span style=\"color:%1;\">&#x2610;</span>&nbsp;&nbsp;")
                                          .arg(taskUncheckedColor);
+                        markerPlain = QStringLiteral("[ ] ");
                     }
                 } else if (!listStack.isEmpty() && listStack.last().ordered) {
+                    const int num = listStack.last().counter++;
                     markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:500;\">%2.</span>&nbsp;&nbsp;")
-                                     .arg(markerColor)
-                                     .arg(listStack.last().counter++);
+                                     .arg(markerColor).arg(num);
+                    markerPlain = QStringLiteral("%1. ").arg(num);
                 } else {
                     const QString bullet = (listDepth == 1)
                         ? QStringLiteral("&bull;")
                         : (listDepth == 2 ? QStringLiteral("&#x25E6;") : QStringLiteral("&#x25AA;"));
                     markerHtml = QStringLiteral("<span style=\"color:%1;\">%2</span>&nbsp;&nbsp;")
                                      .arg(markerColor, bullet);
+                    markerPlain = QStringLiteral("- ");
                 }
 
                 targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:145%;color:%3;\">%4")
-                                   .arg(topMargin)
-                                   .arg(indentPx)
-                                   .arg(activeTextColor(), markerHtml);
-                liStack.push_back(ListItemFrame{true, true, false, indentPx});
+                                   .arg(topMargin).arg(indentPx).arg(activeTextColor(), markerHtml);
+                if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
+                plainBuf += QString(plainIndent, QLatin1Char(' ')) + markerPlain;
+                liStack.push_back(ListItemFrame{true, true, false, indentPx, plainIndent});
                 ++emittedParaCount;
                 markContent();
                 break;
@@ -393,8 +365,10 @@ struct Md4cCollector {
                         closeOpenListParagraph();
                         const int contIndent = liStack.last().indentPx + 16;
                         targetBuf() += QStringLiteral("<p style=\"margin:4px 0 0 %1px;line-height:145%;color:%2;\">")
-                                           .arg(contIndent)
-                                           .arg(activeTextColor());
+                                           .arg(contIndent).arg(activeTextColor());
+                        if (!plainBuf.isEmpty()) {
+                            plainBuf += QLatin1Char('\n') + QString(liStack.last().plainIndent + 2, QLatin1Char(' '));
+                        }
                         liStack.last().pOpen = true;
                         liStack.last().awaitingFirstP = false;
                         liStack.last().inExplicitP = true;
@@ -404,9 +378,9 @@ struct Md4cCollector {
                     const int topMargin = (emittedParaCount == 0) ? 0 : 6;
                     const int leftMargin = qMax(0, nestedQuoteDepth) * 12;
                     targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:145%;color:%3;\">")
-                                       .arg(topMargin)
-                                       .arg(leftMargin)
-                                       .arg(quoteColor);
+                                       .arg(topMargin).arg(leftMargin).arg(quoteColor);
+                    if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
+                    plainBuf += quotePlainPrefix();
                     ++emittedParaCount;
                 }
                 break;
@@ -422,21 +396,18 @@ struct Md4cCollector {
                 break;
             case MD_BLOCK_TR:
                 if (collectingTopTable) {
-                    currentTableRow.clear();
-                    currentTableCol = 0;
+                    currentTableRow.clear(); currentTableRowPlain.clear(); currentTableCol = 0;
                 } else {
                     htmlBuf += QStringLiteral("<tr>");
+                    if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
                 }
                 break;
             case MD_BLOCK_TH: {
                 auto *td = static_cast<MD_BLOCK_TD_DETAIL *>(detail);
                 const QString align = alignToString(td ? td->align : MD_ALIGN_DEFAULT);
                 if (collectingTopTable) {
-                    inTableCell = true;
-                    cellHtmlBuf.clear();
-                    while (tableAlignments.size() <= currentTableCol) {
-                        tableAlignments.append(QStringLiteral("left"));
-                    }
+                    inTableCell = true; cellHtmlBuf.clear(); cellPlainBuf.clear();
+                    while (tableAlignments.size() <= currentTableCol) tableAlignments.append(QStringLiteral("left"));
                     tableAlignments[currentTableCol] = align;
                 } else {
                     htmlBuf += QStringLiteral("<th align=\"%1\" style=\"background:%2;border:1px solid %3;color:%4;font-weight:700;\">")
@@ -448,11 +419,8 @@ struct Md4cCollector {
                 auto *td = static_cast<MD_BLOCK_TD_DETAIL *>(detail);
                 const QString align = alignToString(td ? td->align : MD_ALIGN_DEFAULT);
                 if (collectingTopTable) {
-                    inTableCell = true;
-                    cellHtmlBuf.clear();
-                    if (currentTableCol >= tableAlignments.size()) {
-                        tableAlignments.append(align);
-                    }
+                    inTableCell = true; cellHtmlBuf.clear(); cellPlainBuf.clear();
+                    if (currentTableCol >= tableAlignments.size()) tableAlignments.append(align);
                 } else {
                     htmlBuf += QStringLiteral("<td align=\"%1\" style=\"border:1px solid %2;color:%3;\">")
                                    .arg(align, borderCol, bodyColor);
@@ -473,7 +441,10 @@ struct Md4cCollector {
 
         if (depth == 0) {
             if (topKind == QLatin1String("rule")) {
-                blocks.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("rule")}});
+                blocks.append(QVariantMap{
+                    {QStringLiteral("kind"), QStringLiteral("rule")},
+                    {QStringLiteral("plainText"), QStringLiteral("---")},
+                });
             } else if (topKind == QLatin1String("code")) {
                 rawCode.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
                 if (rawCode.endsWith(QLatin1Char('\n'))) rawCode.chop(1);
@@ -486,6 +457,7 @@ struct Md4cCollector {
                         {QStringLiteral("kind"), QStringLiteral("code")},
                         {QStringLiteral("language"), codeLang.isEmpty() ? QStringLiteral("text") : codeLang},
                         {QStringLiteral("rawCode"), rawCode},
+                        {QStringLiteral("plainText"), rawCode},
                         {QStringLiteral("html"), castor::text::highlightSnippetToHtml(rawCode, codeLang, dark)},
                     });
                 }
@@ -497,13 +469,16 @@ struct Md4cCollector {
                         {QStringLiteral("kind"), QStringLiteral("heading")},
                         {QStringLiteral("level"), headingLevel},
                         {QStringLiteral("html"), htmlBuf},
+                        {QStringLiteral("plainText"), plainBuf.trimmed()},
                     });
                 }
             } else if (topKind == QLatin1String("table")) {
                 blocks.append(QVariantMap{
                     {QStringLiteral("kind"), QStringLiteral("table")},
                     {QStringLiteral("headers"), tableHeaders},
+                    {QStringLiteral("headerPlainTexts"), tableHeaderPlainTexts},
                     {QStringLiteral("rows"), tableRows},
+                    {QStringLiteral("rowPlainTexts"), tableRowPlainTexts},
                     {QStringLiteral("alignments"), tableAlignments},
                 });
                 collectingTopTable = false;
@@ -513,15 +488,17 @@ struct Md4cCollector {
             } else if (topKind == QLatin1String("quote")) {
                 if (blockHasContent || pendingBlocks.isEmpty()) {
                     htmlBuf += QStringLiteral("</div>");
-                    QString calloutType;
-                    QString calloutTitle;
+                    QString calloutType, calloutTitle, qPlain = plainBuf;
                     QVariantMap quoteBlock{{QStringLiteral("kind"), QStringLiteral("quote")}};
                     if (quoteFirstChildIsParagraph
                         && MarkdownHelpers::extractQuoteCallout(htmlBuf, calloutType, calloutTitle)) {
                         quoteBlock.insert(QStringLiteral("calloutType"), calloutType);
                         quoteBlock.insert(QStringLiteral("calloutTitle"), calloutTitle);
+                        qPlain = MarkdownHelpers::formatCalloutPlainText(plainBuf, calloutTitle);
                     }
+                    while (qPlain.endsWith(QLatin1Char('\n'))) qPlain.chop(1);
                     quoteBlock.insert(QStringLiteral("html"), htmlBuf);
+                    quoteBlock.insert(QStringLiteral("plainText"), qPlain);
                     blocks.append(quoteBlock);
                 }
             } else if (paragraphHasContent) {
@@ -572,10 +549,11 @@ struct Md4cCollector {
                 break;
             case MD_BLOCK_TR:
                 if (collectingTopTable) {
-                    if (!inTableHead && !currentTableRow.isEmpty()) {
+                    if (!inTableHead && (!currentTableRow.isEmpty() || !currentTableRowPlain.isEmpty())) {
                         tableRows.append(QVariant(currentTableRow));
+                        tableRowPlainTexts.append(QVariant(currentTableRowPlain));
                     }
-                    currentTableRow.clear();
+                    currentTableRow.clear(); currentTableRowPlain.clear();
                 } else {
                     htmlBuf += QStringLiteral("</tr>");
                 }
@@ -583,21 +561,21 @@ struct Md4cCollector {
             case MD_BLOCK_TH:
                 if (collectingTopTable && inTableCell) {
                     tableHeaders.append(cellHtmlBuf);
-                    cellHtmlBuf.clear();
-                    inTableCell = false;
-                    ++currentTableCol;
+                    tableHeaderPlainTexts.append(cellPlainBuf);
+                    cellHtmlBuf.clear(); cellPlainBuf.clear();
+                    inTableCell = false; ++currentTableCol;
                 } else if (!collectingTopTable) {
-                    htmlBuf += QStringLiteral("</th>");
+                    htmlBuf += QStringLiteral("</th>"); plainBuf += QLatin1Char('\t');
                 }
                 break;
             case MD_BLOCK_TD:
                 if (collectingTopTable && inTableCell) {
                     currentTableRow.append(cellHtmlBuf);
-                    cellHtmlBuf.clear();
-                    inTableCell = false;
-                    ++currentTableCol;
+                    currentTableRowPlain.append(cellPlainBuf);
+                    cellHtmlBuf.clear(); cellPlainBuf.clear();
+                    inTableCell = false; ++currentTableCol;
                 } else if (!collectingTopTable) {
-                    htmlBuf += QStringLiteral("</td>");
+                    htmlBuf += QStringLiteral("</td>"); plainBuf += QLatin1Char('\t');
                 }
                 break;
             default: break;
@@ -693,18 +671,22 @@ struct Md4cCollector {
         if (type == MD_TEXT_SOFTBR) {
             if (inCodeBlock) {
                 if (depth == 1) rawCode += QLatin1Char('\n');
-                else targetBuf() += QLatin1Char('\n');
+                else { targetBuf() += QLatin1Char('\n'); targetPlainBuf() += QLatin1Char('\n'); }
             } else if (!(inTopParagraph() && !paragraphHasContent && !inInlineCode)) {
-                targetBuf() += QLatin1Char(' ');
+                targetBuf() += QLatin1Char(' '); targetPlainBuf() += QLatin1Char(' ');
             }
             return 0;
         }
         if (type == MD_TEXT_BR) {
             if (inCodeBlock) {
                 if (depth == 1) rawCode += QLatin1Char('\n');
-                else targetBuf() += QLatin1Char('\n');
+                else { targetBuf() += QLatin1Char('\n'); targetPlainBuf() += QLatin1Char('\n'); }
             } else {
                 targetBuf() += QStringLiteral("<br/>");
+                targetPlainBuf() += QLatin1Char('\n');
+                if (topKind == QLatin1String("quote") && liStack.isEmpty() && !inTableCell) {
+                    targetPlainBuf() += quotePlainPrefix();
+                }
             }
             return 0;
         }
@@ -727,11 +709,11 @@ struct Md4cCollector {
             if (firstNonSpace > 0) s = s.mid(firstNonSpace);
         }
         if (type == MD_TEXT_ENTITY) {
-            targetBuf() += s;
-            markContent();
+            targetBuf() += s; targetPlainBuf() += decodeHtmlEntity(s); markContent();
             return 0;
         }
         targetBuf() += inInlineCode ? escapeInlineCodeText(s) : s.toHtmlEscaped();
+        targetPlainBuf() += s;
         if (inInlineCode || !s.trimmed().isEmpty()) markContent();
         return 0;
     }
@@ -750,7 +732,7 @@ QVariantList MarkdownRenderer::parseMarkdownBlocks(const QString &markdown, bool
 {
     if (markdown.isEmpty()) return QVariantList{};
 
-    const QByteArray utf8 = preprocessMarkdownForTables(markdown).toUtf8();
+    const QByteArray utf8 = MarkdownHelpers::preprocessMarkdownForTables(markdown).toUtf8();
     Md4cCollector collector(dark, baseDir);
 
     MD_PARSER parser{};

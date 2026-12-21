@@ -4,10 +4,12 @@
 #include "app/terminal/terminal_item.h"
 #include "platform/desktop/window_host.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
 #include <QHostAddress>
 #include <QImage>
@@ -87,6 +89,32 @@ bool parseKeyCombo(const QString &keyName, const QStringList &mods,
         }
     }
     return true;
+}
+
+Qt::KeyboardModifiers parseModifiersValue(const QJsonValue &val) {
+    Qt::KeyboardModifiers mods = Qt::NoModifier;
+    auto applyToken = [&](const QString &raw) {
+        const QString t = raw.trimmed().toLower();
+        if (t == QLatin1String("shift")) {
+            mods |= Qt::ShiftModifier;
+        } else if (t == QLatin1String("ctrl") || t == QLatin1String("control")) {
+            mods |= Qt::ControlModifier;
+        } else if (t == QLatin1String("alt")) {
+            mods |= Qt::AltModifier;
+        } else if (t == QLatin1String("meta")) {
+            mods |= Qt::MetaModifier;
+        }
+    };
+    if (val.isString()) {
+        for (const QString &part : val.toString().split(QLatin1Char('+'))) {
+            applyToken(part);
+        }
+    } else if (val.isArray()) {
+        for (const QJsonValue &entry : val.toArray()) {
+            applyToken(entry.toString());
+        }
+    }
+    return mods;
 }
 
 int countTerminals(QQuickItem *item) {
@@ -427,18 +455,113 @@ QByteArray CastorDebugServer::handleRequest(const QByteArray &line) {
             .toJson(QJsonDocument::Compact);
     }
 
+    if (cmd == QLatin1String("clipboard")) {
+        QClipboard *cb = QGuiApplication::clipboard();
+        if (!cb) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("clipboard unavailable")}})
+                .toJson(QJsonDocument::Compact);
+        }
+        if (req.contains(QStringLiteral("set")) && req.value(QStringLiteral("set")).isString()) {
+            cb->setText(req.value(QStringLiteral("set")).toString());
+        }
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("text"), cb->text()}})
+            .toJson(QJsonDocument::Compact);
+    }
+
     if (cmd == QLatin1String("click")) {
         const QString target = req.value(QStringLiteral("target")).toString();
         const QString btnName = req.value(QStringLiteral("button")).toString().toLower();
         const Qt::MouseButton button = (btnName == QLatin1String("right"))
                                            ? Qt::RightButton
                                            : (btnName == QLatin1String("middle") ? Qt::MiddleButton : Qt::LeftButton);
+        const int clicks = qBound(1, req.value(QStringLiteral("clicks")).toInt(1), 3);
+        const Qt::KeyboardModifiers mods = parseModifiersValue(req.value(QStringLiteral("modifiers")));
+        const bool hasLocalPt = req.contains(QStringLiteral("x")) && req.contains(QStringLiteral("y"));
         QQuickItem *item = findItem(target);
-        QString err;
-        const bool ok = clickItem(item, err, button);
-        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
+        if (!hasLocalPt && clicks == 1 && mods == Qt::NoModifier) {
+            QString err;
+            const bool ok = clickItem(item, err, button);
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), ok},
+                                             {QStringLiteral("target"), target},
+                                             {QStringLiteral("error"), err}})
+                .toJson(QJsonDocument::Compact);
+        }
+        if (!m_window || !item || !item->isVisible() || item->width() <= 0 || item->height() <= 0) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("target"), target},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("target item not found or hidden")}})
+                .toJson(QJsonDocument::Compact);
+        }
+        const QPointF localPt = hasLocalPt
+                                    ? QPointF(req.value(QStringLiteral("x")).toDouble(),
+                                              req.value(QStringLiteral("y")).toDouble())
+                                    : QPointF(item->width() * 0.5, item->height() * 0.5);
+        const QPointF scenePt = item->mapToScene(localPt);
+        const QPoint pt(qRound(scenePt.x()), qRound(scenePt.y()));
+        QTest::mouseMove(m_window.data(), pt, 5);
+        for (int i = 0; i < clicks; ++i) {
+            if (clicks > 1) {
+                QTest::mousePress(m_window.data(), button, mods, pt, i == 0 ? 10 : 15);
+                QTest::mouseRelease(m_window.data(), button, mods, pt, 10);
+            } else {
+                QTest::mouseClick(m_window.data(), button, mods, pt, 10);
+            }
+        }
+        QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
                                          {QStringLiteral("target"), target},
-                                         {QStringLiteral("error"), err}})
+                                         {QStringLiteral("clicks"), clicks},
+                                         {QStringLiteral("error"), QString()}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    if (cmd == QLatin1String("drag_points")) {
+        if (!m_window) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                             {QStringLiteral("error"),
+                                              QStringLiteral("window unavailable")}})
+                .toJson(QJsonDocument::Compact);
+        }
+        const QString target = req.value(QStringLiteral("target")).toString();
+        QPointF p0(req.value(QStringLiteral("x1")).toDouble(),
+                   req.value(QStringLiteral("y1")).toDouble());
+        QPointF p1(req.value(QStringLiteral("x2")).toDouble(),
+                   req.value(QStringLiteral("y2")).toDouble());
+        if (!target.isEmpty()) {
+            QQuickItem *item = findItem(target);
+            if (!item || !item->isVisible()) {
+                return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false},
+                                                 {QStringLiteral("error"),
+                                                  QStringLiteral("drag_points target not found: %1").arg(target)}})
+                    .toJson(QJsonDocument::Compact);
+            }
+            p0 = item->mapToScene(p0);
+            p1 = item->mapToScene(p1);
+        }
+        const int steps = qBound(1, req.value(QStringLiteral("steps")).toInt(10), 120);
+        const Qt::KeyboardModifiers mods = parseModifiersValue(req.value(QStringLiteral("modifiers")));
+        const QPoint startPt(qRound(p0.x()), qRound(p0.y()));
+        const QPoint endPt(qRound(p1.x()), qRound(p1.y()));
+        QTest::mouseMove(m_window.data(), startPt, 5);
+        QTest::mousePress(m_window.data(), Qt::LeftButton, mods, startPt, 10);
+        for (int s = 1; s <= steps; ++s) {
+            const double t = static_cast<double>(s) / steps;
+            const QPoint mid(qRound(p0.x() + (p1.x() - p0.x()) * t),
+                             qRound(p0.y() + (p1.y() - p0.y()) * t));
+            QTest::mouseMove(m_window.data(), mid, 10);
+        }
+        QTest::mouseRelease(m_window.data(), Qt::LeftButton, mods, endPt, 10);
+        QCoreApplication::processEvents(QEventLoop::ExcludeSocketNotifiers);
+        return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("x1"), startPt.x()},
+                                         {QStringLiteral("y1"), startPt.y()},
+                                         {QStringLiteral("x2"), endPt.x()},
+                                         {QStringLiteral("y2"), endPt.y()},
+                                         {QStringLiteral("steps"), steps}})
             .toJson(QJsonDocument::Compact);
     }
 

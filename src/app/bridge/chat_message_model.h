@@ -29,6 +29,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return static_cast<int>(m_blocks.size()); }
+    const QVariantList &blocks() const { return m_blocks; }
     void appendBlocks(const QVariantList &blocks);
     void resetBlocks(const QVariantList &blocks);
     void clear();
@@ -66,6 +67,7 @@ public:
         CommittedModelRole,
         TailBlocksRole,
         StreamingRole,
+        MessageSeqRole,
     };
 
     explicit ChatMessageModel(QObject *parent = nullptr);
@@ -94,6 +96,15 @@ public:
     QVariantList toVariantList() const;
     QVariantMap messageAt(int row) const;
 
+    Q_INVOKABLE QVariantMap firstUnitKeyMap() const;
+    Q_INVOKABLE QVariantMap lastUnitKeyMap() const;
+    Q_INVOKABLE QVariantList exportUnitsInRange(qint64 startSeq,
+                                                int startUnitId,
+                                                int startSub,
+                                                qint64 endSeq,
+                                                int endUnitId,
+                                                int endSub) const;
+
     static QString formatDurationSeconds(std::int64_t ms);
     static QString normalizeDurationLabel(const QString &raw);
     static bool isPlaceholderTraceText(const QString &text);
@@ -101,13 +112,16 @@ public:
 
 signals:
     void countChanged();
+    void messageContentMutated(qint64 messageSeq, bool streamingFlipped);
 
 private:
     struct Entry {
         QVariantMap raw;
         std::unique_ptr<MarkdownBlockModel> committedModel;
         QVariantList tailBlocks;
+        std::uint64_t messageSeq = 0;
         int committedOffset = 0;
+        int committedSourceCount = 0;
         bool streaming = false;
         bool blocksReady = false;
     };
@@ -118,6 +132,7 @@ private:
     void rebuildAllParsedBlocks();
 
     std::vector<Entry> m_entries;
+    std::uint64_t m_nextMessageSeq = 1;
     bool m_darkMode = false;
     QString m_baseDir;
 };

@@ -780,7 +780,7 @@ QVariantMap ProjectStore::readFileDocument(const QString &absFilePath, bool dark
     const bool isMd = isMarkdownPath(absFilePath);
     result.insert(QStringLiteral("isMarkdown"), isMd);
     result.insert(QStringLiteral("language"), isMd ? QStringLiteral("markdown") : MarkdownRenderer::detectLanguageFromPath(absFilePath));
-    result.insert(QStringLiteral("blocks"), isMd ? MarkdownRenderer::parseMarkdownBlocks(content, dark, fi.absolutePath())
+    result.insert(QStringLiteral("blocks"), isMd ? MarkdownRenderer::buildDisplayUnits(MarkdownRenderer::parseMarkdownBlocks(content, dark, fi.absolutePath()), false, dark, 1000)
                                                   : MarkdownRenderer::renderSourceCodeBlocks(absFilePath, content, dark));
     return result;
 }

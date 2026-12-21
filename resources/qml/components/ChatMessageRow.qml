@@ -9,6 +9,7 @@ import "../ui"
 Item {
     id: rowRoot
     required property int index
+    required property var messageSeq
     required property string role
     required property string text
     required property string traceText
@@ -24,6 +25,7 @@ Item {
     property int sidePad: Math.round(16 * Theme.uiScale)
     property int maxMeasure: Math.round(736 * Theme.uiScale)
 
+    readonly property double msgSeq: Number(messageSeq || 0)
     readonly property bool isUser: role === "user"
     readonly property string rawText: text || ""
     readonly property bool hasRealReasoning: Boolean(hasReasoning && reasoningText && reasoningText.length > 0)
@@ -43,37 +45,6 @@ Item {
     property bool userPromptExpanded: false
     property bool copied: false
     property bool userCopied: false
-    property int committedVersion: 0
-
-    // MarkdownBlockModel::BlockDataRole (Qt::UserRole + 1)
-    readonly property int blockDataRole: 257
-    readonly property var mergedFinalBlocks: {
-        if (rowRoot.isUser || rowRoot.streaming) return []
-        const _ver = rowRoot.committedVersion
-        const _cnt = rowRoot.committedModel ? rowRoot.committedModel.count : 0
-        const flat = []
-        if (rowRoot.committedModel && _cnt > 0) {
-            for (let i = 0; i < _cnt; ++i) {
-                const idx = rowRoot.committedModel.index(i, 0)
-                const blk = rowRoot.committedModel.data(idx, rowRoot.blockDataRole)
-                if (blk) flat.push(blk)
-            }
-        }
-        const tail = rowRoot.tailBlocks || []
-        for (let j = 0; j < tail.length; ++j) {
-            if (tail[j]) flat.push(tail[j])
-        }
-        return flat
-    }
-
-    Connections {
-        target: rowRoot.committedModel || null
-        ignoreUnknownSignals: true
-        function onModelReset() { rowRoot.committedVersion += 1 }
-        function onRowsInserted() { rowRoot.committedVersion += 1 }
-        function onRowsRemoved() { rowRoot.committedVersion += 1 }
-        function onDataChanged() { rowRoot.committedVersion += 1 }
-    }
 
     implicitHeight: msgCol.implicitHeight
 
@@ -180,6 +151,7 @@ Item {
             }
 
             TextEdit {
+                id: reasoningEdit
                 visible: rowRoot.traceExpanded && rowRoot.hasRealReasoning
                 Layout.fillWidth: true
                 Layout.leftMargin: Math.round(24 * Theme.uiScale)
@@ -187,6 +159,8 @@ Item {
                 Layout.bottomMargin: Math.round(4 * Theme.uiScale)
                 readOnly: true
                 selectByMouse: true
+                activeFocusOnPress: false
+                persistentSelection: true
                 wrapMode: TextEdit.Wrap
                 text: rowRoot.reasoningText || ""
                 font.family: Theme.uiFont
@@ -195,6 +169,14 @@ Item {
                 selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.textPrimary
                 renderType: Text.NativeRendering
+
+                TranscriptUnit.messageSeq: (rowRoot.traceExpanded && rowRoot.hasRealReasoning) ? rowRoot.msgSeq : 0
+                TranscriptUnit.unitId: 100
+                TranscriptUnit.sub: 0
+                TranscriptUnit.role: TranscriptUnit.Text
+                TranscriptUnit.pieceKind: TranscriptUnit.Prose
+                TranscriptUnit.exportText: rowRoot.reasoningText || ""
+                TranscriptUnit.textItem: reasoningEdit
             }
         }
 
@@ -218,13 +200,28 @@ Item {
                         ? Theme.calloutDangerAccent
                         : (isWarning ? Theme.calloutWarningAccent : Theme.calloutNoteAccent)
 
+                    readonly property bool isUnitSelected: TranscriptUnit.selected
                     objectName: "chat_notice_" + rowRoot.index + "_" + index
                     Layout.fillWidth: true
                     implicitHeight: noticeText.implicitHeight + Math.round(12 * Theme.uiScale)
                     radius: Theme.radiusControl
-                    color: (isError || isWarning) ? Theme.calloutBg : Theme.centerSubtleBg
+                    color: isUnitSelected
+                        ? Theme.accentSelection
+                        : ((isError || isWarning) ? Theme.calloutBg : Theme.centerSubtleBg)
                     border.width: 1
-                    border.color: (isError || isWarning) ? Theme.border : Theme.borderSoft
+                    border.color: isUnitSelected
+                        ? Theme.linkColor
+                        : ((isError || isWarning) ? Theme.border : Theme.borderSoft)
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                    Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    TranscriptUnit.messageSeq: !rowRoot.isUser ? rowRoot.msgSeq : 0
+                    TranscriptUnit.unitId: 200 + noticeCard.index
+                    TranscriptUnit.sub: 0
+                    TranscriptUnit.role: TranscriptUnit.Atomic
+                    TranscriptUnit.pieceKind: TranscriptUnit.AtomicCard
+                    TranscriptUnit.exportText: noticeText.text
 
                     Rectangle {
                         width: 2
@@ -274,6 +271,7 @@ Item {
         ChatToolCallList {
             visible: !rowRoot.isUser && rowRoot.hasTools
             Layout.fillWidth: true
+            messageSeq: rowRoot.isUser ? 0 : rowRoot.msgSeq
             toolCalls: rowRoot.toolCalls
         }
 
@@ -315,6 +313,8 @@ Item {
                         width: parent.width
                         readOnly: true
                         selectByMouse: true
+                        activeFocusOnPress: false
+                        persistentSelection: true
                         wrapMode: TextEdit.Wrap
                         text: rowRoot.rawText
                         font.family: Theme.uiFont
@@ -323,6 +323,15 @@ Item {
                         renderType: Text.NativeRendering
                         selectionColor: Theme.accentSelection
                         selectedTextColor: Theme.textPrimary
+
+                        TranscriptUnit.messageSeq: rowRoot.isUser ? rowRoot.msgSeq : 0
+                        TranscriptUnit.unitId: 1000
+                        TranscriptUnit.sub: 0
+                        TranscriptUnit.role: TranscriptUnit.Text
+                        TranscriptUnit.pieceKind: TranscriptUnit.Prose
+                        TranscriptUnit.exportText: rowRoot.rawText
+                        TranscriptUnit.textItem: userBody
+                        TranscriptUnit.clipContainer: userBodyClip
                     }
                 }
 
@@ -389,19 +398,20 @@ Item {
             }
         }
 
-        // Frozen append-only committed Markdown blocks while streaming (existing delegates stay mounted on append)
+        // Committed display units stay mounted seamlessly across streaming and finalized states
         ColumnLayout {
-            visible: !rowRoot.isUser && rowRoot.streaming && rowRoot.hasCommitted
+            visible: !rowRoot.isUser && rowRoot.hasCommitted
             Layout.fillWidth: true
             spacing: Math.round(6 * Theme.uiScale)
 
             Repeater {
-                model: rowRoot.streaming ? rowRoot.committedModel : null
+                model: rowRoot.isUser ? null : rowRoot.committedModel
                 delegate: MarkdownBlockView {
                     required property var blockData
                     required property int index
                     block: blockData
                     blockIndex: index
+                    messageSeq: rowRoot.msgSeq
                     compact: true
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
@@ -409,20 +419,25 @@ Item {
             }
         }
 
-        // Live streaming tail block (consecutive prose coalesced inside the trailing chunk)
-        MarkdownBlockList {
+        // Live streaming tail display units share the identical MarkdownBlockView path
+        ColumnLayout {
             visible: !rowRoot.isUser && rowRoot.streaming && rowRoot.hasTail
             Layout.fillWidth: true
-            compact: true
-            blocks: rowRoot.tailBlocks
-        }
+            spacing: Math.round(6 * Theme.uiScale)
 
-        // Finalized assistant turn: committed + tail flattened so prose runs merge for cross-paragraph selection
-        MarkdownBlockList {
-            visible: !rowRoot.isUser && !rowRoot.streaming && rowRoot.hasBody
-            Layout.fillWidth: true
-            compact: true
-            blocks: rowRoot.mergedFinalBlocks
+            Repeater {
+                model: (!rowRoot.isUser && rowRoot.streaming) ? (rowRoot.tailBlocks || []) : []
+                delegate: MarkdownBlockView {
+                    required property var modelData
+                    required property int index
+                    block: modelData
+                    blockIndex: index
+                    messageSeq: rowRoot.msgSeq
+                    compact: true
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: implicitHeight
+                }
+            }
         }
 
         // Minimal assistant footer (Copy + clean seconds duration)

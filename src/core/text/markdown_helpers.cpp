@@ -31,6 +31,32 @@ bool isSafeLocalPathCandidate(const QString &candidate)
     return isWindowsDrivePath(candidate) || QUrl(candidate).scheme().isEmpty();
 }
 
+bool isGfmTableDelimiter(QStringView line)
+{
+    const QStringView t = line.trimmed();
+    if (t.isEmpty()) return false;
+    bool hasDash = false;
+    for (QChar ch : t) {
+        if (ch == QLatin1Char('-')) hasDash = true;
+        else if (ch != QLatin1Char('|') && ch != QLatin1Char(':')
+                 && ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) return false;
+    }
+    return hasDash;
+}
+
+bool matchFenceMarker(QStringView line, QChar &outChar, int &outLen)
+{
+    int lead = 0, len = 0;
+    while (lead < line.size() && lead < 3 && line[lead] == QLatin1Char(' ')) ++lead;
+    if (lead >= line.size() || (line[lead] != QLatin1Char('`') && line[lead] != QLatin1Char('~'))) return false;
+    const QChar c = line[lead];
+    while (lead + len < line.size() && line[lead + len] == c) ++len;
+    if (len < 3) return false;
+    outChar = c;
+    outLen = len;
+    return true;
+}
+
 } // namespace
 
 namespace MarkdownHelpers {
@@ -222,6 +248,7 @@ QVariantMap buildDiffBlock(const QString &rawCode, const QString &language, bool
         {QStringLiteral("kind"), QStringLiteral("diff")},
         {QStringLiteral("language"), language.isEmpty() ? QStringLiteral("diff") : language},
         {QStringLiteral("rawCode"), normalized},
+        {QStringLiteral("plainText"), normalized},
         {QStringLiteral("diffLines"), diffLines},
         {QStringLiteral("addedCount"), addedCount},
         {QStringLiteral("removedCount"), removedCount},
@@ -230,6 +257,73 @@ QVariantMap buildDiffBlock(const QString &rawCode, const QString &language, bool
         block.insert(QStringLiteral("fullFile"), true);
     }
     return block;
+}
+
+QString preprocessMarkdownForTables(const QString &markdown)
+{
+    if (!markdown.contains(QLatin1Char('|'))) return markdown;
+    const QString norm = markdown.contains(QLatin1Char('\r'))
+        ? QString(markdown).replace(QStringLiteral("\r\n"), QStringLiteral("\n")) : markdown;
+    const QStringList lines = norm.split(QLatin1Char('\n'));
+    const qsizetype n = lines.size();
+    QStringList out;
+    out.reserve(n + 4);
+    bool inFence = false;
+    QChar fenceChar;
+    int fenceLen = 0;
+    for (qsizetype i = 0; i < n; ++i) {
+        const QString &cur = lines[i];
+        QChar ch;
+        int len = 0;
+        if (matchFenceMarker(cur, ch, len)) {
+            if (!inFence) { inFence = true; fenceChar = ch; fenceLen = len; }
+            else if (ch == fenceChar && len >= fenceLen) inFence = false;
+        } else if (!inFence && i > 0 && i + 1 < n && cur.contains(QLatin1Char('|'))
+                   && isGfmTableDelimiter(lines[i + 1])
+                   && (lines[i + 1].contains(QLatin1Char('|')) || cur.trimmed().startsWith(QLatin1Char('|')))) {
+            const QStringView prev = lines[i - 1].trimmed();
+            if (!prev.isEmpty() && !prev.startsWith(QLatin1Char('|')) && !isGfmTableDelimiter(prev)) {
+                out.append(QString());
+            }
+        }
+        out.append(cur);
+    }
+    return (out.size() == n) ? markdown : out.join(QLatin1Char('\n'));
+}
+
+QString formatCalloutPlainText(const QString &plainText, const QString &calloutTitle)
+{
+    static const char *const kTokens[] = {
+        "[!NOTE]", "[!TIP]", "[!IMPORTANT]", "[!WARNING]", "[!CAUTION]",
+    };
+    QStringList lines = plainText.split(QLatin1Char('\n'));
+    QStringList body;
+    body.reserve(lines.size());
+    bool strippedMarker = false;
+    for (const QString &rawLine : lines) {
+        QString line = rawLine;
+        if (line.startsWith(QLatin1String("> "))) line = line.mid(2);
+        else if (line == QLatin1String(">")) line.clear();
+        if (!strippedMarker) {
+            const QString trimmed = line.trimmed();
+            for (const char *tok : kTokens) {
+                const QLatin1String t(tok);
+                if (trimmed.startsWith(t, Qt::CaseInsensitive)) {
+                    const QString rest = trimmed.mid(t.size()).trimmed();
+                    strippedMarker = true;
+                    if (!rest.isEmpty()) body.append(rest);
+                    line.clear();
+                    break;
+                }
+            }
+            if (strippedMarker && line.isEmpty()) continue;
+        }
+        body.append(line);
+    }
+    while (!body.isEmpty() && body.first().trimmed().isEmpty()) body.removeFirst();
+    while (!body.isEmpty() && body.last().trimmed().isEmpty()) body.removeLast();
+    if (body.isEmpty()) return calloutTitle;
+    return calloutTitle + QLatin1Char('\n') + body.join(QLatin1Char('\n'));
 }
 
 } // namespace MarkdownHelpers

@@ -8,6 +8,8 @@ import "../ui"
 Rectangle {
     id: codeCard
     property var block: null
+    property real messageSeq: 0
+    property int unitId: 1000
     property real categoryScale: 1.0
     property bool copied: false
     property bool wrapLines: false
@@ -139,7 +141,7 @@ Rectangle {
                 : Math.max(width, codeText.implicitWidth + codeCard.padH * 2)
             contentHeight: codeCard.naturalContentH
             clip: true
-            interactive: canScrollV
+            interactive: false
             flickableDirection: canScrollV ? Flickable.VerticalFlick : Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
 
@@ -189,6 +191,8 @@ Rectangle {
                     : Math.max(codeFlick.width - codeCard.padH * 2, implicitWidth)
                 readOnly: true
                 selectByMouse: true
+                activeFocusOnPress: false
+                persistentSelection: true
                 wrapMode: codeCard.wrapLines ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                 textFormat: TextEdit.RichText
                 text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:142%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
@@ -197,6 +201,16 @@ Rectangle {
                 selectionColor: Theme.accentSelection
                 selectedTextColor: Theme.codeText
                 renderType: Text.NativeRendering
+
+                TranscriptUnit.messageSeq: codeCard.messageSeq
+                TranscriptUnit.unitId: codeCard.unitId
+                TranscriptUnit.sub: 0
+                TranscriptUnit.role: TranscriptUnit.Text
+                TranscriptUnit.pieceKind: TranscriptUnit.Code
+                TranscriptUnit.exportText: (codeCard.block && codeCard.block.rawCode) || ""
+                TranscriptUnit.codeLanguage: (codeCard.block && codeCard.block.language) || "text"
+                TranscriptUnit.textItem: codeText
+                TranscriptUnit.clipContainer: codeFlick
             }
         }
 

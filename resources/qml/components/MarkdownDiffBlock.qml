@@ -10,6 +10,8 @@ Rectangle {
     objectName: "markdown_diff_card"
 
     property var block: null
+    property real messageSeq: 0
+    property int unitId: 1000
     property real categoryScale: 1.0
     property bool copied: false
 
@@ -177,6 +179,7 @@ Rectangle {
                     delegate: Rectangle {
                         id: diffRow
                         required property var modelData
+                        required property int index
                         readonly property string rowType: (modelData && modelData.type) ? String(modelData.type) : "ctx"
 
                         width: diffLinesCol.width
@@ -194,6 +197,8 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             readOnly: true
                             selectByMouse: true
+                            activeFocusOnPress: false
+                            persistentSelection: true
                             wrapMode: TextEdit.NoWrap
                             textFormat: TextEdit.PlainText
                             text: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
@@ -207,6 +212,16 @@ Rectangle {
                             selectionColor: Theme.accentSelection
                             selectedTextColor: Theme.textPrimary
                             renderType: Text.NativeRendering
+
+                            TranscriptUnit.messageSeq: diffCard.messageSeq
+                            TranscriptUnit.unitId: diffCard.unitId
+                            TranscriptUnit.sub: diffRow.index
+                            TranscriptUnit.role: TranscriptUnit.Text
+                            TranscriptUnit.pieceKind: TranscriptUnit.Diff
+                            TranscriptUnit.exportText: (diffRow.modelData && diffRow.modelData.text !== undefined) ? String(diffRow.modelData.text) : ""
+                            TranscriptUnit.codeLanguage: (diffCard.block && diffCard.block.language) || "diff"
+                            TranscriptUnit.textItem: diffLineText
+                            TranscriptUnit.clipContainer: diffFlick
                         }
                     }
                 }

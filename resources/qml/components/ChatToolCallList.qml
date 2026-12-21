@@ -8,6 +8,7 @@ import "../ui"
 // Output cards stay bounded with horizontal and vertical overlay scrollbars and a copy button.
 ColumnLayout {
     id: toolList
+    property real messageSeq: 0
     property var toolCalls: []
     spacing: Math.round(2 * Theme.uiScale)
 
@@ -61,12 +62,25 @@ ColumnLayout {
 
             Rectangle {
                 id: headerRow
+                readonly property bool isUnitSelected: TranscriptUnit.selected
                 Layout.fillWidth: true
                 implicitHeight: Math.round(25 * Theme.uiScale)
                 radius: Theme.radiusControl
-                color: (card.canExpand && rowMa.containsMouse) ? Theme.sidebarHover : "transparent"
+                color: isUnitSelected
+                    ? Theme.accentSelection
+                    : ((card.canExpand && rowMa.containsMouse) ? Theme.sidebarHover : "transparent")
+                border.width: isUnitSelected ? 1 : 0
+                border.color: isUnitSelected ? Theme.linkColor : "transparent"
 
                 Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                TranscriptUnit.messageSeq: toolList.messageSeq
+                TranscriptUnit.unitId: 300 + card.index * 2
+                TranscriptUnit.sub: 0
+                TranscriptUnit.role: TranscriptUnit.Atomic
+                TranscriptUnit.pieceKind: TranscriptUnit.AtomicCard
+                TranscriptUnit.exportText: (card.detailText.length > 0 && card.detailText !== card.titleText) ? (card.titleText + ": " + card.detailText) : card.titleText
 
                 RowLayout {
                     anchors.fill: parent
@@ -154,23 +168,62 @@ ColumnLayout {
 
                 Flickable {
                     id: outputFlick
+                    readonly property bool canScrollV: contentHeight > height + 1
+                    readonly property bool canScrollH: contentWidth > width + 1
                     anchors.fill: parent
                     anchors.margins: Math.round(8 * Theme.uiScale)
                     anchors.rightMargin: Math.round(32 * Theme.uiScale)
                     contentWidth: Math.max(width, detailEdit.implicitWidth)
                     contentHeight: detailEdit.implicitHeight
                     clip: true
+                    interactive: false
                     flickableDirection: Flickable.HorizontalAndVerticalFlick
                     boundsBehavior: Flickable.StopAtBounds
 
                     ScrollBar.vertical: CastorScrollBar {}
                     ScrollBar.horizontal: CastorScrollBar {}
 
+                    WheelHandler {
+                        enabled: outputFlick.canScrollH || outputFlick.canScrollV
+                        target: null
+                        blocking: false
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: function(event) {
+                            const hasShift = Boolean(event.modifiers & Qt.ShiftModifier)
+                            const dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x
+                            const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                            if (outputFlick.canScrollH && (hasShift || Math.abs(dx) > Math.abs(dy))) {
+                                const rawDelta = hasShift && dy !== 0 ? dy : dx
+                                const step = (event.pixelDelta.x !== 0 || (hasShift && event.pixelDelta.y !== 0))
+                                    ? rawDelta
+                                    : (rawDelta * 0.6)
+                                const maxX = Math.max(0, outputFlick.contentWidth - outputFlick.width)
+                                outputFlick.contentX = Math.max(0, Math.min(maxX, outputFlick.contentX - step))
+                                event.accepted = true
+                                return
+                            }
+                            if (outputFlick.canScrollV && dy !== 0) {
+                                if ((dy > 0 && outputFlick.atYBeginning) || (dy < 0 && outputFlick.atYEnd)) {
+                                    event.accepted = false
+                                    return
+                                }
+                                const maxY = Math.max(0, outputFlick.contentHeight - outputFlick.height)
+                                const stepY = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y * 0.55)
+                                outputFlick.contentY = Math.max(0, Math.min(maxY, outputFlick.contentY - stepY))
+                                event.accepted = true
+                                return
+                            }
+                            event.accepted = false
+                        }
+                    }
+
                     TextEdit {
                         id: detailEdit
                         width: Math.max(outputFlick.width, implicitWidth)
                         readOnly: true
                         selectByMouse: true
+                        activeFocusOnPress: false
+                        persistentSelection: true
                         wrapMode: TextEdit.NoWrap
                         text: card.combinedOutput
                         font.family: Theme.monoFont
@@ -179,6 +232,15 @@ ColumnLayout {
                         selectionColor: Theme.accentSelection
                         selectedTextColor: Theme.textPrimary
                         renderType: Text.NativeRendering
+
+                        TranscriptUnit.messageSeq: (card.expanded && card.canExpand) ? toolList.messageSeq : 0
+                        TranscriptUnit.unitId: 300 + card.index * 2 + 1
+                        TranscriptUnit.sub: 0
+                        TranscriptUnit.role: TranscriptUnit.Text
+                        TranscriptUnit.pieceKind: TranscriptUnit.Code
+                        TranscriptUnit.exportText: card.combinedOutput
+                        TranscriptUnit.textItem: detailEdit
+                        TranscriptUnit.clipContainer: outputFlick
                     }
                 }
 

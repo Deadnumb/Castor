@@ -9,8 +9,15 @@ Item {
     id: root
     property var block: null
     property int blockIndex: 0
+    property real messageSeq: 0
     property bool compact: false
     readonly property real categoryScale: compact ? Theme.chatScale : Theme.markdownScale
+    readonly property int resolvedUnitId: (block && block.unitId !== undefined && Number(block.unitId) > 0)
+        ? Number(block.unitId)
+        : (1000 + blockIndex)
+    readonly property string resolvedPlainText: (block && block.plainText !== undefined)
+        ? String(block.plainText)
+        : ""
 
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
@@ -53,10 +60,13 @@ Item {
     Component {
         id: proseComp
         TextEdit {
+            id: proseEdit
             objectName: "markdown_prose_text"
             width: root.width
             readOnly: true
             selectByMouse: true
+            activeFocusOnPress: false
+            persistentSelection: true
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
@@ -68,14 +78,42 @@ Item {
             font.weight: Font.Normal
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
+
+            TranscriptUnit.messageSeq: root.messageSeq
+            TranscriptUnit.unitId: root.resolvedUnitId
+            TranscriptUnit.sub: 0
+            TranscriptUnit.role: TranscriptUnit.Text
+            TranscriptUnit.pieceKind: TranscriptUnit.Prose
+            TranscriptUnit.exportText: root.resolvedPlainText
+            TranscriptUnit.textItem: proseEdit
         }
     }
 
     Component {
         id: ruleComp
         Item {
+            id: ruleBlock
+            readonly property bool isUnitSelected: TranscriptUnit.selected
             width: root.width
             implicitHeight: Math.round((root.compact ? 14 : 18) * Theme.uiScale)
+
+            TranscriptUnit.messageSeq: root.messageSeq
+            TranscriptUnit.unitId: root.resolvedUnitId
+            TranscriptUnit.sub: 0
+            TranscriptUnit.role: TranscriptUnit.Atomic
+            TranscriptUnit.pieceKind: TranscriptUnit.Prose
+            TranscriptUnit.exportText: "---"
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radiusSm
+                color: ruleBlock.isUnitSelected ? Theme.accentSelection : "transparent"
+                border.width: ruleBlock.isUnitSelected ? 1 : 0
+                border.color: ruleBlock.isUnitSelected ? Theme.linkColor : "transparent"
+
+                Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+            }
 
             CastorDivider {
                 anchors.left: parent.left
@@ -108,10 +146,13 @@ Item {
                 spacing: 0
 
                 TextEdit {
+                    id: headingEdit
                     Layout.fillWidth: true
                     Layout.topMargin: headingBlock.topGap
                     readOnly: true
                     selectByMouse: true
+                    activeFocusOnPress: false
+                    persistentSelection: true
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.RichText
                     text: (root.block && root.block.html) || ""
@@ -134,6 +175,14 @@ Item {
                     font.weight: headingBlock.level <= 3 ? Font.Bold : Font.DemiBold
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
+
+                    TranscriptUnit.messageSeq: root.messageSeq
+                    TranscriptUnit.unitId: root.resolvedUnitId
+                    TranscriptUnit.sub: 0
+                    TranscriptUnit.role: TranscriptUnit.Text
+                    TranscriptUnit.pieceKind: TranscriptUnit.Prose
+                    TranscriptUnit.exportText: root.resolvedPlainText
+                    TranscriptUnit.textItem: headingEdit
                 }
 
                 Rectangle {
@@ -151,9 +200,12 @@ Item {
     Component {
         id: richTextComp
         TextEdit {
+            id: richEdit
             width: root.width
             readOnly: true
             selectByMouse: true
+            activeFocusOnPress: false
+            persistentSelection: true
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
@@ -165,6 +217,14 @@ Item {
             font.weight: Font.Normal
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
+
+            TranscriptUnit.messageSeq: root.messageSeq
+            TranscriptUnit.unitId: root.resolvedUnitId
+            TranscriptUnit.sub: 0
+            TranscriptUnit.role: TranscriptUnit.Text
+            TranscriptUnit.pieceKind: TranscriptUnit.Prose
+            TranscriptUnit.exportText: root.resolvedPlainText
+            TranscriptUnit.textItem: richEdit
         }
     }
 
@@ -201,6 +261,8 @@ Item {
                 spacing: Math.round(6 * Theme.uiScale)
 
                 Rectangle {
+                    id: imageCard
+                    readonly property bool isUnitSelected: TranscriptUnit.selected
                     objectName: "markdown_image_card"
                     Accessible.role: Accessible.Graphic
                     Accessible.name: imageBlock.imgAlt.length > 0
@@ -217,10 +279,22 @@ Item {
                                                ? imageBlock.renderedHeight + imageBlock.framePad * 2
                                                : Math.round(44 * Theme.uiScale))
                     radius: Theme.radiusCard
-                    color: Theme.centerSubtleBg
-                    border.width: 1
-                    border.color: Theme.border
+                    color: imageCard.isUnitSelected ? Theme.accentSelection : Theme.centerSubtleBg
+                    border.width: imageCard.isUnitSelected ? 2 : 1
+                    border.color: imageCard.isUnitSelected ? Theme.linkColor : Theme.border
                     clip: true
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                    Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    TranscriptUnit.messageSeq: root.messageSeq
+                    TranscriptUnit.unitId: root.resolvedUnitId
+                    TranscriptUnit.sub: 0
+                    TranscriptUnit.role: TranscriptUnit.Atomic
+                    TranscriptUnit.pieceKind: TranscriptUnit.AtomicCard
+                    TranscriptUnit.exportText: root.resolvedPlainText.length > 0
+                        ? root.resolvedPlainText
+                        : (imageBlock.imgAlt.length > 0 ? imageBlock.imgAlt : imageBlock.imgRawSource)
 
                     Image {
                         id: mdImage
@@ -255,6 +329,13 @@ Item {
                         font.pixelSize: root.sf(Theme.fontSm)
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.accentSelection
+                        opacity: imageCard.isUnitSelected ? 1.0 : 0.0
+                        Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
                     }
                 }
 
@@ -325,11 +406,14 @@ Item {
                 }
 
                 TextEdit {
+                    id: quoteEdit
                     readonly property string bodyHtml: (root.block && root.block.html) || ""
                     visible: bodyHtml.length > 0
                     Layout.fillWidth: true
                     readOnly: true
                     selectByMouse: true
+                    activeFocusOnPress: false
+                    persistentSelection: true
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.RichText
                     text: bodyHtml
@@ -340,6 +424,14 @@ Item {
                     selectedTextColor: Theme.textPrimary
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
+
+                    TranscriptUnit.messageSeq: bodyHtml.length > 0 ? root.messageSeq : 0
+                    TranscriptUnit.unitId: root.resolvedUnitId
+                    TranscriptUnit.sub: 0
+                    TranscriptUnit.role: TranscriptUnit.Text
+                    TranscriptUnit.pieceKind: TranscriptUnit.Prose
+                    TranscriptUnit.exportText: root.resolvedPlainText
+                    TranscriptUnit.textItem: quoteEdit
                 }
             }
         }
@@ -350,6 +442,8 @@ Item {
         MarkdownTableBlock {
             width: root.width
             block: root.block
+            messageSeq: root.messageSeq
+            unitId: root.resolvedUnitId
             categoryScale: root.categoryScale
             onLinkActivated: function(url) { root.openSafeLink(url) }
         }
@@ -360,6 +454,8 @@ Item {
         MarkdownDiffBlock {
             width: root.width
             block: root.block
+            messageSeq: root.messageSeq
+            unitId: root.resolvedUnitId
             categoryScale: root.categoryScale
         }
     }
@@ -369,6 +465,8 @@ Item {
         MarkdownCodeBlock {
             width: root.width
             block: root.block
+            messageSeq: root.messageSeq
+            unitId: root.resolvedUnitId
             categoryScale: root.categoryScale
         }
     }

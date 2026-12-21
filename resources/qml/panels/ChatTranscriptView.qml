@@ -13,24 +13,59 @@ Item {
     property int sidePad: Math.round(16 * Theme.uiScale)
     property int maxMeasure: Math.round(736 * Theme.uiScale)
     property alias stickToBottom: msgList.stickToBottom
+    readonly property bool hasSelection: Boolean(selectionArea.hasSelection)
 
     signal paneActivated()
     signal contextMenuRequested(var anchorItem, real localX, real localY, string msgText)
+    signal typeAheadRequested(string text)
 
     function scrollToBottom() {
         msgList.scrollToBottom()
     }
 
-    ListView {
-        id: msgList
-        objectName: "chat_list"
+    function copySelection() {
+        return selectionArea.copySelection()
+    }
+
+    function clearSelection() {
+        selectionArea.clearSelection()
+    }
+
+    TranscriptSelectionArea {
+        id: selectionArea
+        objectName: "chat_selection_area"
         anchors.fill: parent
-        clip: true
-        topMargin: Math.round(16 * Theme.uiScale)
-        bottomMargin: Math.round(16 * Theme.uiScale)
-        spacing: Math.round(22 * Theme.uiScale)
-        boundsBehavior: Flickable.StopAtBounds
         model: agentBridge.messageModel
+        flickable: msgList
+
+        onAutoscrollStarted: {
+            msgList.pendingWheelDelta = 0
+            msgList.stickToBottom = false
+            autoScrollTimer.stop()
+        }
+        onLinkActivated: function(url) {
+            if (!url) return
+            const trimmed = String(url).trim()
+            if (/^https?:\/\//i.test(trimmed)) {
+                Qt.openUrlExternally(trimmed)
+            }
+        }
+        onTypeAheadRequested: function(text) {
+            transcriptView.typeAheadRequested(text)
+        }
+        onInteractionActivated: transcriptView.paneActivated()
+
+        ListView {
+            id: msgList
+            objectName: "chat_list"
+            anchors.fill: parent
+            clip: true
+            interactive: false
+            topMargin: Math.round(16 * Theme.uiScale)
+            bottomMargin: Math.round(16 * Theme.uiScale)
+            spacing: Math.round(22 * Theme.uiScale)
+            boundsBehavior: Flickable.StopAtBounds
+            model: agentBridge.messageModel
 
         property bool stickToBottom: true
         property bool _programmaticScroll: false
@@ -141,18 +176,6 @@ Item {
         }
 
         TapHandler {
-            acceptedButtons: Qt.LeftButton
-            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
-            onTapped: function(eventPoint) {
-                const contentPt = msgList.contentItem.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
-                if (msgList.indexAt(contentPt.x, contentPt.y) < 0) {
-                    transcriptView.forceActiveFocus()
-                }
-                transcriptView.paneActivated()
-            }
-        }
-
-        TapHandler {
             acceptedButtons: Qt.RightButton
             onTapped: function(eventPoint) {
                 transcriptView.paneActivated()
@@ -176,6 +199,7 @@ Item {
                 }
             }
             _lastContentY = contentY
+            selectionArea.notifyContentScrolled()
         }
         onCountChanged: {
             if (stickToBottom && !autoScrollTimer.running) {
@@ -193,6 +217,7 @@ Item {
             sidePad: transcriptView.sidePad
             maxMeasure: transcriptView.maxMeasure
         }
+    }
     }
 
     Rectangle {

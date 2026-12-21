@@ -174,6 +174,7 @@ target("castor_core")
         "src/core/git/libgit2_service.cpp",
         "src/core/git/git_graph_layout.cpp",
         "src/core/text/treesitter_highlighter.cpp",
+        "src/core/text/transcript_selection.cpp",
         "src/platform/ipc/win_named_pipe.cpp",
         "src/platform/ipc/win_pipe_client.cpp",
         "src/platform/process/win_job_object.cpp",
@@ -236,7 +237,8 @@ target("castor_tests")
         "tests/cpp/test_orchestration.cpp",
         "tests/cpp/test_viewer_treesitter.cpp",
         "tests/cpp/test_glaze_storage.cpp",
-        "tests/cpp/test_git_graph.cpp"
+        "tests/cpp/test_git_graph.cpp",
+        "tests/cpp/test_transcript_selection.cpp"
     )
 target_end()
 
@@ -296,6 +298,7 @@ target("castor")
     add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
     add_files("src/app/bridge/git_graph_model.h", "src/app/bridge/git_graph_model.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
+    add_files("src/app/ui/transcript_selection_area.h", "src/app/ui/transcript_unit.cpp", "src/app/ui/transcript_selection_area.cpp", "src/app/ui/transcript_selection_export.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
     add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")
     add_files("src/app/terminal/terminal_buffer.h", "src/app/terminal/terminal_buffer.cpp")
@@ -306,6 +309,7 @@ target("castor")
     add_files("src/core/text/syntax_html.h", "src/core/text/syntax_html.cpp")
     add_files("src/core/text/markdown_helpers.h", "src/core/text/markdown_helpers.cpp")
     add_files("src/core/text/markdown_renderer.h", "src/core/text/markdown_renderer.cpp")
+    add_files("src/core/text/markdown_display_units.h", "src/core/text/markdown_display_units.cpp")
     add_files("src/core/git/git_client.h", "src/core/git/git_client.cpp")
     add_files("src/core/storage/project_store.h", "src/core/storage/project_store.cpp")
     add_files("src/core/storage/session_store.h", "src/core/storage/session_store.cpp")
@@ -408,24 +412,42 @@ target("castor")
             local mod_dir = path.join(qml_build_dir, "Castor")
             os.mkdir(mod_dir)
 
-            local term_hdr = path.join(proj_dir, "src", "app", "terminal", "terminal_item.h")
-            local moc_cpp = path.join(mod_dir, "moc_terminal_item.cpp")
-            local moc_json = moc_cpp .. ".json"
+            local qml_hdrs = {
+                {
+                    hdr = path.join(proj_dir, "src", "app", "terminal", "terminal_item.h"),
+                    moc_cpp = path.join(mod_dir, "moc_terminal_item.cpp"),
+                },
+                {
+                    hdr = path.join(proj_dir, "src", "app", "ui", "transcript_selection_area.h"),
+                    moc_cpp = path.join(mod_dir, "moc_transcript_selection_area.cpp"),
+                },
+            }
             local qmltypes = path.join(mod_dir, "castor.qmltypes")
             local reg_cpp = path.join(mod_dir, "castor_qmltyperegistrations.cpp")
+            local qmltypes_mtime = os.isfile(qmltypes) and os.mtime(qmltypes) or 0
+            local needs_regen = not os.isfile(qmltypes)
+            for _, item in ipairs(qml_hdrs) do
+                if os.mtime(item.hdr) > qmltypes_mtime then
+                    needs_regen = true
+                end
+            end
 
-            if not os.isfile(qmltypes) or os.mtime(term_hdr) > os.mtime(qmltypes) then
-                os.execv(moc, {
-                    "--output-json",
-                    "-I", path.join(qt_dir, "include"),
-                    "-I", path.join(qt_dir, "include", "QtCore"),
-                    "-I", path.join(qt_dir, "include", "QtGui"),
-                    "-I", path.join(qt_dir, "include", "QtQml"),
-                    "-I", path.join(qt_dir, "include", "QtQuick"),
-                    "-I", path.join(proj_dir, "src"),
-                    "-o", moc_cpp,
-                    term_hdr
-                })
+            if needs_regen then
+                local moc_jsons = {}
+                for _, item in ipairs(qml_hdrs) do
+                    os.execv(moc, {
+                        "--output-json",
+                        "-I", path.join(qt_dir, "include"),
+                        "-I", path.join(qt_dir, "include", "QtCore"),
+                        "-I", path.join(qt_dir, "include", "QtGui"),
+                        "-I", path.join(qt_dir, "include", "QtQml"),
+                        "-I", path.join(qt_dir, "include", "QtQuick"),
+                        "-I", path.join(proj_dir, "src"),
+                        "-o", item.moc_cpp,
+                        item.hdr
+                    })
+                    table.insert(moc_jsons, item.moc_cpp .. ".json")
+                end
                 local reg_args = {
                     "--generate-qmltypes=" .. qmltypes,
                     "--import-name=Castor",
@@ -443,7 +465,9 @@ target("castor")
                 if #foreign > 0 then
                     table.insert(reg_args, "--foreign-types=" .. table.concat(foreign, ","))
                 end
-                table.insert(reg_args, moc_json)
+                for _, mj in ipairs(moc_jsons) do
+                    table.insert(reg_args, mj)
+                end
                 os.execv(registrar, reg_args)
             end
 

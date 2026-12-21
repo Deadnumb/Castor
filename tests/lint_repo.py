@@ -256,6 +256,7 @@ ZERO_QT_FILE_STEMS = {
     "src/core/storage/runtime_store",
     "src/core/git/libgit2_service",
     "src/core/text/treesitter_highlighter",
+    "src/core/text/transcript_selection",
     "src/platform/pty/win_conpty_raw",
     "src/platform/win_utf8",
 }

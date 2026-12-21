@@ -23,8 +23,13 @@ Rectangle {
         const sid = sessionId.length > 0 ? sessionId : agentBridge.activeSessionId
         const copyText = (msgText && msgText.length > 0) ? msgText : ""
         const items = []
+        if (msgList.hasSelection) {
+            items.push({ id: "chat_copy_selection", label: "复制所选", icon: "copy", shortcut: "Ctrl+C", action: function() { msgList.copySelection() } })
+        }
         if (copyText.length > 0) {
             items.push({ id: "chat_copy_msg", label: "复制消息", icon: "copy", action: function() { agentBridge.copyToClipboard(copyText) } })
+        }
+        if (msgList.hasSelection || copyText.length > 0) {
             items.push({ separator: true })
         }
         items.push({ id: "chat_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { contextMenuHost.splitTabRight(chatPane.paneId) } })
@@ -139,6 +144,10 @@ Rectangle {
             sidePad: chatPane.sidePad
             maxMeasure: chatPane.maxMeasure
             onPaneActivated: chatPane.paneActivated()
+            onTypeAheadRequested: function(text) {
+                promptInput.insert(promptInput.cursorPosition, text)
+                promptInput.forceActiveFocus()
+            }
             onContextMenuRequested: function(anchorItem, localX, localY, msgText) {
                 chatPane.showChatContextMenu(anchorItem, localX, localY, msgText)
             }

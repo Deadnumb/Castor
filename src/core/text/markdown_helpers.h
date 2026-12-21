@@ -25,4 +25,16 @@ bool extractQuoteCallout(QString &html, QString &outType, QString &outTitle);
  */
 QVariantMap buildDiffBlock(const QString &rawCode, const QString &language, bool fullFile = false);
 
+/**
+ * Ensures GFM tables preceded immediately by a non-blank paragraph line are
+ * separated by a blank line outside fenced code blocks so md4c parses them.
+ */
+QString preprocessMarkdownForTables(const QString &markdown);
+
+/**
+ * Replaces a leading callout marker line in quote plain text with calloutTitle,
+ * preserving any following body text cleanly.
+ */
+QString formatCalloutPlainText(const QString &plainText, const QString &calloutTitle);
+
 } // namespace MarkdownHelpers

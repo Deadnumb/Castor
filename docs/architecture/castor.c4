@@ -117,7 +117,7 @@ model {
       technology 'Qt 6 Quick / QML'
       description '通过递归二叉树 SplitNodeView 渲染标签组 TabGroupView 和可拖拽分割线；复用 resources/qml/ui 统一基础控件与矢量图标提供器'
       metadata {
-        files 'resources/qml/Main.qml, resources/qml/panels/SplitNodeView.qml, resources/qml/panels/TabGroupView.qml, src/app/ui/icon_provider.h'
+        files 'resources/qml/Main.qml, resources/qml/panels/SplitNodeView.qml, resources/qml/panels/TabGroupView.qml, src/app/ui/icon_provider.h, src/app/ui/transcript_selection_area.h'
       }
     }
 
@@ -145,7 +145,7 @@ model {
       technology 'md4c + tree-sitter'
       description 'Markdown 由 md4c 拆成可渲染块给 QML 展示；代码高亮由 tree-sitter 配合静态编译的内置语法解析器（castor_ts_grammars）完成'
       metadata {
-        files 'src/core/text/markdown_renderer.h, src/core/text/treesitter_highlighter.h, src/app/viewer/code_document_model.h'
+        files 'src/core/text/markdown_renderer.h, src/core/text/transcript_selection.h, src/core/text/treesitter_highlighter.h, src/app/viewer/code_document_model.h'
       }
     }
 

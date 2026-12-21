@@ -10,8 +10,36 @@ Rectangle {
     objectName: "markdown_table_card"
 
     property var block: null
+    property real messageSeq: 0
+    property int unitId: 1000
     property real categoryScale: 1.0
     signal linkActivated(string url)
+
+    function stripHtmlTags(s) {
+        return String(s || "").replace(/<[^>]*>/g, "")
+            .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+            .replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    }
+
+    function headerPlainAt(colIdx) {
+        const list = (block && block.headerPlainTexts) ? block.headerPlainTexts : null
+        if (list && colIdx >= 0 && colIdx < list.length) return String(list[colIdx] || "")
+        if (colIdx >= 0 && colIdx < headers.length) return stripHtmlTags(headers[colIdx])
+        return ""
+    }
+
+    function bodyPlainAt(rowIdx, colIdx) {
+        const matrix = (block && block.rowPlainTexts) ? block.rowPlainTexts : null
+        if (matrix && rowIdx >= 0 && rowIdx < matrix.length) {
+            const r = matrix[rowIdx]
+            if (r && colIdx >= 0 && colIdx < r.length) return String(r[colIdx] || "")
+        }
+        if (rowIdx >= 0 && rowIdx < rows.length) {
+            const rawRow = rows[rowIdx]
+            if (rawRow && colIdx >= 0 && colIdx < rawRow.length) return stripHtmlTags(rawRow[colIdx])
+        }
+        return ""
+    }
 
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
@@ -36,6 +64,7 @@ Rectangle {
     readonly property var rows: (block && block.rows) || []
     readonly property var alignments: (block && block.alignments) || []
     readonly property var colUnits: TableLayout.computeTableCharUnits(headers, rows)
+    readonly property int colCount: Math.max(headers.length, colUnits.length, 1)
     readonly property int innerAvailableW: Math.max(120, width - 2)
     readonly property var colWidths: TableLayout.scaleTableColumns(colUnits, innerAvailableW, sf(Theme.fontSm), Theme.uiScale)
     readonly property int totalTableW: TableLayout.sumWidths(colWidths, innerAvailableW)
@@ -116,6 +145,8 @@ Rectangle {
                                 width: Math.max(20, parent.width - tableCard.cellPadH * 2)
                                 readOnly: true
                                 selectByMouse: true
+                                activeFocusOnPress: false
+                                persistentSelection: true
                                 wrapMode: TextEdit.Wrap
                                 textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                 horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
@@ -128,6 +159,17 @@ Rectangle {
                                 selectedTextColor: Theme.textPrimary
                                 renderType: Text.NativeRendering
                                 onLinkActivated: function(link) { tableCard.linkActivated(link) }
+
+                                TranscriptUnit.messageSeq: tableCard.messageSeq
+                                TranscriptUnit.unitId: tableCard.unitId
+                                TranscriptUnit.sub: index
+                                TranscriptUnit.tableRow: 0
+                                TranscriptUnit.tableCol: index
+                                TranscriptUnit.role: TranscriptUnit.Text
+                                TranscriptUnit.pieceKind: TranscriptUnit.TableCell
+                                TranscriptUnit.exportText: tableCard.headerPlainAt(index)
+                                TranscriptUnit.textItem: hdrCellText
+                                TranscriptUnit.clipContainer: tableFlick
                             }
                         }
                     }
@@ -177,6 +219,8 @@ Rectangle {
                                     width: Math.max(20, parent.width - tableCard.cellPadH * 2)
                                     readOnly: true
                                     selectByMouse: true
+                                    activeFocusOnPress: false
+                                    persistentSelection: true
                                     wrapMode: TextEdit.Wrap
                                     textFormat: (rawHtml.indexOf("<") >= 0 || rawHtml.indexOf("&") >= 0) ? TextEdit.RichText : TextEdit.PlainText
                                     horizontalAlignment: tableCard.textAlignFor(tableCard.alignments, index)
@@ -189,6 +233,17 @@ Rectangle {
                                     selectedTextColor: Theme.textPrimary
                                     renderType: Text.NativeRendering
                                     onLinkActivated: function(link) { tableCard.linkActivated(link) }
+
+                                    TranscriptUnit.messageSeq: tableCard.messageSeq
+                                    TranscriptUnit.unitId: tableCard.unitId
+                                    TranscriptUnit.sub: (bodyRowBox.index + 1) * tableCard.colCount + index
+                                    TranscriptUnit.tableRow: bodyRowBox.index + 1
+                                    TranscriptUnit.tableCol: index
+                                    TranscriptUnit.role: TranscriptUnit.Text
+                                    TranscriptUnit.pieceKind: TranscriptUnit.TableCell
+                                    TranscriptUnit.exportText: tableCard.bodyPlainAt(bodyRowBox.index, index)
+                                    TranscriptUnit.textItem: bodyCellText
+                                    TranscriptUnit.clipContainer: tableFlick
                                 }
                             }
                         }
