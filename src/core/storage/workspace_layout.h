@@ -150,6 +150,7 @@ public:
                                 const QString &targetGroupId = QString());
     Q_INVOKABLE void activateTab(const QString &groupId, const QString &tabId);
     Q_INVOKABLE void closeTab(const QString &tabId);
+    Q_INVOKABLE void closeGroup(const QString &groupId);
     Q_INVOKABLE void moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone);
     Q_INVOKABLE bool swapGroup(const QString &groupId, const QString &directionOrTarget);
     Q_INVOKABLE QString ensureSessionTab(const QString &sessionId,
@@ -203,7 +204,7 @@ private:
     bool promotePreviewTabInternal(const QString &tabId, bool emitAndSave);
 
     QString m_dataDir;
-    QString m_skin = QStringLiteral("light");
+    QString m_skin = QStringLiteral("dark");
     QString m_terminalTheme = QStringLiteral("dark");
     QString m_uiFont;
     QString m_defaultUiFont;
@@ -218,11 +219,11 @@ private:
     bool m_sidebarCollapsed = false;
     int m_sidebarWidth = 252;
     bool m_rightSidebarOpen = true;
-    int m_rightSidebarWidth = 272;
+    int m_rightSidebarWidth = 268;
     QStringList m_leftPanels{QStringLiteral("sessions")};
-    QStringList m_rightPanels{QStringLiteral("files"), QStringLiteral("git")};
+    QStringList m_rightPanels{QStringLiteral("git"), QStringLiteral("files")};
     QString m_activeLeftPanel = QStringLiteral("sessions");
-    QString m_activeRightPanel = QStringLiteral("files");
+    QString m_activeRightPanel = QStringLiteral("git");
     bool m_worktreesEnabled = false;
     QTimer m_saveTimer;
     QString m_activeWorkspaceId = QStringLiteral("default");

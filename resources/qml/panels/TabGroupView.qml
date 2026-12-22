@@ -4,8 +4,8 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Dockable TabGroup leaf: renders flat translucent tabs with subtle 1px vertical dividers,
-// drag-to-split support, and hosts active live panes directly inside contentSlot.
+// Unified neutral 44px TabGroup leaf: identical chrome across Chat, Terminal, File, Code, and Git tabs.
+// Renders a gliding 2px bottom link-color spring indicator under the active tab and right-aligned '+' / Zoom actions.
 Rectangle {
     id: groupRoot
     property var groupData: ({})
@@ -14,6 +14,7 @@ Rectangle {
     property bool isLeftEdge: true
     property bool isRightEdge: true
 
+    readonly property int tabBarHeight: Math.round(44 * Theme.uiScale)
     readonly property int leftChromeInset: (isTopEdge && isLeftEdge && dragHost) ? dragHost.topLeftTabInset : 0
     readonly property int rightChromeInset: (isTopEdge && isRightEdge && dragHost) ? dragHost.topRightTabInset : 0
 
@@ -21,6 +22,11 @@ Rectangle {
     readonly property var tabIds: (groupData && groupData.tabIds) ? groupData.tabIds : []
     readonly property string activeTabId: (groupData && groupData.activeTabId) ? groupData.activeTabId : ""
     readonly property bool isFocusedGroup: layoutStore.activeGroupId === groupId
+    readonly property bool isZoomedHere: Boolean(layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === groupId)
+
+    property bool _indicatorPositioned: false
+    property real _indicatorX: 0
+    property real _indicatorW: 0
 
     objectName: "group_" + groupId
     color: Theme.centerBg
@@ -40,19 +46,46 @@ Rectangle {
         return ""
     }
 
+    function syncActiveTabIndicator() {
+        let target = null
+        for (let i = 0; i < tabRepeater.count; ++i) {
+            const item = tabRepeater.itemAt(i)
+            if (item && item.modelData === groupRoot.activeTabId) {
+                target = item
+                break
+            }
+        }
+        if (!target || target.width <= 0) {
+            _indicatorPositioned = false
+            _indicatorW = 0
+            return
+        }
+        const inset = Math.round(10 * Theme.uiScale)
+        const nextX = target.x + inset
+        const nextW = Math.max(0, target.width - inset * 2)
+        if (!_indicatorPositioned) {
+            _indicatorX = nextX
+            _indicatorW = nextW
+            _indicatorPositioned = true
+            return
+        }
+        _indicatorX = nextX
+        _indicatorW = nextW
+    }
+
     function openBarContextMenu(anchorItem, mx, my) {
         if (!dragHost) return
         const items = [
-            { id: "bar_new_chat", label: "新建对话", icon: "messageSquare", action: function() { dragHost.openAgentPicker("", groupId) } },
+            { id: "bar_new_chat", label: "新建 Agent 对话", icon: "messageSquare", action: function() { dragHost.openAgentPicker("", groupId) } },
             { id: "bar_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupId) } },
             { separator: true },
-            { id: "bar_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
-            { id: "bar_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "vertical", "terminal", agentBridge.workspacePath) } }
+            { id: "bar_split_h", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
+            { id: "bar_split_v", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "vertical", "terminal", agentBridge.workspacePath) } }
         ]
         if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
             const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === groupId
             items.push({ separator: true })
-            items.push({ id: "bar_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(groupId) } })
+            items.push({ id: "bar_zoom_group", label: zoomedHere ? "退出放大" : "放大此窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(groupId) } })
         }
         if (layoutStore.groupCount > 1) {
             items.push({ separator: true })
@@ -60,6 +93,8 @@ Rectangle {
             items.push({ id: "bar_swap_right", label: "向右互换窗格", icon: "chevronRight", shortcut: "Alt+Shift+→", action: function() { layoutStore.swapGroup(groupId, "right") } })
             items.push({ id: "bar_swap_up", label: "向上互换窗格", icon: "arrowUp", shortcut: "Alt+Shift+↑", action: function() { layoutStore.swapGroup(groupId, "up") } })
             items.push({ id: "bar_swap_down", label: "向下互换窗格", icon: "chevronDown", shortcut: "Alt+Shift+↓", action: function() { layoutStore.swapGroup(groupId, "down") } })
+            items.push({ separator: true })
+            items.push({ id: "bar_close_pane", label: "关闭此窗格", icon: "close", danger: true, action: function() { layoutStore.closeGroup(groupId) } })
         }
         dragHost.openContextMenu(anchorItem, mx, my, items)
     }
@@ -70,19 +105,15 @@ Rectangle {
         }
     }
 
-    function notifyGeometry() {
-        if (dragHost && groupId.length > 0 && dragHost.syncSplitHandles) {
-            dragHost.syncSplitHandles()
-        }
+    Component.onCompleted: {
+        registerSelf()
+        Qt.callLater(syncActiveTabIndicator)
     }
-
-    Component.onCompleted: registerSelf()
     onGroupIdChanged: registerSelf()
     onDragHostChanged: registerSelf()
-    onXChanged: notifyGeometry()
-    onYChanged: notifyGeometry()
-    onWidthChanged: notifyGeometry()
-    onHeightChanged: notifyGeometry()
+    onActiveTabIdChanged: Qt.callLater(syncActiveTabIndicator)
+    onTabIdsChanged: Qt.callLater(syncActiveTabIndicator)
+    onWidthChanged: Qt.callLater(syncActiveTabIndicator)
     Component.onDestruction: {
         if (dragHost && groupId.length > 0) {
             dragHost.unregisterGroup(groupId, groupRoot)
@@ -93,12 +124,12 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // TabBar and split actions for this group (top-row strips double as window drag bar)
+        // Unified neutral 44px TabBar across every tab kind (top-row strips double as window drag bar)
         Rectangle {
             id: tabBarRect
             Layout.fillWidth: true
-            Layout.preferredHeight: groupRoot.isTopEdge ? Theme.topBarHeight : Theme.tabBarHeight
-            color: groupRoot.isTopEdge ? Theme.topBarBg : Theme.paneHeaderBg
+            Layout.preferredHeight: groupRoot.tabBarHeight
+            color: Theme.centerBg
 
             MouseArea {
                 visible: groupRoot.isTopEdge
@@ -116,19 +147,17 @@ Rectangle {
                 anchors.fill: parent
                 onPressed: {
                     if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
-                    if (groupRoot.groupId.length > 0) {
-                        layoutStore.activeGroupId = groupRoot.groupId
-                    }
+                    if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                 }
             }
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Math.round(6 * Theme.uiScale) + groupRoot.leftChromeInset
-                anchors.rightMargin: Math.round(6 * Theme.uiScale) + groupRoot.rightChromeInset
-                spacing: Math.round(4 * Theme.uiScale)
+                anchors.leftMargin: Math.round(12 * Theme.uiScale) + groupRoot.leftChromeInset
+                anchors.rightMargin: Math.round(10 * Theme.uiScale) + groupRoot.rightChromeInset
+                spacing: Math.round(6 * Theme.uiScale)
 
-                // Tab strip hugs its tabs on the left so trailing empty titlebar space drags the window cleanly.
+                // Scrollable tab strip hugs its tabs on the left so trailing empty titlebar space drags the window cleanly.
                 Item {
                     id: tabsAndDragArea
                     Layout.fillWidth: true
@@ -161,9 +190,7 @@ Rectangle {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: function(mouse) {
                             if (groupRoot.dragHost && groupRoot.dragHost.overlayRoot) groupRoot.dragHost.overlayRoot.forceActiveFocus()
-                            if (groupRoot.groupId.length > 0) {
-                                layoutStore.activeGroupId = groupRoot.groupId
-                            }
+                            if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                             if (mouse.button === Qt.RightButton) {
                                 groupRoot.openBarContextMenu(emptyBarMa, mouse.x, mouse.y)
                             }
@@ -186,10 +213,13 @@ Rectangle {
                         Row {
                             id: tabRow
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 0
+                            spacing: Math.round(4 * Theme.uiScale)
+                            onWidthChanged: Qt.callLater(groupRoot.syncActiveTabIndicator)
 
                             Repeater {
+                                id: tabRepeater
                                 model: groupRoot.tabIds
+                                onCountChanged: Qt.callLater(groupRoot.syncActiveTabIndicator)
                                 delegate: Item {
                                     id: tabSlot
                                     required property string modelData
@@ -205,10 +235,6 @@ Rectangle {
                                         return layoutStore.isTabDirty(tabSlot.modelData)
                                     }
                                     readonly property bool isPreview: Boolean(meta && meta.isPreview)
-                                    readonly property bool nextIsActive: (index + 1 < groupRoot.tabIds.length)
-                                        && (groupRoot.tabIds[index + 1] === groupRoot.activeTabId)
-                                    readonly property bool showTrailingDivider: (index + 1 < groupRoot.tabIds.length)
-                                        && !isActive && !nextIsActive
                                     readonly property string tabKind: (meta && meta.kind) ? meta.kind : ""
                                     readonly property string tabTitle: (meta && meta.title) ? meta.title : modelData
                                     readonly property string tabVendor: {
@@ -231,14 +257,17 @@ Rectangle {
                                         return isActive ? Theme.textPrimary : Theme.textSecondary
                                     }
 
-                                    height: Math.round(28 * Theme.uiScale)
+                                    height: Math.round(30 * Theme.uiScale)
                                     readonly property real perTabBudget: Math.max(
-                                        Math.round(88 * Theme.uiScale),
-                                        Math.floor((tabsAndDragArea.width - Math.round(32 * Theme.uiScale))
+                                        Math.round(92 * Theme.uiScale),
+                                        Math.floor((tabsAndDragArea.width - Math.round(16 * Theme.uiScale))
                                                    / Math.max(1, groupRoot.tabIds.length))
                                     )
-                                    width: Math.min(Math.round(188 * Theme.uiScale),
+                                    width: Math.min(Math.round(210 * Theme.uiScale),
                                                     Math.min(perTabBudget, pillContent.implicitWidth + Math.round(16 * Theme.uiScale)))
+
+                                    onXChanged: if (isActive) Qt.callLater(groupRoot.syncActiveTabIndicator)
+                                    onWidthChanged: if (isActive) Qt.callLater(groupRoot.syncActiveTabIndicator)
 
                                     Rectangle {
                                         id: tabPill
@@ -246,8 +275,6 @@ Rectangle {
                                         Accessible.role: Accessible.PageTab
                                         Accessible.name: tabSlot.tabTitle
                                         anchors.fill: parent
-                                        anchors.leftMargin: 1
-                                        anchors.rightMargin: 2
                                         radius: Theme.radiusTab
                                         color: tabSlot.isActive ? Theme.tabActiveBg
                                                                 : (pillHover.hovered ? Theme.sidebarHover : "transparent")
@@ -255,15 +282,13 @@ Rectangle {
 
                                         Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
-                                        HoverHandler {
-                                            id: pillHover
-                                        }
+                                        HoverHandler { id: pillHover }
 
                                         RowLayout {
                                             id: pillContent
                                             anchors.fill: parent
-                                            anchors.leftMargin: Math.round(8 * Theme.uiScale)
-                                            anchors.rightMargin: Math.round(4 * Theme.uiScale)
+                                            anchors.leftMargin: Math.round(9 * Theme.uiScale)
+                                            anchors.rightMargin: Math.round(6 * Theme.uiScale)
                                             spacing: Math.round(6 * Theme.uiScale)
 
                                             VectorIcon {
@@ -289,9 +314,7 @@ Rectangle {
                                                 Layout.preferredWidth: Math.round(18 * Theme.uiScale)
                                                 Layout.preferredHeight: Math.round(18 * Theme.uiScale)
 
-                                                HoverHandler {
-                                                    id: closeBtnHover
-                                                }
+                                                HoverHandler { id: closeBtnHover }
 
                                                 Rectangle {
                                                     objectName: "tab_dirty_dot_" + tabSlot.modelData
@@ -310,10 +333,10 @@ Rectangle {
                                                     anchors.fill: parent
                                                     accessibleName: "Close Tab " + tabSlot.tabTitle
                                                     iconName: "close"
-                                                    iconSize: Math.round(10 * Theme.uiScale)
+                                                    iconSize: Math.round(11 * Theme.uiScale)
                                                     opacity: tabSlot.isDirty
                                                              ? (closeBtnHover.hovered ? 1.0 : 0.0)
-                                                             : ((tabSlot.isActive || pillHover.hovered) ? 1.0 : 0.35)
+                                                             : ((tabSlot.isActive || pillHover.hovered) ? 0.85 : 0.38)
                                                     Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
                                                     onClicked: {
                                                         if (groupRoot.dragHost && groupRoot.dragHost.requestCloseTab) {
@@ -355,18 +378,18 @@ Rectangle {
                                                         const canCloseOthers = groupRoot.tabIds.length > 1
                                                         const canMoveSplit = groupRoot.tabIds.length > 1
                                                         const tabMenuItems = [
-                                                            { id: "tab_split_right", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
+                                                            { id: "tab_split_right", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
                                                                 if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "right")
                                                                 else layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
                                                             } },
-                                                            { id: "tab_split_down", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
+                                                            { id: "tab_split_down", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
                                                                 if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "bottom")
                                                                 else layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
                                                             } }
                                                         ]
                                                         if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
                                                             const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === gid
-                                                            tabMenuItems.push({ id: "tab_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(gid) } })
+                                                            tabMenuItems.push({ id: "tab_zoom_group", label: zoomedHere ? "退出放大" : "放大此窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(gid) } })
                                                         }
                                                         if (layoutStore.groupCount > 1) {
                                                             tabMenuItems.push({ separator: true })
@@ -429,40 +452,79 @@ Rectangle {
                                             }
                                         }
                                     }
-
-                                    // Subtle 1px vertical separator between inactive flat tabs
-                                    Rectangle {
-                                        visible: tabSlot.showTrailingDivider
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 1
-                                        height: Math.round(14 * Theme.uiScale)
-                                        color: Theme.tabDivider
-                                    }
-                                }
-                            }
-
-                            // Adjacent '+' button opening the quick-new tab/agent dropdown menu
-                            CastorIconButton {
-                                id: addTabBtn
-                                anchors.verticalCenter: parent.verticalCenter
-                                objectName: "btn_add_term_" + groupRoot.groupId
-                                accessibleName: "New Tab Menu"
-                                tooltipText: "新建标签页或代理"
-                                tooltipShortcut: "Ctrl+Shift+T"
-                                iconName: "plus"
-                                iconSize: Math.round(13 * Theme.uiScale)
-                                implicitWidth: Math.round(24 * Theme.uiScale)
-                                implicitHeight: Math.round(24 * Theme.uiScale)
-                                onClicked: {
-                                    if (groupRoot.dragHost) {
-                                        groupRoot.dragHost.openNewTabMenu(addTabBtn, groupRoot.groupId)
-                                    } else {
-                                        layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
-                                    }
                                 }
                             }
                         }
+
+                        // Gliding 2px bottom active-tab spring indicator bar
+                        Rectangle {
+                            id: activeTabIndicator
+                            objectName: "tab_indicator_" + groupRoot.groupId
+                            visible: groupRoot._indicatorPositioned && groupRoot._indicatorW > 0
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: Math.round(7 * Theme.uiScale)
+                            x: groupRoot._indicatorX
+                            width: groupRoot._indicatorW
+                            height: 2
+                            radius: 1
+                            color: Theme.linkColor
+                            opacity: 0.85
+
+                            Behavior on x {
+                                enabled: groupRoot._indicatorPositioned && !castorHeadlessCheck && Theme.motionScale > 0
+                                SpringAnimation {
+                                    spring: Theme.springSnappy
+                                    damping: Theme.springDampingSnappy
+                                    epsilon: 0.25
+                                }
+                            }
+                            Behavior on width {
+                                enabled: groupRoot._indicatorPositioned && !castorHeadlessCheck && Theme.motionScale > 0
+                                SpringAnimation {
+                                    spring: Theme.springSnappy
+                                    damping: Theme.springDampingSnappy
+                                    epsilon: 0.25
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right-aligned universal pane actions: '+' (NewTabPopover) + Zoom/Restore when split
+                RowLayout {
+                    Layout.fillHeight: true
+                    spacing: Math.round(2 * Theme.uiScale)
+
+                    CastorIconButton {
+                        id: addTabBtn
+                        objectName: "btn_add_term_" + groupRoot.groupId
+                        accessibleName: "New Tab Menu"
+                        tooltipText: "新建 Agent 对话 / 终端 / 分屏"
+                        iconName: "plus"
+                        iconSize: Math.round(14 * Theme.uiScale)
+                        implicitWidth: Math.round(28 * Theme.uiScale)
+                        implicitHeight: Math.round(28 * Theme.uiScale)
+                        onClicked: {
+                            if (groupRoot.dragHost) {
+                                groupRoot.dragHost.openNewTabMenu(addTabBtn, groupRoot.groupId)
+                            } else {
+                                layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                            }
+                        }
+                    }
+
+                    CastorIconButton {
+                        visible: layoutStore.groupCount > 1 || layoutStore.isGroupZoomed
+                        objectName: "btn_zoom_group_" + groupRoot.groupId
+                        accessibleName: groupRoot.isZoomedHere ? "Restore Split Pane" : "Zoom Split Pane"
+                        tooltipText: groupRoot.isZoomedHere ? "还原分屏" : "放大此窗格"
+                        tooltipShortcut: "Ctrl+Shift+M"
+                        iconName: groupRoot.isZoomedHere ? "restore" : "maximize"
+                        iconSize: Math.round(13 * Theme.uiScale)
+                        implicitWidth: Math.round(28 * Theme.uiScale)
+                        implicitHeight: Math.round(28 * Theme.uiScale)
+                        active: groupRoot.isZoomedHere
+                        onClicked: layoutStore.toggleZoomGroup(groupRoot.groupId)
                     }
                 }
             }
@@ -471,6 +533,7 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
+                soft: true
             }
         }
 
@@ -481,11 +544,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-
-            onXChanged: groupRoot.notifyGeometry()
-            onYChanged: groupRoot.notifyGeometry()
-            onWidthChanged: groupRoot.notifyGeometry()
-            onHeightChanged: groupRoot.notifyGeometry()
 
             MouseArea {
                 id: emptyCanvasMa
@@ -503,17 +561,16 @@ Rectangle {
                     if (mouse.button !== Qt.RightButton) return
                     if (groupRoot.dragHost) {
                         groupRoot.dragHost.openContextMenu(emptyCanvasMa, mouse.x, mouse.y, [
-                            { id: "empty_new_chat", label: "新建对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
+                            { id: "empty_new_chat", label: "新建 Agent 对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
                             { id: "empty_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId) } },
                             { separator: true },
-                            { id: "empty_split_h", label: "向右拆分", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
-                            { id: "empty_split_v", label: "向下拆分", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
+                            { id: "empty_split_h", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
+                            { id: "empty_split_v", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
                         ])
                     }
                 }
             }
 
-            // Minimal EmptyState with action buttons only
             ColumnLayout {
                 visible: groupRoot.tabIds.length === 0
                 anchors.centerIn: parent
@@ -536,7 +593,7 @@ Rectangle {
 
                     CastorButton {
                         objectName: "btn_canvas_new_chat"
-                        text: "新建对话"
+                        text: "新建 Agent 对话"
                         iconName: "messageSquare"
                         variant: agentBridge.projects.length > 0 ? "accent" : "surface"
                         onClicked: {
