@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -40,5 +42,7 @@ public:
     virtual bool isRunning() const = 0;
     virtual const std::filesystem::path &rootDirectory() const = 0;
 };
+
+std::unique_ptr<DirWatcher> createDirWatcher(std::uint32_t debounceMs = 80);
 
 } // namespace castor::fs

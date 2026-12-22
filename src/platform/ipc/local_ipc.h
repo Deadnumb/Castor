@@ -1,11 +1,18 @@
 #pragma once
 
+#include "core/protocol/protocol_v2.h"
+
 #include <asio.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace castor::platform {
 
@@ -46,3 +53,67 @@ std::unique_ptr<IpcServerTransport> createLocalIpcServer(asio::io_context &io,
                                                          std::string &errorOut);
 
 } // namespace castor::platform
+
+namespace castor::ipc {
+
+struct PipeEndpointConfig {
+    std::string instance = "default";
+    std::string dataDir;
+    std::string pipePath;
+    std::string token;
+    std::uint32_t connectTimeoutMs = 5000;
+};
+
+struct RpcCallResult {
+    bool ok = false;
+    bool timedOut = false;
+    int errorCode = 0;
+    std::string errorCodeStr;
+    std::string errorMessage;
+    nlohmann::json result;
+    std::vector<nlohmann::json> events;
+};
+
+// Resolves local IPC endpoint and capability token with precedence:
+// 1. Explicit fields in overrides
+// 2. CASTOR_IPC_PIPE / CASTOR_IPC_TOKEN (and CASTOR_INSTANCE) env vars
+// 3. Persistent runtime-<instance>.json manifest in the platform data directory
+// 4. Default user-scoped local IPC path fallback
+PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides = {});
+
+// Platform-neutral local IPC client speaking Castor Protocol v2 binary framing.
+class LocalIpcClient {
+public:
+    using EventPushCallback = std::function<void(const nlohmann::json &)>;
+
+    virtual ~LocalIpcClient() = default;
+
+    virtual const PipeEndpointConfig &config() const noexcept = 0;
+    virtual void setEventCallback(EventPushCallback callback) = 0;
+
+    virtual bool connect(std::string &errorOut) = 0;
+    virtual void disconnect() noexcept = 0;
+    virtual bool isConnected() const noexcept = 0;
+
+    virtual bool hello(std::string_view clientName, std::string &errorOut, std::uint32_t timeoutMs = 5000) = 0;
+
+    virtual RpcCallResult rpcCall(std::string_view method,
+                                  const nlohmann::json &params,
+                                  std::uint32_t timeoutMs = 30000) = 0;
+
+    virtual bool readEventPush(nlohmann::json &eventOut,
+                               std::uint32_t timeoutMs,
+                               bool &timedOut,
+                               std::string &errorOut) = 0;
+
+    virtual bool sendFrame(const castor::protocol::Frame &frame,
+                           std::string &errorOut,
+                           std::uint32_t timeoutMs = 5000) = 0;
+    virtual std::optional<castor::protocol::Frame> recvFrame(std::uint32_t timeoutMs,
+                                                             bool &timedOut,
+                                                             std::string &errorOut) = 0;
+};
+
+std::unique_ptr<LocalIpcClient> createLocalIpcClient(PipeEndpointConfig config);
+
+} // namespace castor::ipc

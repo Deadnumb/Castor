@@ -28,7 +28,8 @@ QString normalizeComparablePath(const QString &path)
 
 CodeDocumentModel::CodeDocumentModel(QObject *parent)
     : QAbstractListModel(parent)
-    , m_watcher(80)
+    , m_mmap(castor::fs::createMmapFile())
+    , m_watcher(castor::fs::createDirWatcher(80))
     , m_htmlCache(kHtmlCacheCapacity)
 {
 }
@@ -40,7 +41,7 @@ CodeDocumentModel::~CodeDocumentModel()
 
 int CodeDocumentModel::rowCount(const QModelIndex &parent) const
 {
-    if (parent.isValid() || m_mmap.isBinary()) {
+    if (parent.isValid() || m_mmap->isBinary()) {
         return 0;
     }
     return m_cachedLineCount;
@@ -48,7 +49,7 @@ int CodeDocumentModel::rowCount(const QModelIndex &parent) const
 
 int CodeDocumentModel::lineCount() const
 {
-    if (!m_mmap.isOpen() || m_mmap.isBinary()) {
+    if (!m_mmap->isOpen() || m_mmap->isBinary()) {
         return 0;
     }
     return m_cachedLineCount;
@@ -66,7 +67,7 @@ QHash<int, QByteArray> CodeDocumentModel::roleNames() const
 
 QVariant CodeDocumentModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || m_mmap.isBinary()) {
+    if (!index.isValid() || m_mmap->isBinary()) {
         return {};
     }
     const int row = index.row();
@@ -108,7 +109,7 @@ bool CodeDocumentModel::openFile(const QString &path)
     if (path.trimmed().isEmpty()) {
         beginResetModel();
         stopWatcher();
-        m_mmap.close();
+        m_mmap->close();
         m_highlighter.clear();
         m_editHighlighter.clear();
         m_edits.clear();
@@ -185,7 +186,7 @@ bool CodeDocumentModel::loadInternal(const QString &path, bool restartWatcher)
 
     std::string err;
     const std::filesystem::path fsPath(path.toStdWString());
-    if (!m_mmap.open(fsPath, false, &err)) {
+    if (!m_mmap->open(fsPath, false, &err)) {
         m_filePath = path;
         m_languageId.clear();
         m_loadedMtimeMs = -1;
@@ -202,19 +203,19 @@ bool CodeDocumentModel::loadInternal(const QString &path, bool restartWatcher)
     m_filePath = path;
     m_loadedMtimeMs = nextMtimeMs;
     m_loadedFileSize = nextFileSize;
-    m_usesCrLf = m_mmap.hasCrLf();
-    m_hasTrailingNewline = m_mmap.endsWithNewline();
-    m_cachedLineCount = m_mmap.isBinary()
+    m_usesCrLf = m_mmap->hasCrLf();
+    m_hasTrailingNewline = m_mmap->endsWithNewline();
+    m_cachedLineCount = m_mmap->isBinary()
         ? 0
         : static_cast<int>(std::min<std::size_t>(
-              m_mmap.lineCount(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+              m_mmap->lineCount(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
 
     const std::string detected = castor::text::TreeSitterHighlighter::detectLanguageFromPath(fsPath);
     m_languageId = detected.empty() ? QStringLiteral("text") : QString::fromStdString(detected);
     reparseIfEligible();
     setErrorMessage(QString());
     setExternalConflict(false);
-    setEditable(!m_mmap.isBinary());
+    setEditable(!m_mmap->isBinary());
     setDirtyFlag(false);
     endResetModel();
 
@@ -229,23 +230,23 @@ void CodeDocumentModel::reparseIfEligible()
 {
     m_hasHighlightTree = false;
     m_highlighter.clear();
-    if (!m_mmap.isOpen() || m_mmap.isBinary() || m_mmap.sizeBytes() == 0) {
+    if (!m_mmap->isOpen() || m_mmap->isBinary() || m_mmap->sizeBytes() == 0) {
         return;
     }
-    if (m_mmap.sizeBytes() > kMaxFullParseBytes) {
+    if (m_mmap->sizeBytes() > kMaxFullParseBytes) {
         return;
     }
     const std::string lang = m_languageId.toStdString();
     if (!castor::text::TreeSitterHighlighter::hasLanguage(lang)) {
         return;
     }
-    m_hasHighlightTree = m_highlighter.parse(lang, m_mmap.contentView());
+    m_hasHighlightTree = m_highlighter.parse(lang, m_mmap->contentView());
 }
 
 void CodeDocumentModel::startWatcherForFile(const QString &path)
 {
     const QString dirPath = QFileInfo(path).absolutePath();
-    if (dirPath == m_watchedDir && m_watcher.isRunning()) {
+    if (dirPath == m_watchedDir && m_watcher->isRunning()) {
         return;
     }
     stopWatcher();
@@ -256,7 +257,7 @@ void CodeDocumentModel::startWatcherForFile(const QString &path)
     const QString expectedNorm = normalizeComparablePath(path);
     const QString expectedDirNorm = normalizeComparablePath(dirPath);
 
-    m_watcher.setErrorCallback([this](const std::string &errMsg) {
+    m_watcher->setErrorCallback([this](const std::string &errMsg) {
         const QString msg = QString::fromStdString(errMsg);
         QMetaObject::invokeMethod(
             this,
@@ -267,7 +268,7 @@ void CodeDocumentModel::startWatcherForFile(const QString &path)
     });
 
     std::string watchErr;
-    const bool started = m_watcher.start(
+    const bool started = m_watcher->start(
         std::filesystem::path(dirPath.toStdWString()),
         [this, expectedNorm, expectedDirNorm](const std::vector<castor::fs::FileChangeEvent> &events) {
             bool matched = false;
@@ -309,8 +310,8 @@ void CodeDocumentModel::startWatcherForFile(const QString &path)
 
 void CodeDocumentModel::stopWatcher()
 {
-    m_watcher.setErrorCallback(nullptr);
-    m_watcher.stop();
+    m_watcher->setErrorCallback(nullptr);
+    m_watcher->stop();
     m_watchedDir.clear();
 }
 
@@ -351,7 +352,7 @@ void CodeDocumentModel::clearHighlightLine()
 
 void CodeDocumentModel::setLineText(int lineIndex, const QString &text)
 {
-    if (!m_editable || m_mmap.isBinary() || lineIndex < 0) {
+    if (!m_editable || m_mmap->isBinary() || lineIndex < 0) {
         return;
     }
     const int oldCount = m_cachedLineCount;
@@ -372,7 +373,7 @@ void CodeDocumentModel::setLineText(int lineIndex, const QString &text)
     } else {
         const int origCount = originalLineCount();
         if (lineIndex < origCount) {
-            const std::string_view origView = m_mmap.lineView(static_cast<std::size_t>(lineIndex));
+            const std::string_view origView = m_mmap->lineView(static_cast<std::size_t>(lineIndex));
             const QString origText = QString::fromUtf8(origView.data(), static_cast<int>(origView.size()));
             if (sanitized == origText) {
                 m_edits.remove(lineIndex);
@@ -398,7 +399,7 @@ void CodeDocumentModel::setLineText(int lineIndex, const QString &text)
 
 int CodeDocumentModel::insertLineBreak(int lineIndex, int column)
 {
-    if (!m_editable || m_mmap.isBinary() || !m_mmap.isOpen() || lineIndex < 0 || lineIndex >= m_cachedLineCount) {
+    if (!m_editable || m_mmap->isBinary() || !m_mmap->isOpen() || lineIndex < 0 || lineIndex >= m_cachedLineCount) {
         return -1;
     }
     if (!materializeLineBuffer()) {
@@ -426,7 +427,7 @@ int CodeDocumentModel::insertLineBreak(int lineIndex, int column)
 
 int CodeDocumentModel::joinWithPreviousLine(int lineIndex)
 {
-    if (!m_editable || m_mmap.isBinary() || !m_mmap.isOpen() || lineIndex <= 0 || lineIndex >= m_cachedLineCount) {
+    if (!m_editable || m_mmap->isBinary() || !m_mmap->isOpen() || lineIndex <= 0 || lineIndex >= m_cachedLineCount) {
         return -1;
     }
     if (!materializeLineBuffer()) {
@@ -453,7 +454,7 @@ int CodeDocumentModel::joinWithPreviousLine(int lineIndex)
 
 bool CodeDocumentModel::save(bool force)
 {
-    if (m_filePath.isEmpty() || m_mmap.isBinary()) {
+    if (m_filePath.isEmpty() || m_mmap->isBinary()) {
         return false;
     }
     if (!m_dirty) {
@@ -469,7 +470,7 @@ bool CodeDocumentModel::save(bool force)
 
     const int total = m_cachedLineCount;
     const std::filesystem::path targetFsPath(targetPath.toStdWString());
-    const bool hadPersistentMapping = m_mmap.hasActiveMapping();
+    const bool hadPersistentMapping = m_mmap->hasActiveMapping();
     bool releasedMapping = false;
     std::string ioError;
 
@@ -496,7 +497,7 @@ bool CodeDocumentModel::save(bool force)
         [&]() {
             // Release persistent read mappings on large files right before atomic replacement.
             if (hadPersistentMapping) {
-                m_mmap.releaseMapping();
+                m_mmap->releaseMapping();
                 releasedMapping = true;
             }
             m_ignoreNextReload = true;
@@ -507,7 +508,7 @@ bool CodeDocumentModel::save(bool force)
         m_ignoreNextReload = false;
         if (releasedMapping) {
             std::string reopenErr;
-            m_mmap.open(targetFsPath, false, &reopenErr);
+            m_mmap->open(targetFsPath, false, &reopenErr);
         }
         setErrorMessage(QString::fromStdString(ioError));
         return false;
@@ -539,17 +540,17 @@ QString CodeDocumentModel::rawLineText(int lineIndex) const
     if (it != m_edits.constEnd()) {
         return it.value();
     }
-    const std::string_view sv = m_mmap.lineView(static_cast<std::size_t>(lineIndex));
+    const std::string_view sv = m_mmap->lineView(static_cast<std::size_t>(lineIndex));
     return QString::fromUtf8(sv.data(), static_cast<int>(sv.size()));
 }
 
 int CodeDocumentModel::originalLineCount() const
 {
-    if (!m_mmap.isOpen() || m_mmap.isBinary()) {
+    if (!m_mmap->isOpen() || m_mmap->isBinary()) {
         return 0;
     }
     return static_cast<int>(std::min<std::size_t>(
-        m_mmap.lineCount(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        m_mmap->lineCount(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
 }
 
 bool CodeDocumentModel::materializeLineBuffer()
@@ -557,7 +558,7 @@ bool CodeDocumentModel::materializeLineBuffer()
     if (m_useLineBuffer) {
         return true;
     }
-    if (m_mmap.sizeBytes() > kMaxFullParseBytes) {
+    if (m_mmap->sizeBytes() > kMaxFullParseBytes) {
         return false;
     }
     m_lineBuffer.clear();
@@ -582,7 +583,7 @@ void CodeDocumentModel::recomputeDirty()
         return;
     }
     for (int i = 0; i < origCount; ++i) {
-        const std::string_view origView = m_mmap.lineView(static_cast<std::size_t>(i));
+        const std::string_view origView = m_mmap->lineView(static_cast<std::size_t>(i));
         if (m_lineBuffer.at(i) != QString::fromUtf8(origView.data(), static_cast<int>(origView.size()))) {
             setDirtyFlag(true);
             return;
@@ -617,7 +618,7 @@ QString CodeDocumentModel::renderLineHtml(int lineIndex) const
         return highlightDynamicLine(editIt.value());
     }
 
-    const std::string_view line = m_mmap.lineView(static_cast<std::size_t>(lineIndex));
+    const std::string_view line = m_mmap->lineView(static_cast<std::size_t>(lineIndex));
     if (line.empty()) {
         return QString();
     }

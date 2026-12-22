@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -20,11 +21,24 @@ public:
     /** Maps the file at path read-only and indexes line start offsets. */
     virtual bool open(const std::filesystem::path &path, std::string *errorOut = nullptr) = 0;
 
+    /** Opens the file, optionally keeping an active read mapping on large files. */
+    virtual bool open(const std::filesystem::path &path, bool keepMapped, std::string *errorOut = nullptr)
+    {
+        (void)keepMapped;
+        return open(path, errorOut);
+    }
+
+    /** Releases any persistent OS mapping while retaining snapshot metadata if cached. */
+    virtual void releaseMapping() {}
+
     /** Unmaps the file view and releases all OS handles. */
     virtual void close() = 0;
 
     virtual bool isOpen() const = 0;
     virtual bool isBinary() const = 0;
+    virtual bool hasActiveMapping() const { return false; }
+    virtual bool hasCrLf() const { return false; }
+    virtual bool endsWithNewline() const { return false; }
     virtual std::uint64_t sizeBytes() const = 0;
     virtual std::size_t lineCount() const = 0;
 
@@ -36,5 +50,7 @@ public:
 
     virtual const std::filesystem::path &path() const = 0;
 };
+
+std::unique_ptr<MmapFile> createMmapFile();
 
 } // namespace castor::fs

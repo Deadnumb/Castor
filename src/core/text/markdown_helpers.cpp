@@ -1,4 +1,5 @@
 #include "markdown_helpers.h"
+#include "platform/fs/platform_paths.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -95,11 +96,8 @@ QString resolveImageSource(const QString &rawSrc, const QString &baseDir)
     const QString basePrefix = baseCanon.endsWith(QLatin1Char('/'))
         ? baseCanon
         : (baseCanon + QLatin1Char('/'));
-#ifdef Q_OS_WIN
-    const Qt::CaseSensitivity pathCs = Qt::CaseInsensitive;
-#else
-    const Qt::CaseSensitivity pathCs = Qt::CaseSensitive;
-#endif
+    const Qt::CaseSensitivity pathCs =
+        castor::platform::isPathCaseSensitive() ? Qt::CaseSensitive : Qt::CaseInsensitive;
 
     const auto fileInfoFor = [&](const QString &path) -> QFileInfo {
         const QFileInfo direct(path);

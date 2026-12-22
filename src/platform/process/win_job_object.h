@@ -64,28 +64,4 @@ private:
 
 #endif // _WIN32
 
-// Records owned child PIDs and exact creation FILETIMEs on disk (%LOCALAPPDATA%\Castor\
-// ownership-<instance>.json) so stale children from an abrupt exit can be cleaned up safely
-// on startup without risking PID-reuse kills.
-class OwnershipJournal {
-public:
-    OwnershipJournal(std::filesystem::path dataDir, std::string_view instanceName);
-
-    const std::filesystem::path &path() const noexcept { return m_path; }
-
-    bool record(std::uint32_t pid, std::uint64_t creationTime, std::string label = {});
-    bool remove(std::uint32_t pid);
-    std::vector<ProcessIdentity> entries() const;
-
-    // Terminates only recorded processes whose live kernel creation time matches exactly.
-    std::size_t cleanupStaleProcesses();
-
-private:
-    std::vector<ProcessIdentity> loadUnlocked() const;
-    bool saveUnlocked(const std::vector<ProcessIdentity> &list) const;
-
-    std::filesystem::path m_path;
-    mutable std::mutex m_mutex;
-};
-
 } // namespace castor::platform

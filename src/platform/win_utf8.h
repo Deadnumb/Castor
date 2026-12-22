@@ -1,5 +1,7 @@
 #pragma once
 
+#include "platform/fs/platform_paths.h"
+
 #include <cstdlib>
 #include <cwctype>
 #include <filesystem>
@@ -111,36 +113,5 @@ inline std::string formatWin32Error(unsigned long code)
 }
 
 #endif // _WIN32
-
-inline std::filesystem::path utf8ToPath(std::string_view utf8)
-{
-#ifdef _WIN32
-    return std::filesystem::path(utf8ToWide(utf8));
-#else
-    return std::filesystem::path(std::string(utf8));
-#endif
-}
-
-inline std::string pathToUtf8(const std::filesystem::path &path)
-{
-#ifdef _WIN32
-    return wideToUtf8(path.wstring());
-#else
-    return path.string();
-#endif
-}
-
-inline std::string getEnvUtf8(const char *name)
-{
-    if (!name || *name == '\0') {
-        return {};
-    }
-#ifdef _WIN32
-    return getEnvUtf8(utf8ToWide(name).c_str());
-#else
-    const char *val = std::getenv(name);
-    return val ? std::string(val) : std::string();
-#endif
-}
 
 } // namespace castor::platform

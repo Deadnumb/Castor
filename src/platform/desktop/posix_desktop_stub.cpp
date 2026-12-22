@@ -1,8 +1,20 @@
+#include "platform/desktop/platform_ui.h"
 #include "platform/desktop/system_tray.h"
 #include "platform/desktop/window_backdrop.h"
 #include "platform/desktop/window_host.h"
 
+#include <QGuiApplication>
+
 namespace castor::platform {
+
+void configurePlatformGraphicsApi() {}
+
+QStringList platformUiFallbackFonts() { return {}; }
+
+QString platformDefaultUiFont() {
+    const QString fam = QGuiApplication::font().family().trimmed();
+    return fam.isEmpty() ? QStringLiteral("Sans Serif") : fam;
+}
 
 void prepareNativeWindowCreation() {}
 

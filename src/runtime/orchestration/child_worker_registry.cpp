@@ -1,59 +1,9 @@
 #include "runtime/orchestration/child_worker_registry.h"
 
-#include "platform/win_utf8.h"
-
-#include <filesystem>
-#include <map>
 #include <utility>
 #include <vector>
 
 namespace castor::orchestration {
-
-namespace {
-
-#ifdef _WIN32
-std::vector<wchar_t> buildScopedWorkerEnv(const std::string &pipeEndpoint,
-                                          const std::string &scopedToken,
-                                          const std::string &taskId)
-{
-    std::map<std::wstring, std::pair<std::wstring, std::wstring>> merged;
-    if (LPWCH envStrings = ::GetEnvironmentStringsW()) {
-        const wchar_t *p = envStrings;
-        while (*p != L'\0') {
-            std::wstring entry(p);
-            p += entry.size() + 1;
-            const std::size_t eq = entry.find(L'=');
-            if (eq == std::wstring::npos || eq == 0) {
-                continue;
-            }
-            std::wstring key = entry.substr(0, eq);
-            std::wstring val = entry.substr(eq + 1);
-            merged[castor::platform::toUpperInvariant(key)] = {std::move(key), std::move(val)};
-        }
-        ::FreeEnvironmentStringsW(envStrings);
-    }
-
-    auto setVar = [&merged](const std::wstring &k, const std::wstring &v) {
-        merged[castor::platform::toUpperInvariant(k)] = {k, v};
-    };
-    setVar(L"CASTOR_IPC_PIPE", castor::platform::utf8ToWide(pipeEndpoint));
-    setVar(L"CASTOR_IPC_TOKEN", castor::platform::utf8ToWide(scopedToken));
-    setVar(L"CASTOR_TASK_ID", castor::platform::utf8ToWide(taskId));
-    setVar(L"CASTOR_ORCH_SCOPED", L"1");
-
-    std::vector<wchar_t> block;
-    for (const auto &[_, kv] : merged) {
-        block.insert(block.end(), kv.first.begin(), kv.first.end());
-        block.push_back(L'=');
-        block.insert(block.end(), kv.second.begin(), kv.second.end());
-        block.push_back(L'\0');
-    }
-    block.push_back(L'\0');
-    return block;
-}
-#endif
-
-} // namespace
 
 ChildWorkerRegistry::ChildWorkerRegistry(castor::platform::OwnershipJournal &journal)
     : m_journal(journal)
@@ -76,43 +26,34 @@ bool ChildWorkerRegistry::spawnWorker(const std::string &pipeEndpoint,
                                       const std::string &workerCmd,
                                       std::string &errorOut)
 {
-#ifdef _WIN32
-    auto worker = std::make_shared<WorkerEntry>();
-    std::wstring cmdW = castor::platform::utf8ToWide(workerCmd);
-    std::wstring cwdW;
-    if (!task.cwd.empty()) {
-        std::error_code ec;
-        const std::filesystem::path p = castor::platform::utf8ToPath(task.cwd);
-        if (std::filesystem::exists(p, ec) && !ec) {
-            cwdW = p.wstring();
-        }
-    }
-    const auto envBlock = buildScopedWorkerEnv(pipeEndpoint, task.scopedToken, task.taskId);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!worker->job.spawnProcess(cmdW, cwdW, envBlock, false, si, pi, errorOut, CREATE_NO_WINDOW)) {
+    castor::platform::ScopedWorkerRequest req;
+    req.commandLine = workerCmd;
+    req.workingDir = task.cwd;
+    req.pipeEndpoint = pipeEndpoint;
+    req.scopedToken = task.scopedToken;
+    req.taskId = task.taskId;
+
+    auto spawned = castor::platform::spawnScopedChildWorker(req, errorOut);
+    if (!spawned) {
         return false;
     }
-    ::CloseHandle(pi.hThread);
-    worker->process = pi.hProcess;
-    worker->pid = static_cast<std::uint32_t>(pi.dwProcessId);
-    const std::uint64_t created =
-        castor::platform::WinJobObject::queryProcessHandleCreationTime(pi.hProcess);
-    m_journal.record(worker->pid, created, "orch:" + task.taskId);
+
+    auto entry = std::make_shared<WorkerEntry>();
+    entry->pid = spawned->pid();
+    const std::uint64_t created = spawned->creationTime();
+    entry->worker = std::move(spawned);
+    m_journal.record(entry->pid, created, "orch:" + task.taskId);
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_workers[task.taskId] = worker;
+        m_workers[task.taskId] = entry;
     }
 
     const std::string taskId = task.taskId;
-    worker->watcher = std::thread([this, taskId, worker]() {
-        ::WaitForSingleObject(worker->process, INFINITE);
-        DWORD exitCode = 1;
-        ::GetExitCodeProcess(worker->process, &exitCode);
-        m_journal.remove(worker->pid);
-        if (!worker->stopping.load(std::memory_order_acquire)) {
+    entry->watcher = std::thread([this, taskId, entry]() {
+        const std::uint32_t exitCode = entry->worker ? entry->worker->waitForExit() : 1u;
+        m_journal.remove(entry->pid);
+        if (!entry->stopping.load(std::memory_order_acquire)) {
             Orchestrator *orch = nullptr;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
@@ -128,37 +69,25 @@ bool ChildWorkerRegistry::spawnWorker(const std::string &pipeEndpoint,
         }
     });
     return true;
-#else
-    (void)pipeEndpoint;
-    (void)task;
-    (void)workerCmd;
-    errorOut = "Child worker spawning is not implemented on this platform";
-    return false;
-#endif
 }
 
 void ChildWorkerRegistry::stopWorker(const std::string &taskId)
 {
-#ifdef _WIN32
-    std::shared_ptr<WorkerEntry> worker;
+    std::shared_ptr<WorkerEntry> entry;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_workers.find(taskId);
         if (it == m_workers.end()) {
             return;
         }
-        worker = std::move(it->second);
+        entry = std::move(it->second);
         m_workers.erase(it);
     }
-    terminateEntry(worker);
-#else
-    (void)taskId;
-#endif
+    terminateEntry(entry);
 }
 
 void ChildWorkerRegistry::stopAll()
 {
-#ifdef _WIN32
     std::vector<std::shared_ptr<WorkerEntry>> workers;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -172,32 +101,27 @@ void ChildWorkerRegistry::stopAll()
     for (auto &w : workers) {
         terminateEntry(w);
     }
-#else
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_orchestrator = nullptr;
-#endif
 }
 
-#ifdef _WIN32
-void ChildWorkerRegistry::terminateEntry(const std::shared_ptr<WorkerEntry> &worker)
+void ChildWorkerRegistry::terminateEntry(const std::shared_ptr<WorkerEntry> &entry)
 {
-    if (!worker) {
+    if (!entry) {
         return;
     }
-    worker->stopping.store(true, std::memory_order_release);
-    worker->job.terminate(1);
-    worker->job.close();
-    if (worker->watcher.joinable() && worker->watcher.get_id() != std::this_thread::get_id()) {
-        worker->watcher.join();
+    entry->stopping.store(true, std::memory_order_release);
+    if (entry->worker) {
+        entry->worker->terminate(1);
     }
-    if (worker->process) {
-        ::CloseHandle(worker->process);
-        worker->process = nullptr;
+    if (entry->watcher.joinable() && entry->watcher.get_id() != std::this_thread::get_id()) {
+        entry->watcher.join();
     }
-    if (worker->pid != 0) {
-        m_journal.remove(worker->pid);
+    if (entry->worker) {
+        entry->worker->close();
+        entry->worker.reset();
+    }
+    if (entry->pid != 0) {
+        m_journal.remove(entry->pid);
     }
 }
-#endif
 
 } // namespace castor::orchestration

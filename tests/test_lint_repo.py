@@ -330,28 +330,25 @@ class TestLintRepo(unittest.TestCase):
             "src/platform/desktop/window_host.h": '#include "platform/desktop/win_backdrop.h"\nstruct H {};\n',
             "src/runtime/worker.cpp": '#include "platform/win_utf8.h"\nvoid w() {}\n',
             "src/app/clean.cpp": '#include "platform/desktop/window_host.h"\nvoid c() {}\n',
+            "src/runtime/clean_paths.cpp": '#include "platform/fs/platform_paths.h"\nvoid p() {}\n',
         })
         self.assertTrue(any("src/app/main.cpp:1 [no-platform-impl-import]" in x for x in v), v)
         self.assertTrue(any("src/testing/debug_server.cpp:1 [no-platform-impl-import]" in x for x in v), v)
         self.assertTrue(any("src/platform/desktop/window_host.h:1 [no-platform-impl-import]" in x for x in v), v)
-        self.assertFalse(any(x.startswith("src/runtime/worker.cpp:") for x in v), v)
+        self.assertTrue(any("src/runtime/worker.cpp:1 [no-platform-impl-import]" in x for x in v), v)
         self.assertFalse(any(x.startswith("src/app/clean.cpp:") for x in v), v)
+        self.assertFalse(any(x.startswith("src/runtime/clean_paths.cpp:") for x in v), v)
 
-        # Ratcheted pre-existing file passes at its cap and fails when growing by 1.
-        ratchet_rel, ratchet_cap = next(iter(lint_repo.PLATFORM_IMPL_IMPORT_RATCHET.items()))
-        inc_line = '#include "platform/fs/win_mmap_file.h"\n'
-        self.assertEqual(self._run_on_tree({ratchet_rel: inc_line * ratchet_cap}), [])
-        v_grow = self._run_on_tree({ratchet_rel: inc_line * (ratchet_cap + 1)})
-        self.assertTrue(
-            any(f"{ratchet_rel}:{ratchet_cap + 1} [no-platform-impl-import]" in x and "ratchet cap" in x for x in v_grow),
-            v_grow,
-        )
+        # Ensure historical ratchet dictionaries remain removed (zero tolerance repo-wide).
+        self.assertFalse(hasattr(lint_repo, "PLATFORM_IMPL_IMPORT_RATCHET"))
+        self.assertFalse(hasattr(lint_repo, "PLATFORM_IMPL_IMPORT_ALLOWLIST"))
 
     def test_catches_os_headers_outside_platform_and_in_neutral_headers(self) -> None:
         v = self._run_on_tree({
             "src/app/main.cpp": "#include <windows.h>\n#include <dwmapi.h>\nint main() { return 0; }\n",
             "src/platform/desktop/window_host.h": "#include <windows.h>\nstruct Host {};\n",
             "src/platform/desktop/win_window_host.cpp": "#include <windows.h>\n#include <dwmapi.h>\nvoid ok() {}\n",
+            "src/runtime/orchestration/child_worker_registry.h": "#include <windows.h>\nstruct W {};\n",
         })
         self.assertTrue(any("src/app/main.cpp:1 [no-os-headers-outside-platform]" in x for x in v), v)
         self.assertTrue(any("src/app/main.cpp:2 [no-os-headers-outside-platform]" in x for x in v), v)
@@ -359,38 +356,31 @@ class TestLintRepo(unittest.TestCase):
             any("src/platform/desktop/window_host.h:1 [no-os-headers-outside-platform]" in x for x in v),
             v,
         )
-        self.assertFalse(any(x.startswith("src/platform/desktop/win_window_host.cpp:") for x in v), v)
-
-        ratchet_rel, ratchet_cap = next(iter(lint_repo.OS_HEADER_RATCHET.items()))
-        hdr_line = "#include <windows.h>\n"
-        self.assertEqual(self._run_on_tree({ratchet_rel: hdr_line * ratchet_cap}), [])
-        v_grow = self._run_on_tree({ratchet_rel: hdr_line * (ratchet_cap + 1)})
         self.assertTrue(
-            any(f"{ratchet_rel}:{ratchet_cap + 1} [no-os-headers-outside-platform]" in x and "ratchet cap" in x for x in v_grow),
-            v_grow,
+            any("src/runtime/orchestration/child_worker_registry.h:1 [no-os-headers-outside-platform]" in x for x in v),
+            v,
         )
+        self.assertFalse(any(x.startswith("src/platform/desktop/win_window_host.cpp:") for x in v), v)
+        self.assertFalse(hasattr(lint_repo, "OS_HEADER_RATCHET"))
 
     def test_catches_os_ifdef_outside_platform_and_in_neutral_headers(self) -> None:
         v = self._run_on_tree({
             "src/app/main.cpp": "#ifdef Q_OS_WIN\nint x = 1;\n#endif\nint main() { return 0; }\n",
             "src/platform/desktop/system_tray.h": "#if defined(_WIN32)\nstruct S {};\n#endif\n",
             "src/platform/desktop/win_system_tray.cpp": "#ifdef _WIN32\nvoid ok() {}\n#endif\n",
+            "src/core/storage/runtime_store.cpp": "#ifdef _WIN32\nint y = 0;\n#endif\n",
         })
         self.assertTrue(any("src/app/main.cpp:1 [no-os-ifdef-outside-platform]" in x for x in v), v)
         self.assertTrue(
             any("src/platform/desktop/system_tray.h:1 [no-os-ifdef-outside-platform]" in x for x in v),
             v,
         )
-        self.assertFalse(any(x.startswith("src/platform/desktop/win_system_tray.cpp:") for x in v), v)
-
-        ratchet_rel, ratchet_cap = next(iter(lint_repo.OS_IFDEF_RATCHET.items()))
-        guard_block = "#ifdef _WIN32\nint x = 0;\n#endif\n"
-        self.assertEqual(self._run_on_tree({ratchet_rel: guard_block * ratchet_cap}), [])
-        v_grow = self._run_on_tree({ratchet_rel: guard_block * (ratchet_cap + 1)})
         self.assertTrue(
-            any(f"{ratchet_rel}:" in x and "[no-os-ifdef-outside-platform]" in x and "ratchet cap" in x for x in v_grow),
-            v_grow,
+            any("src/core/storage/runtime_store.cpp:1 [no-os-ifdef-outside-platform]" in x for x in v),
+            v,
         )
+        self.assertFalse(any(x.startswith("src/platform/desktop/win_system_tray.cpp:") for x in v), v)
+        self.assertFalse(hasattr(lint_repo, "OS_IFDEF_RATCHET"))
 
     def test_catches_buf_lint_and_cached_codegen_drift(self) -> None:
         bad_proto = (

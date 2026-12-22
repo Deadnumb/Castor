@@ -280,15 +280,13 @@ HANDROLLED_CLI_RE = re.compile(r"\bargv\s*\[\s*[^\]]")
 RAW_FPRINTF_RE = re.compile(r"\b(f?printf|fputs|puts)\s*\(")
 
 # Platform isolation boundary: OS headers, OS #ifdef guards, and OS-specific platform
-# implementation headers belong strictly inside src/platform/ (and never inside neutral
-# public headers under src/platform/). Existing pre-isolation files are ratcheted at
-# their current counts so leaks can only shrink and never spread to new code.
+# implementation headers belong strictly inside OS-specific files under src/platform/
+# (and never inside neutral public headers under src/platform/).
 PLATFORM_IMPL_PREFIXES = ("win_", "posix_", "macos_", "linux_", "conpty_")
 PLATFORM_IMPL_INCLUDE_RE = re.compile(
     r'#\s*include\s*[<"](?:[^>"]*/)?platform/(?:[^>"]+/)?'
     r'(?:win_|posix_|macos_|linux_|conpty_)[^>"]+[>"]'
 )
-PLATFORM_IMPL_IMPORT_ALLOWLIST = {"platform/win_utf8.h"}
 OS_SYSTEM_HEADER_RE = re.compile(
     r'#\s*include\s*[<"](?:'
     r'windows\.h|windowsx\.h|dwmapi\.h|shellapi\.h|shobjidl\.h|shlobj\.h|psapi\.h|'
@@ -307,30 +305,6 @@ OS_IFDEF_RE = re.compile(
     r'Q_OS_LINUX|Q_OS_UNIX|__APPLE__|__MACH__|__linux__|__unix__'
     r')\b'
 )
-
-PLATFORM_IMPL_IMPORT_RATCHET: dict[str, int] = {
-    "src/app/bridge/agent_bridge.cpp": 1,
-    "src/app/viewer/code_document_model.h": 2,
-    "src/cli/main.cpp": 1,
-    "src/runtime/main.cpp": 1,
-    "src/runtime/orchestration/child_worker_registry.h": 1,
-    "src/runtime/session_registry.h": 2,
-}
-
-OS_HEADER_RATCHET: dict[str, int] = {
-    "src/runtime/orchestration/child_worker_registry.h": 1,
-}
-
-OS_IFDEF_RATCHET: dict[str, int] = {
-    "src/app/app_bootstrap.cpp": 2,
-    "src/app/terminal/terminal_buffer.cpp": 1,
-    "src/app/terminal/terminal_profile.cpp": 1,
-    "src/core/storage/runtime_store.cpp": 1,
-    "src/core/storage/workspace_layout.cpp": 1,
-    "src/core/text/markdown_helpers.cpp": 1,
-    "src/runtime/orchestration/child_worker_registry.cpp": 5,
-    "src/runtime/orchestration/child_worker_registry.h": 2,
-}
 
 LINTER_SELF_FILES = {"tests/lint_repo.py", "tests/test_lint_repo.py"}
 
@@ -898,81 +872,37 @@ def _is_neutral_platform_header(rel: str) -> bool:
 
 def check_platform_isolation(rel: str, text: str) -> list[str]:
     in_platform = rel.startswith("src/platform/")
-    is_neutral_hdr = _is_neutral_platform_header(rel)
-    if in_platform and not is_neutral_hdr:
+    if in_platform and not _is_neutral_platform_header(rel):
         return []
 
-    impl_hits: list[tuple[int, str]] = []
-    os_hdr_hits: list[tuple[int, str]] = []
-    os_ifdef_hits: list[tuple[int, str]] = []
-
+    violations: list[str] = []
     for idx, raw in enumerate(text.splitlines(), 1):
         code = strip_line_comment(raw)
         m_impl = PLATFORM_IMPL_INCLUDE_RE.search(code)
         if m_impl:
-            inc = m_impl.group(0)
-            if not any(allowed in inc for allowed in PLATFORM_IMPL_IMPORT_ALLOWLIST):
-                impl_hits.append((idx, inc.strip()))
+            hit = m_impl.group(0).strip()
+            violations.append(
+                f"{rel}:{idx} [no-platform-impl-import] OS-specific platform include '{hit}' "
+                f"is banned here; include a platform-neutral header under src/platform/ "
+                f"(e.g. platform/desktop/platform_ui.h, platform/fs/mmap_file.h, "
+                f"platform/ipc/local_ipc.h, platform/process/process_tree.h, "
+                f"platform/pty/raw_pty.h) and wire OS sources in xmake.lua."
+            )
         m_hdr = OS_SYSTEM_HEADER_RE.search(code)
         if m_hdr:
-            os_hdr_hits.append((idx, m_hdr.group(0).strip()))
+            hit = m_hdr.group(0).strip()
+            violations.append(
+                f"{rel}:{idx} [no-os-headers-outside-platform] Raw OS header '{hit}' is banned "
+                f"outside OS-specific files in src/platform/; encapsulate OS calls behind a "
+                f"platform-neutral header under src/platform/ and select OS .cpp files in xmake.lua."
+            )
         m_ifdef = OS_IFDEF_RE.search(code)
         if m_ifdef:
-            os_ifdef_hits.append((idx, code.strip()))
-
-    violations: list[str] = []
-
-    impl_cap = 0 if is_neutral_hdr else PLATFORM_IMPL_IMPORT_RATCHET.get(rel, 0)
-    if len(impl_hits) > impl_cap:
-        if impl_cap == 0:
-            for idx, hit in impl_hits:
-                violations.append(
-                    f"{rel}:{idx} [no-platform-impl-import] OS-specific platform include '{hit}' "
-                    f"is banned here; include a platform-neutral header under src/platform/ "
-                    f"(e.g. platform/desktop/window_host.h, platform/fs/mmap_file.h, "
-                    f"platform/ipc/local_ipc.h, platform/process/process_tree.h) and wire OS "
-                    f"sources in xmake.lua."
-                )
-        else:
-            last_idx = impl_hits[-1][0]
+            hit = code.strip()
             violations.append(
-                f"{rel}:{last_idx} [no-platform-impl-import] File has {len(impl_hits)} OS-specific "
-                f"platform includes (ratchet cap {impl_cap}, target 0); route new dependencies "
-                f"through a platform-neutral header under src/platform/."
-            )
-
-    hdr_cap = 0 if is_neutral_hdr else OS_HEADER_RATCHET.get(rel, 0)
-    if len(os_hdr_hits) > hdr_cap:
-        if hdr_cap == 0:
-            for idx, hit in os_hdr_hits:
-                violations.append(
-                    f"{rel}:{idx} [no-os-headers-outside-platform] Raw OS header '{hit}' is banned "
-                    f"outside OS-specific files in src/platform/; encapsulate OS calls behind a "
-                    f"platform-neutral header under src/platform/ and select OS .cpp files in xmake.lua."
-                )
-        else:
-            last_idx = os_hdr_hits[-1][0]
-            violations.append(
-                f"{rel}:{last_idx} [no-os-headers-outside-platform] File has {len(os_hdr_hits)} "
-                f"raw OS headers (ratchet cap {hdr_cap}, target 0); encapsulate OS calls under "
-                f"src/platform/ instead of adding system headers here."
-            )
-
-    ifdef_cap = 0 if is_neutral_hdr else OS_IFDEF_RATCHET.get(rel, 0)
-    if len(os_ifdef_hits) > ifdef_cap:
-        if ifdef_cap == 0:
-            for idx, hit in os_ifdef_hits:
-                violations.append(
-                    f"{rel}:{idx} [no-os-ifdef-outside-platform] OS preprocessor guard '{hit}' is "
-                    f"banned outside OS-specific files in src/platform/; move OS branches behind "
-                    f"a platform-neutral interface in src/platform/ and select files in xmake.lua."
-                )
-        else:
-            last_idx = os_ifdef_hits[-1][0]
-            violations.append(
-                f"{rel}:{last_idx} [no-os-ifdef-outside-platform] File has {len(os_ifdef_hits)} "
-                f"OS preprocessor guards (ratchet cap {ifdef_cap}, target 0); isolate OS logic "
-                f"under src/platform/ instead of adding new #ifdef blocks here."
+                f"{rel}:{idx} [no-os-ifdef-outside-platform] OS preprocessor guard '{hit}' is "
+                f"banned outside OS-specific files in src/platform/; move OS branches behind "
+                f"a platform-neutral interface in src/platform/ and select files in xmake.lua."
             )
 
     return violations

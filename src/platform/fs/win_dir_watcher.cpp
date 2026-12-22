@@ -398,4 +398,9 @@ void WinDirWatcher::workerLoop()
 #endif
 }
 
+std::unique_ptr<DirWatcher> createDirWatcher(std::uint32_t debounceMs)
+{
+    return std::make_unique<WinDirWatcher>(debounceMs);
+}
+
 } // namespace castor::fs

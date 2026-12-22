@@ -2,6 +2,7 @@
 
 #include "core/storage/async_writer.h"
 #include "core/storage/storage_qt_codec.h"
+#include "platform/desktop/platform_ui.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -55,12 +56,7 @@ std::vector<std::string> toStdStrings(const QStringList &list) {
     return out;
 }
 QString detectPlatformDefaultUiFont() {
-#ifdef Q_OS_WIN
-    return QStringLiteral("Microsoft YaHei UI");
-#else
-    const QString fam = QGuiApplication::font().family().trimmed();
-    return fam.isEmpty() ? QStringLiteral("Sans Serif") : fam;
-#endif
+    return castor::platform::platformDefaultUiFont();
 }
 QString detectDefaultCodeFont() {
     const QStringList families = QFontDatabase::families();

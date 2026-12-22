@@ -196,7 +196,7 @@ void SessionRegistry::loadFromStore()
 
 void SessionRegistry::stopAll()
 {
-    std::vector<std::shared_ptr<castor::platform::WinConPtyRaw>> ptysToStop;
+    std::vector<std::shared_ptr<castor::platform::RawPty>> ptysToStop;
     std::vector<std::uint32_t> pidsToRemove;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -312,7 +312,7 @@ SessionRecord SessionRegistry::createTerminalSession(std::string title,
         return initialCopy;
     }
 
-    auto pty = std::make_shared<castor::platform::WinConPtyRaw>();
+    std::shared_ptr<castor::platform::RawPty> pty(castor::platform::createRawPty());
     const bool ok = pty->start(
         command,
         cwd,
@@ -336,7 +336,7 @@ SessionRecord SessionRegistry::createTerminalSession(std::string title,
         return {};
     }
 
-    std::shared_ptr<castor::platform::WinConPtyRaw> ptyToStop;
+    std::shared_ptr<castor::platform::RawPty> ptyToStop;
     bool recordInJournal = false;
     SessionRecord finalCopy = initialCopy;
     {
@@ -408,7 +408,7 @@ bool SessionRegistry::updateStatus(const std::string &sessionId, const std::stri
 
 bool SessionRegistry::terminateSession(const std::string &sessionId, const char *finalStatus)
 {
-    std::shared_ptr<castor::platform::WinConPtyRaw> ptyToStop;
+    std::shared_ptr<castor::platform::RawPty> ptyToStop;
     std::uint32_t pid = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -748,7 +748,7 @@ void SessionRegistry::pushTerminalOutput(std::uint32_t streamId, const std::uint
 std::size_t SessionRegistry::writeTerminalInput(std::uint32_t streamId, const std::uint8_t *data, std::size_t len)
 {
     if (streamId == 0 || !data || len == 0) return 0;
-    std::shared_ptr<castor::platform::WinConPtyRaw> pty;
+    std::shared_ptr<castor::platform::RawPty> pty;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto mapIt = m_streamToSession.find(streamId);
@@ -765,7 +765,7 @@ bool SessionRegistry::resizeTerminal(std::uint32_t streamId, int cols, int rows)
     if (streamId == 0) return false;
     const int safeCols = std::clamp(cols, 1, 1000);
     const int safeRows = std::clamp(rows, 1, 1000);
-    std::shared_ptr<castor::platform::WinConPtyRaw> pty;
+    std::shared_ptr<castor::platform::RawPty> pty;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto mapIt = m_streamToSession.find(streamId);

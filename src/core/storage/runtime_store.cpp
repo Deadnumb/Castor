@@ -1,5 +1,5 @@
 #include "core/storage/runtime_store.h"
-#include "platform/win_utf8.h"
+#include "platform/fs/platform_paths.h"
 
 #include <fstream>
 #include <sstream>
@@ -15,27 +15,7 @@ RuntimeStore::RuntimeStore(std::filesystem::path dataDir, AsyncFileWriter &write
 
 std::filesystem::path RuntimeStore::defaultDataDir()
 {
-#ifdef _WIN32
-    const std::string localAppData = castor::platform::getEnvUtf8("LOCALAPPDATA");
-    if (!localAppData.empty()) {
-        return castor::platform::utf8ToPath(localAppData) / "Castor";
-    }
-    const std::string userProfile = castor::platform::getEnvUtf8("USERPROFILE");
-    if (!userProfile.empty()) {
-        return castor::platform::utf8ToPath(userProfile) / "AppData" / "Local" / "Castor";
-    }
-    return std::filesystem::temp_directory_path() / "Castor";
-#else
-    const std::string xdg = castor::platform::getEnvUtf8("XDG_DATA_HOME");
-    if (!xdg.empty()) {
-        return castor::platform::utf8ToPath(xdg) / "castor";
-    }
-    const std::string home = castor::platform::getEnvUtf8("HOME");
-    if (!home.empty()) {
-        return castor::platform::utf8ToPath(home) / ".local" / "share" / "castor";
-    }
-    return std::filesystem::temp_directory_path() / "castor";
-#endif
+    return castor::platform::defaultRuntimeDataDir();
 }
 
 std::string RuntimeStore::sanitizeKey(std::string_view raw, std::string_view fallback)

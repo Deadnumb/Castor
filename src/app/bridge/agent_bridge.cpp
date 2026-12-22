@@ -7,7 +7,7 @@
 #include "core/storage/project_store.h"
 #include "core/storage/session_store.h"
 #include "core/text/markdown_renderer.h"
-#include "platform/ipc/win_pipe_client.h"
+#include "platform/ipc/local_ipc.h"
 #include "platform/process/process_tree.h"
 
 #include <QClipboard>
@@ -48,12 +48,12 @@ castor::ipc::RpcCallResult callRuntimeRpc(const QString &dataDir,
         return {};
     }
 
-    castor::ipc::WinPipeClient client(cfg);
+    auto client = castor::ipc::createLocalIpcClient(cfg);
     std::string err;
-    if (!client.connect(err) || !client.hello("castor-shell", err, 1000)) {
+    if (!client->connect(err) || !client->hello("castor-shell", err, 1000)) {
         return {};
     }
-    return client.rpcCall(method, nlohmann::json::object(), rpcTimeoutMs);
+    return client->rpcCall(method, nlohmann::json::object(), rpcTimeoutMs);
 }
 
 struct AtomicFlagGuard {
