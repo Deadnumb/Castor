@@ -25,15 +25,15 @@ public:
     WinMmapFile &operator=(WinMmapFile &&other) noexcept;
 
     bool open(const std::filesystem::path &path, std::string *errorOut = nullptr) override;
-    bool open(const std::filesystem::path &path, bool keepMapped, std::string *errorOut = nullptr);
-    void releaseMapping();
+    bool open(const std::filesystem::path &path, bool keepMapped, std::string *errorOut = nullptr) override;
+    void releaseMapping() override;
     void close() override;
 
     bool isOpen() const override { return m_isOpen; }
     bool isBinary() const override { return m_isBinary; }
-    bool hasActiveMapping() const { return m_mappingHandle != nullptr || m_fileHandle != nullptr; }
-    bool hasCrLf() const { return m_hasCrLf; }
-    bool endsWithNewline() const { return m_endsWithNewline; }
+    bool hasActiveMapping() const override { return m_mappingHandle != nullptr || m_fileHandle != nullptr; }
+    bool hasCrLf() const override { return m_hasCrLf; }
+    bool endsWithNewline() const override { return m_endsWithNewline; }
     std::uint64_t sizeBytes() const override { return m_sizeBytes; }
     std::size_t lineCount() const override { return m_lineOffsets.size(); }
     std::string_view lineView(std::size_t lineIndex) const override;

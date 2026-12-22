@@ -1,7 +1,7 @@
 #include "runtime/orchestration/orchestrator_rpc.h"
 
 #include "core/protocol/protocol_v2.h"
-#include "platform/win_utf8.h"
+#include "platform/fs/platform_paths.h"
 
 #include <array>
 #include <cstdint>

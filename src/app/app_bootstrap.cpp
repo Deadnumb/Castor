@@ -1,4 +1,5 @@
 #include "app/app_bootstrap.h"
+#include "platform/desktop/platform_ui.h"
 
 #include <CLI/CLI.hpp>
 #include <spdlog/sinks/basic_file_sink.h>
@@ -95,10 +96,7 @@ LaunchOptions parseLaunchOptions(int argc, char *argv[]) {
 }
 
 void configureGraphicsAndStyle() {
-#ifdef Q_OS_WIN
-    // Use Direct3D 11 with an 8-bit alpha swapchain so Windows 11 DWM Acrylic composites cleanly.
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
-#endif
+    castor::platform::configurePlatformGraphicsApi();
     QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
     fmt.setAlphaBufferSize(8);
     fmt.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
@@ -148,19 +146,12 @@ void applyAppUiFont(QGuiApplication &app, const QString &primary) {
 
     QFont uiFont(primary);
     QStringList families{primary};
-#ifdef Q_OS_WIN
-    const QStringList fallbacks = {
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Noto Sans SC"),
-        QStringLiteral("Segoe UI Variable Text"),
-        QStringLiteral("Segoe UI"),
-    };
+    const QStringList fallbacks = castor::platform::platformUiFallbackFonts();
     for (const QString &fb : fallbacks) {
         if (!families.contains(fb, Qt::CaseInsensitive)) {
             families.append(fb);
         }
     }
-#endif
     uiFont.setFamilies(families);
     uiFont.setPixelSize(14);
     uiFont.setHintingPreference(QFont::PreferVerticalHinting);

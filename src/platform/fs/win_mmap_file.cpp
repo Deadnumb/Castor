@@ -283,4 +283,9 @@ std::string_view WinMmapFile::contentView() const
     return std::string_view(data, static_cast<std::size_t>(m_sizeBytes));
 }
 
+std::unique_ptr<MmapFile> createMmapFile()
+{
+    return std::make_unique<WinMmapFile>();
+}
+
 } // namespace castor::fs

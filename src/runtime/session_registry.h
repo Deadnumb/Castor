@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/storage/runtime_store.h"
-#include "platform/process/win_job_object.h"
-#include "platform/pty/win_conpty_raw.h"
+#include "platform/process/process_tree.h"
+#include "platform/pty/raw_pty.h"
 
 #include <nlohmann/json.hpp>
 
@@ -155,7 +155,7 @@ private:
     struct SessionEntry {
         SessionRecord record;
         std::deque<SessionEvent> events;
-        std::shared_ptr<castor::platform::WinConPtyRaw> pty;
+        std::shared_ptr<castor::platform::RawPty> pty;
     };
 
     static std::int64_t nowMs() noexcept;

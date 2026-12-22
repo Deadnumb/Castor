@@ -1,5 +1,5 @@
 #include "cli/cli_output.h"
-#include "platform/ipc/win_pipe_client.h"
+#include "platform/ipc/local_ipc.h"
 
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
@@ -125,18 +125,18 @@ int main(int argc, char *argv[])
     }
 
     const auto cfg = castor::ipc::resolveEndpointConfig({opts.instance, opts.pipePath, opts.token});
-    castor::ipc::WinPipeClient client(cfg);
+    auto client = castor::ipc::createLocalIpcClient(cfg);
     std::string connErr;
-    if (!client.connect(connErr)) {
+    if (!client->connect(connErr)) {
         castor::cli::printError(opts.jsonOutput, "ERR_CONNECT_FAILED", connErr);
         return kExitError;
     }
-    if (!client.hello("castor-cli", connErr)) {
+    if (!client->hello("castor-cli", connErr)) {
         castor::cli::printError(opts.jsonOutput, "ERR_HANDSHAKE_FAILED", connErr);
         return kExitError;
     }
 
-    const auto reply = client.rpcCall(plan.method, plan.params, plan.rpcTimeoutMs);
+    const auto reply = client->rpcCall(plan.method, plan.params, plan.rpcTimeoutMs);
     if (!reply.ok) {
         if (plan.isWait && reply.timedOut) {
             if (opts.jsonOutput) {

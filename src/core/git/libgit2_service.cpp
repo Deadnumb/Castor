@@ -1,5 +1,5 @@
 #include "core/git/libgit2_service.h"
-#include "platform/win_utf8.h"
+#include "platform/fs/platform_paths.h"
 
 #include <git2.h>
 

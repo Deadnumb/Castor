@@ -1,4 +1,5 @@
 #include "terminal_buffer.h"
+#include "platform/pty/raw_pty.h"
 
 #include <ghostty/vt.h>
 
@@ -224,11 +225,10 @@ TerminalBuffer::TerminalBuffer(int cols, int rows)
         const GhosttyString tn{reinterpret_cast<const uint8_t *>(kTermInfo), sizeof(kTermInfo) - 1};
         ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &tn);
 
-#ifdef Q_OS_WIN
-        // ConPTY maintains its own active screen without scrollback; keep resize top aligned with ConPTY.
-        const bool pullScrollback = false;
-        ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pullScrollback);
-#endif
+        const bool pullScrollback = castor::platform::ptyPullScrollbackOnResize();
+        if (!pullScrollback) {
+            ghostty_terminal_set(m_impl->term, GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK, &pullScrollback);
+        }
     }
 
     m_cachedSnapshot.cols = m_cols;

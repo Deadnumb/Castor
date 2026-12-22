@@ -2,8 +2,8 @@
 
 #include "core/text/syntax_html.h"
 #include "core/text/treesitter_highlighter.h"
-#include "platform/fs/win_dir_watcher.h"
-#include "platform/fs/win_mmap_file.h"
+#include "platform/fs/dir_watcher.h"
+#include "platform/fs/mmap_file.h"
 
 #include <QAbstractListModel>
 #include <QCache>
@@ -11,10 +11,11 @@
 #include <QString>
 #include <QVariantMap>
 #include <QVector>
+#include <memory>
 
 /**
- * Virtualized line-based document model backed by WinMmapFile, TreeSitterHighlighter,
- * and WinDirWatcher live reload. Edits live in a sparse line overlay so large files
+ * Virtualized line-based document model backed by MmapFile, TreeSitterHighlighter,
+ * and DirWatcher live reload. Edits live in a sparse line overlay so large files
  * can be browsed and patched without duplicating untouched lines in memory.
  */
 class CodeDocumentModel : public QAbstractListModel {
@@ -48,8 +49,8 @@ public:
     QString filePath() const { return m_filePath; }
     QString languageId() const { return m_languageId; }
     int lineCount() const;
-    qint64 fileSizeBytes() const { return static_cast<qint64>(m_mmap.sizeBytes()); }
-    bool isBinary() const { return m_mmap.isBinary(); }
+    qint64 fileSizeBytes() const { return static_cast<qint64>(m_mmap->sizeBytes()); }
+    bool isBinary() const { return m_mmap->isBinary(); }
     bool dirty() const { return m_dirty; }
     bool editable() const { return m_editable; }
     int activeHighlightLine() const { return m_activeHighlightLine; }
@@ -110,10 +111,10 @@ private:
     qint64 m_loadedMtimeMs = -1;
     qint64 m_loadedFileSize = -1;
 
-    castor::fs::WinMmapFile m_mmap;
+    std::unique_ptr<castor::fs::MmapFile> m_mmap;
     castor::text::TreeSitterHighlighter m_highlighter;
     mutable castor::text::TreeSitterHighlighter m_editHighlighter;
-    castor::fs::WinDirWatcher m_watcher;
+    std::unique_ptr<castor::fs::DirWatcher> m_watcher;
 
     QHash<int, QString> m_edits;
     QVector<QString> m_lineBuffer;

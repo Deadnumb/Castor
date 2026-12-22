@@ -1,6 +1,7 @@
 #include "terminal_profile.h"
 
 #include "core/json/storage_docs.h"
+#include "platform/fs/platform_paths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -158,15 +159,8 @@ QString findPwshExecutable()
     if (!onPath.isEmpty()) {
         return QDir::toNativeSeparators(onPath);
     }
-    const QString programFiles = qEnvironmentVariable("ProgramFiles");
-    const QString programFilesX86 = qEnvironmentVariable("ProgramFiles(x86)");
-    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
-    const QStringList candidates = {
-        programFiles.isEmpty() ? QString() : QDir(programFiles).filePath(QStringLiteral("PowerShell/7/pwsh.exe")),
-        programFilesX86.isEmpty() ? QString() : QDir(programFilesX86).filePath(QStringLiteral("PowerShell/7/pwsh.exe")),
-        localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("Microsoft/WindowsApps/pwsh.exe")),
-    };
-    for (const QString &cand : candidates) {
+    for (const std::string &candUtf8 : castor::platform::hostShellExecutableCandidates()) {
+        const QString cand = QString::fromStdString(candUtf8);
         if (isUsableExecutableFile(cand)) {
             return QDir::toNativeSeparators(cand);
         }
@@ -446,16 +440,10 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
 {
     TerminalPrefsData data;
 
-#ifdef Q_OS_WIN
-    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
-    if (!localAppData.isEmpty()) {
-        const QStringList wtCandidates = {
-            QDir(localAppData).filePath(QStringLiteral("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json")),
-            QDir(localAppData).filePath(QStringLiteral("Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json")),
-            QDir(localAppData).filePath(QStringLiteral("Microsoft/Windows Terminal/settings.json")),
-        };
-
-        for (const QString &path : wtCandidates) {
+    if (castor::platform::shouldProbeHostTerminalConfig()) {
+        const auto wtCandidates = castor::platform::hostTerminalConfigCandidates();
+        for (const std::filesystem::path &candPath : wtCandidates) {
+            const QString path = QString::fromStdString(castor::platform::pathToUtf8(candPath));
             QFile f(path);
             if (!f.exists() || !f.open(QIODevice::ReadOnly)) continue;
 
@@ -518,14 +506,13 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
             data.shellCommand = resolveShellFromProfileObj(activeProfile);
             break;
         }
-    }
-    if (data.shellCommand.isEmpty()) {
-        const QString pwshPath = findPwshExecutable();
-        if (!pwshPath.isEmpty()) {
-            data.shellCommand = QStringLiteral("\"%1\" -NoLogo").arg(pwshPath);
+        if (data.shellCommand.isEmpty()) {
+            const QString pwshPath = findPwshExecutable();
+            if (!pwshPath.isEmpty()) {
+                data.shellCommand = QStringLiteral("\"%1\" -NoLogo").arg(pwshPath);
+            }
         }
     }
-#endif
 
     data.fontFamily = resolveInstalledMonoFamily(data.fontFamily);
     return data;

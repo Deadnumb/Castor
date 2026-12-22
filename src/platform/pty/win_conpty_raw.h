@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/process/win_job_object.h"
+#include "platform/pty/raw_pty.h"
 
 #include <atomic>
 #include <cstddef>
@@ -17,14 +18,10 @@ namespace castor::platform {
 // Win32 ConPTY backend owned by a WinJobObject child-process tree.
 // Supports bundled conpty.dll with kernel32.dll fallback, extra child env vars,
 // interrupt preemption over chunked writes, and deadlock-free shutdown ordering.
-class WinConPtyRaw {
+class WinConPtyRaw final : public RawPty {
 public:
-    using OutputCallback = std::function<void(const std::uint8_t *data, std::size_t len)>;
-    using ExitCallback = std::function<void(int exitCode)>;
-    using EnvList = std::vector<std::pair<std::string, std::string>>;
-
     WinConPtyRaw() = default;
-    ~WinConPtyRaw();
+    ~WinConPtyRaw() override;
 
     WinConPtyRaw(const WinConPtyRaw &) = delete;
     WinConPtyRaw &operator=(const WinConPtyRaw &) = delete;
@@ -36,16 +33,16 @@ public:
                OutputCallback onOutput,
                ExitCallback onExit,
                std::string &errorOut,
-               const EnvList &extraEnv = {});
+               const EnvList &extraEnv = {}) override;
 
-    std::size_t write(const std::uint8_t *data, std::size_t len);
-    void sendInterrupt();
-    void resize(int cols, int rows);
-    void stop();
+    std::size_t write(const std::uint8_t *data, std::size_t len) override;
+    void sendInterrupt() override;
+    void resize(int cols, int rows) override;
+    void stop() override;
 
-    bool isRunning() const noexcept { return m_running.load(std::memory_order_acquire); }
-    std::uint32_t processId() const noexcept { return m_pid.load(std::memory_order_acquire); }
-    std::uint64_t processCreationTime() const noexcept { return m_creationTime.load(std::memory_order_acquire); }
+    bool isRunning() const noexcept override { return m_running.load(std::memory_order_acquire); }
+    std::uint32_t processId() const noexcept override { return m_pid.load(std::memory_order_acquire); }
+    std::uint64_t processCreationTime() const noexcept override { return m_creationTime.load(std::memory_order_acquire); }
 
 private:
     void readerLoop();

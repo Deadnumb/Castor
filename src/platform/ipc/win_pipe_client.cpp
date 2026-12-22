@@ -667,4 +667,9 @@ bool WinPipeClient::readEventPush(nlohmann::json &eventOut,
     }
 }
 
+std::unique_ptr<LocalIpcClient> createLocalIpcClient(PipeEndpointConfig config)
+{
+    return std::make_unique<WinPipeClient>(std::move(config));
+}
+
 } // namespace castor::ipc

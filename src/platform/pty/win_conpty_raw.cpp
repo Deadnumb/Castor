@@ -778,4 +778,18 @@ void WinConPtyRaw::stop()
 #endif
 }
 
+std::unique_ptr<RawPty> createRawPty()
+{
+    return std::make_unique<WinConPtyRaw>();
+}
+
+bool ptyPullScrollbackOnResize() noexcept
+{
+#ifdef _WIN32
+    return false;
+#else
+    return true;
+#endif
+}
+
 } // namespace castor::platform
