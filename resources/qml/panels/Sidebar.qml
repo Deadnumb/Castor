@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Layouts
 import Castor 1.0
+import "../components"
 import "../ui"
 
-// Primary Left Sidebar shell hosting ActivityPanelStrip, atomic movable panels, and compact footer.
-// Inner content keeps a fixed targetWidth while the outer box animates width for zero text-reflow glide.
+// Primary Left Sidebar shell owning the brand lockup header, ActivityPanelStrip,
+// atomic movable panels, and compact footer. Collapses smoothly as one unit with zero text reflow.
 Rectangle {
     id: sidebar
     objectName: "sidebar"
@@ -82,32 +83,59 @@ Rectangle {
         opacity: Math.max(0.0, Math.min(1.0, sidebar.openProgress * 1.35 - 0.15))
         spacing: 0
 
-        // Row 1: Top drag strip aligned at y = 40px with center TabBar and right TitleBar.
+        // Row 1: 44px brand lockup + collapse trigger (no bottom divider; flows straight into ActivityPanelStrip).
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
 
             MouseArea {
                 anchors.fill: parent
+                z: -1
                 onPressed: windowHost.startSystemMove()
                 onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
-            CastorDivider {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Math.round(14 * Theme.uiScale)
+                anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                spacing: Math.round(8 * Theme.uiScale)
+
+                VectorIcon {
+                    objectName: "brand_logo_icon"
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: "Castor"
+                    Layout.preferredWidth: Math.round(100 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(20 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
+                    name: "castorLockup"
+                    color: Theme.textPrimary
+                }
+
+                Item { Layout.fillWidth: true }
+
+                CastorIconButton {
+                    objectName: "btn_collapse_sidebar"
+                    accessibleName: "Collapse Sidebar"
+                    tooltipText: "收起侧栏"
+                    tooltipShortcut: "Ctrl+B"
+                    iconName: "menuOpen"
+                    iconSize: Math.round(17 * Theme.uiScale)
+                    implicitWidth: Math.round(28 * Theme.uiScale)
+                    implicitHeight: Math.round(28 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
+                    onClicked: layoutStore.sidebarCollapsed = true
+                }
             }
         }
 
-        // Row 2: Shared ActivityBar strip with draggable atomic panel icons + disabled Left placeholders.
+        // Row 2: 36px M3 fixed icon strip (bottom hairline aligned at y = 80px with RightSidebar).
         ActivityPanelStrip {
             objectName: "left_activity_bar"
             Layout.fillWidth: true
             side: "left"
             panelIds: sidebar.panelIds
             activePanelId: sidebar.activePanelId
-            showPlaceholders: true
             panelDragHost: sidebar.panelDragHost
             contextMenuHost: sidebar.contextMenuHost
             onPanelActivated: function(panelId) { sidebar.activatePanel(panelId) }
@@ -178,9 +206,9 @@ Rectangle {
             }
         }
 
-        CastorDivider { Layout.fillWidth: true }
+        CastorDivider { Layout.fillWidth: true; soft: true }
 
-        // SidebarFooter: bottom-left aligned settings gear + circular-ripple theme toggle
+        // SidebarFooter: compact settings gear + circular-ripple theme toggle.
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(38 * Theme.uiScale)

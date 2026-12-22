@@ -7,7 +7,7 @@ import "ThemePalette.js" as Palette
 //   "dark"  — Vercel Dark  (compiled from resources/themes/vercel.css)
 //   "pure"  — Pure Acrylic (full-window translucent glass with 1px hairlines)
 QtObject {
-    property string skin: "light"
+    property string skin: "dark"
     property string terminalTheme: "dark" // "dark" | "follow"
     property real uiScale: 1.0
     property real terminalScale: 1.0
@@ -68,13 +68,13 @@ QtObject {
     readonly property int spaceXl: Math.round(24 * uiScale)
 
     // Scaled layout geometry tokens
-    readonly property int topBarHeight: Math.round(40 * uiScale)
+    readonly property int topBarHeight: Math.round(44 * uiScale)
     readonly property int tabBarHeight: topBarHeight
-    readonly property int activityBarHeight: Math.round(40 * uiScale)
+    readonly property int activityBarHeight: Math.round(36 * uiScale)
     readonly property int paneHeaderHeight: Math.round((pure ? 28 : 30) * uiScale)
     readonly property int rowHeight: Math.round(30 * uiScale)
-    readonly property int sidebarWidth: Math.round(256 * uiScale)
-    readonly property int rightSidebarWidth: Math.round(276 * uiScale)
+    readonly property int sidebarWidth: Math.round(252 * uiScale)
+    readonly property int rightSidebarWidth: Math.round(268 * uiScale)
 
     // Corner radii derived from compiled theme metrics (square-edged in pure acrylic terminal mode)
     readonly property int radiusSm: pure ? 0 : Palette.METRICS.radiusSm
@@ -123,6 +123,11 @@ QtObject {
     readonly property real springDampingBouncy: 0.26
     readonly property real springGentle: 2.8
     readonly property real springDampingGentle: 0.38
+    // M3 Expressive spatial spring tuning pairs
+    readonly property real springSpatialDefault: 3.4
+    readonly property real springDampingSpatialDefault: 0.42
+    readonly property real springSpatialFast: 5.2
+    readonly property real springDampingSpatialFast: 0.46
 
     // Elevation shadow metrics and dark-surface top specular highlight
     readonly property color shadowColor: pure
@@ -187,10 +192,10 @@ QtObject {
     readonly property color terminalTopBarBg: paneHeaderBg
     readonly property color terminalTabBarBg: pure
         ? "transparent"
-        : (terminalDark ? "#0D0D0D" : activePalette.background)
+        : (terminalDark ? "#0B0D10" : activePalette.background)
     readonly property color terminalSurfaceBg: pure
         ? Qt.rgba(0.038, 0.045, 0.062, 0.0)
-        : (terminalDark ? "#0D0D0D" : activePalette.background)
+        : (terminalDark ? "#0B0D10" : activePalette.background)
     readonly property color terminalTabActiveBg: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.07 : 0.10)
         : Qt.rgba(1, 1, 1, 0.10)
@@ -222,10 +227,11 @@ QtObject {
 
     // Typography Colors
     readonly property color textPrimary: pure ? "#F8FAFC" : activePalette.foreground
+    readonly property color textBody: pure ? "#E2E8F0" : (dark ? "#D6DAE2" : "#2E333C")
     readonly property color textSecondary: pure ? "#CBD5E1" : activePalette.mutedForeground
     readonly property color textMuted: pure
         ? "#94A3B8"
-        : (dark ? "#737373" : "#737373")
+        : (dark ? "#7C8494" : "#7A818E")
     readonly property color textReasoning: pure
         ? Qt.rgba(0.95, 0.96, 0.98, 0.56)
         : (dark ? Qt.rgba(1, 1, 1, 0.48) : Qt.rgba(0, 0, 0, 0.44))
@@ -243,29 +249,29 @@ QtObject {
         : activePalette.card
     readonly property color userBubbleBg: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.06 : 0.09)
-        : (dark ? "#1D2027" : "#F3F4F6")
+        : (dark ? "#1E2027" : "#F1F3F6")
     readonly property color userBubbleBorder: pure
         ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.08 : 0.12)
-        : (dark ? Qt.rgba(1, 1, 1, 0.09) : "#E5E7EB")
+        : (dark ? Qt.rgba(1, 1, 1, 0.08) : "#E2E5EB")
     readonly property color composerBg: pure
         ? Qt.rgba(0.02, 0.026, 0.038, 0.42 + pureDimDelta * 0.25)
-        : (dark ? "#16181E" : "#FFFFFF")
+        : (dark ? "#16181D" : "#FFFFFF")
     readonly property color composerBorder: pure
         ? Qt.rgba(0.76, 0.81, 0.89, pureInactive ? 0.10 : 0.15)
-        : (dark ? Qt.rgba(1, 1, 1, 0.11) : "#D4D7DD")
+        : (dark ? Qt.rgba(1, 1, 1, 0.12) : "#D5DAE2")
     readonly property color composerFocusBorder: pure
         ? Qt.rgba(0.82, 0.86, 0.94, 0.28)
-        : (dark ? Qt.rgba(68 / 255, 147 / 255, 248 / 255, 0.65) : Qt.rgba(9 / 255, 105 / 255, 218 / 255, 0.58))
+        : (dark ? Qt.rgba(174 / 255, 203 / 255, 250 / 255, 0.55) : Qt.rgba(26 / 255, 86 / 255, 219 / 255, 0.55))
     readonly property color codeCardBg: pure
         ? Qt.rgba(0.015, 0.022, 0.034, 0.38 + pureDimDelta * 0.25)
-        : (dark ? "#15171C" : "#F7F8FA")
+        : (dark ? "#14161B" : "#F5F6F9")
     readonly property color codeHeaderBg: pure
         ? Qt.rgba(1, 1, 1, pureInactive ? 0.045 : 0.07)
-        : (dark ? "#1B1E25" : "#EEF0F4")
+        : (dark ? "#1A1D24" : "#ECEFF4")
     readonly property color inlineCodeBg: pure
         ? Qt.rgba(1, 1, 1, 0.10)
-        : (dark ? "#22252D" : "#EFF1F4")
-    readonly property color codeText: pure ? "#F1F5F9" : (dark ? "#EDEDED" : "#171717")
+        : (dark ? "#22252D" : "#EEF0F4")
+    readonly property color codeText: pure ? "#F1F5F9" : (dark ? "#E4E7EE" : "#16181D")
 
     // Markdown Table, Diff & Semantic Callout Tokens
     readonly property color tableHeaderBg: pure
@@ -302,17 +308,22 @@ QtObject {
     readonly property color calloutWarningAccent: dark ? "#FBBF24" : "#D97706"
     readonly property color calloutDangerAccent: dark ? "#F87171" : "#DC2626"
 
-    // Primary Monochrome Accent & Strict Semantic Traffic-Light Status Tokens
-    readonly property color accent: pure ? "#FFFFFF" : activePalette.primary
+    // Primary Monochrome Accent, Material 3 Primary & Semantic Traffic-Light Status Tokens
+    readonly property color m3Primary: pure ? "#AECBFA" : activePalette.primary
+    readonly property color m3PrimarySoft: dark
+        ? Qt.rgba(174 / 255, 203 / 255, 250 / 255, 0.14)
+        : Qt.rgba(26 / 255, 86 / 255, 219 / 255, 0.10)
+    readonly property color m3PrimaryFg: dark ? "#0E1013" : "#FFFFFF"
+    readonly property color accent: pure ? "#FFFFFF" : (dark ? "#E4E7EE" : "#16181D")
     readonly property color accentHover: pure
         ? Qt.rgba(1, 1, 1, 0.88)
-        : (dark ? "#E4E4E7" : "#262626")
-    readonly property color accentSoft: dark ? Qt.rgba(1, 1, 1, 0.10) : activePalette.secondary
-    readonly property color accentForeground: pure ? "#000000" : activePalette.primaryForeground
-    readonly property color linkColor: dark ? "#4493F8" : "#0969DA"
+        : (dark ? "#D6DAE2" : "#2E333C")
+    readonly property color accentSoft: dark ? Qt.rgba(1, 1, 1, 0.09) : activePalette.secondary
+    readonly property color accentForeground: pure ? "#000000" : (dark ? "#0E1013" : "#FFFFFF")
+    readonly property color linkColor: m3Primary
     readonly property color accentSelection: dark
-        ? Qt.rgba(68 / 255, 147 / 255, 248 / 255, 0.30)
-        : Qt.rgba(9 / 255, 105 / 255, 218 / 255, 0.22)
+        ? Qt.rgba(174 / 255, 203 / 255, 250 / 255, 0.28)
+        : Qt.rgba(26 / 255, 86 / 255, 219 / 255, 0.20)
     readonly property color statusGreen: dark ? "#22C55E" : "#16A34A"
     readonly property color statusAmber: dark ? "#F59E0B" : "#D97706"
     readonly property color statusFailed: dark ? "#EF4444" : "#DC2626"
@@ -423,6 +434,10 @@ QtObject {
     }
 
     // Git Commit Graph Lane Palette
+    readonly property color gitLane0: "#F97316"
+    readonly property color gitLane1: "#38BDF8"
+    readonly property color gitLane2: "#A78BFA"
+    readonly property color gitLane3: "#34D399"
     readonly property color gitLaneMain: textPrimary
     readonly property color gitLaneBranch: statusGreen
     readonly property color gitLaneAlt: textSecondary

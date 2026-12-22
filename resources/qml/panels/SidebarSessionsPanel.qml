@@ -170,7 +170,7 @@ Item {
             ColumnLayout {
                 visible: panel.projectsExpanded
                 Layout.fillWidth: true
-                spacing: Math.round(8 * Theme.uiScale)
+                spacing: Math.round(4 * Theme.uiScale)
 
                 Repeater {
                     model: agentBridge.projects
@@ -208,16 +208,42 @@ Item {
                                 anchors.rightMargin: Math.round(6 * Theme.uiScale)
                                 spacing: Math.round(6 * Theme.uiScale)
 
-                                CastorIconButton {
+                                Rectangle {
                                     objectName: "btn_toggle_proj_" + projGroup.modelData.id
-                                    accessibleName: "Toggle Project " + projGroup.modelData.name
-                                    iconName: projGroup.isCollapsed ? "chevronRight" : "chevronDown"
-                                    iconSize: Math.round(10 * Theme.uiScale)
-                                    implicitWidth: Math.round(18 * Theme.uiScale)
-                                    implicitHeight: Math.round(18 * Theme.uiScale)
-                                    onClicked: {
-                                        agentBridge.selectProject(projGroup.modelData.id)
-                                        panel.toggleProjectCollapsed(projGroup.modelData.id)
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Toggle Project " + projGroup.modelData.name
+                                    Layout.preferredWidth: Math.round(18 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                                    radius: Theme.radiusSm
+                                    color: projToggleMa.containsMouse ? Theme.btnHover : "transparent"
+
+                                    VectorIcon {
+                                        anchors.centerIn: parent
+                                        width: Math.round(10 * Theme.uiScale)
+                                        height: Math.round(10 * Theme.uiScale)
+                                        name: "chevronRight"
+                                        color: Theme.textMuted
+                                        rotation: projGroup.isCollapsed ? 0 : 90
+
+                                        Behavior on rotation {
+                                            enabled: Theme.motionScale > 0
+                                            SpringAnimation {
+                                                spring: Theme.springSpatialFast
+                                                damping: Theme.springDampingSpatialFast
+                                                epsilon: 0.25
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: projToggleMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            agentBridge.selectProject(projGroup.modelData.id)
+                                            panel.toggleProjectCollapsed(projGroup.modelData.id)
+                                        }
                                     }
                                 }
 
@@ -373,10 +399,11 @@ Item {
                                                     rotation: wsWrap.wsExpanded ? 90 : 0
 
                                                     Behavior on rotation {
-                                                        NumberAnimation {
-                                                            duration: Math.round(Theme.motionFastMs * Theme.motionScale)
-                                                            easing.type: Easing.BezierSpline
-                                                            easing.bezierCurve: Theme.easeOutExpoCurve
+                                                        enabled: Theme.motionScale > 0
+                                                        SpringAnimation {
+                                                            spring: Theme.springSpatialFast
+                                                            damping: Theme.springDampingSpatialFast
+                                                            epsilon: 0.25
                                                         }
                                                     }
                                                 }

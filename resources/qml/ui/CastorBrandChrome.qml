@@ -1,52 +1,59 @@
 import QtQuick
-import QtQuick.Layouts
 import Castor 1.0
 
-// Pinned top-left brand mark + primary sidebar toggle cluster.
-// The logo and toggle keep constant geometry regardless of sidebar state so the
-// toggle never shifts horizontally when collapsing or expanding the sidebar.
-RowLayout {
+// Collapsed-only top-left expand trigger matching Google AI Studio's full-collapse rail.
+// Hidden completely while the left sidebar is open so the sidebar owns the full brand header.
+Item {
     id: chrome
     property bool collapsed: false
     property bool showTrailingDivider: false
     signal toggleRequested()
 
+    readonly property int btnSize: Math.round(28 * Theme.uiScale)
+    readonly property int dividerWidth: chrome.showTrailingDivider ? Math.round(9 * Theme.uiScale) : 0
+
     height: Theme.topBarHeight
-    spacing: Math.round(8 * Theme.uiScale)
+    implicitWidth: chrome.collapsed ? (btnSize + dividerWidth) : 0
+    width: implicitWidth
+    visible: chrome.collapsed || expandPresence.visible
 
-    Image {
-        objectName: "brand_logo_icon"
-        Layout.preferredWidth: Math.round(20 * Theme.uiScale)
-        Layout.preferredHeight: Math.round(20 * Theme.uiScale)
-        source: "qrc:/icons/castor.png"
-        sourceSize.width: 64
-        sourceSize.height: 64
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
-        Accessible.role: Accessible.Graphic
-        Accessible.name: "Castor Logo"
-    }
+    CastorPresence {
+        id: expandPresence
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left
+        width: chrome.btnSize + chrome.dividerWidth
+        height: chrome.btnSize
+        shown: chrome.collapsed
+        origin: Item.Left
+        enterScale: 0.90
+        enterOffsetY: 0
+        enterDurationMs: Theme.motionFastMs
+        exitDurationMs: Theme.motionInstantMs
 
-    CastorIconButton {
-        objectName: chrome.collapsed ? "btn_expand_sidebar" : "btn_collapse_sidebar"
-        accessibleName: chrome.collapsed ? "Expand Sidebar" : "Collapse Sidebar"
-        tooltipText: chrome.collapsed ? "展开侧栏" : "收起侧栏"
-        tooltipShortcut: "Ctrl+B"
-        iconName: "panelLeft"
-        iconSize: Math.round(15 * Theme.uiScale)
-        implicitWidth: Math.round(28 * Theme.uiScale)
-        implicitHeight: Math.round(28 * Theme.uiScale)
-        active: !chrome.collapsed
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: chrome.toggleRequested()
-    }
+        Row {
+            anchors.fill: parent
+            spacing: Math.round(4 * Theme.uiScale)
 
-    CastorDivider {
-        vertical: true
-        soft: true
-        visible: chrome.showTrailingDivider
-        Layout.preferredHeight: Math.round(16 * Theme.uiScale)
-        Layout.alignment: Qt.AlignVCenter
+            CastorIconButton {
+                objectName: "btn_expand_sidebar"
+                accessibleName: "Expand Sidebar"
+                tooltipText: "展开侧栏"
+                tooltipShortcut: "Ctrl+B"
+                iconName: "menu"
+                iconSize: Math.round(17 * Theme.uiScale)
+                implicitWidth: chrome.btnSize
+                implicitHeight: chrome.btnSize
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: chrome.toggleRequested()
+            }
+
+            CastorDivider {
+                vertical: true
+                soft: true
+                visible: chrome.showTrailingDivider
+                height: Math.round(16 * Theme.uiScale)
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
     }
 }

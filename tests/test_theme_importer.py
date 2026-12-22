@@ -47,10 +47,14 @@ class TestThemeImporter(unittest.TestCase):
     def test_vercel_theme_compiles_and_matches_checked_in_outputs(self) -> None:
         css_path = REPO_ROOT / "resources" / "themes" / "vercel.css"
         theme = importer.parse_theme_css(css_path.read_text(encoding="utf-8"), name="vercel")
-        self.assertEqual(theme["light"]["background"], "#FCFCFC")
-        self.assertEqual(theme["light"]["foreground"], "#000000")
-        self.assertEqual(theme["dark"]["background"], "#000000")
-        self.assertEqual(theme["dark"]["foreground"], "#FFFFFF")
+        self.assertEqual(theme["light"]["background"], "#FFFFFF")
+        self.assertEqual(theme["light"]["foreground"], "#16181D")
+        self.assertEqual(theme["light"]["sidebar"], "#F7F8FA")
+        self.assertEqual(theme["light"]["border"], "#E2E5EB")
+        self.assertEqual(theme["dark"]["background"], "#0E1013")
+        self.assertEqual(theme["dark"]["foreground"], "#E4E7EE")
+        self.assertEqual(theme["dark"]["sidebar"], "#141518")
+        self.assertEqual(theme["dark"]["border"], "#242730")
         self.assertEqual(theme["metrics"]["radiusLg"], 8)
         self.assertEqual(theme["metrics"]["fontSans"], "Geist")
         self.assertEqual(theme["metrics"]["fontMono"], "Geist Mono")
