@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
 
-// Syntax-highlighted code card with tinted header strip, wrap toggle, copy feedback, and height cap.
+// Syntax-highlighted flat code card with quiet 30px header, shell run trigger, wrap toggle, and copy feedback.
 Rectangle {
     id: codeCard
     property var block: null
@@ -14,12 +14,33 @@ Rectangle {
     property bool copied: false
     property bool wrapLines: false
     property bool expanded: false
+    signal runInTerminalRequested(string commandText)
+
     readonly property font codeFont: layoutStore.codeEditorFont(codeCard.sf(Theme.fontCode))
     readonly property int maxCollapsedH: Math.round(440 * Theme.uiScale)
     readonly property int padH: Math.round(14 * Theme.uiScale)
     readonly property int padV: Math.round(12 * Theme.uiScale)
     readonly property int naturalContentH: Math.max(Math.round(28 * Theme.uiScale), codeText.implicitHeight + padV * 2)
     readonly property bool isOverflowing: naturalContentH > maxCollapsedH
+    readonly property string rawLanguage: ((codeCard.block && codeCard.block.language) || "text").trim()
+    readonly property bool isShellLang: {
+        const lower = rawLanguage.toLowerCase()
+        return lower === "bash" || lower === "sh" || lower === "shell" || lower === "zsh"
+            || lower === "pwsh" || lower === "powershell" || lower === "cmd"
+            || lower === "console" || lower === "terminal"
+    }
+
+    function extractRunnableCommand(raw) {
+        const text = String(raw || "")
+        const lines = text.split("\n")
+        for (let i = 0; i < lines.length; ++i) {
+            const trimmed = lines[i].trim()
+            if (trimmed.length > 0 && !trimmed.startsWith("#")) {
+                return trimmed
+            }
+        }
+        return text.trim()
+    }
 
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
@@ -28,8 +49,7 @@ Rectangle {
     implicitHeight: codeCol.implicitHeight
     radius: Theme.radiusCard
     color: Theme.codeCardBg
-    border.width: 1
-    border.color: Theme.border
+    border.width: 0
     clip: true
 
     Timer {
@@ -45,25 +65,79 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(34 * Theme.uiScale)
-            color: Theme.codeHeaderBg
+            Layout.preferredHeight: Math.round(30 * Theme.uiScale)
+            color: "transparent"
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: codeCard.padH
-                anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                anchors.rightMargin: Math.round(8 * Theme.uiScale)
                 spacing: Math.round(6 * Theme.uiScale)
 
                 Text {
-                    text: (codeCard.block && codeCard.block.language) || "text"
+                    text: codeCard.rawLanguage
                     font.family: Theme.codeFont
                     font.pixelSize: codeCard.sf(Theme.fontXs)
                     font.weight: Font.Medium
-                    color: Theme.textSecondary
+                    color: Theme.textMuted
                     renderType: Text.NativeRendering
                 }
 
                 Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    id: runInTermBtn
+                    visible: codeCard.isShellLang
+                    objectName: "btn_run_code_in_terminal"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Run in Terminal"
+                    implicitWidth: runInTermRow.implicitWidth + Math.round(12 * Theme.uiScale)
+                    implicitHeight: Math.round(22 * Theme.uiScale)
+                    radius: Theme.radiusSm
+                    color: runInTermMa.containsMouse ? Theme.btnHover : "transparent"
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    RowLayout {
+                        id: runInTermRow
+                        anchors.centerIn: parent
+                        spacing: Math.round(4 * Theme.uiScale)
+
+                        VectorIcon {
+                            Layout.preferredWidth: Math.round(12 * Theme.uiScale)
+                            Layout.preferredHeight: Math.round(12 * Theme.uiScale)
+                            name: "terminal"
+                            color: Theme.linkColor
+                        }
+
+                        Text {
+                            text: "在终端运行"
+                            font.family: Theme.uiFont
+                            font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
+                            font.weight: Font.Medium
+                            color: Theme.linkColor
+                            renderType: Text.NativeRendering
+                        }
+                    }
+
+                    CastorTooltip {
+                        visible: runInTermMa.containsMouse && !runInTermMa.pressed
+                        text: "发送到终端运行"
+                    }
+
+                    MouseArea {
+                        id: runInTermMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const cmd = codeCard.extractRunnableCommand((codeCard.block && codeCard.block.rawCode) || "")
+                            if (cmd.length > 0) {
+                                codeCard.runInTerminalRequested(cmd)
+                            }
+                        }
+                    }
+                }
 
                 Rectangle {
                     id: wrapToggleBtn
@@ -86,7 +160,7 @@ Rectangle {
                         font.family: Theme.uiFont
                         font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
                         font.weight: codeCard.wrapLines ? Font.Medium : Font.Normal
-                        color: codeCard.wrapLines ? Theme.textPrimary : Theme.textSecondary
+                        color: codeCard.wrapLines ? Theme.textPrimary : Theme.textMuted
                         renderType: Text.NativeRendering
                     }
 
@@ -104,27 +178,59 @@ Rectangle {
                     }
                 }
 
-                CastorIconButton {
+                Rectangle {
+                    id: copyCodeBtn
                     objectName: "btn_copy_code"
-                    accessibleName: "Copy Code"
-                    tooltipText: codeCard.copied ? "已复制" : "复制代码"
-                    iconName: codeCard.copied ? "check" : "copy"
-                    iconSize: Math.round(12 * Theme.uiScale)
-                    implicitWidth: Math.round(22 * Theme.uiScale)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Copy Code"
+                    implicitWidth: copyCodeRow.implicitWidth + Math.round(10 * Theme.uiScale)
                     implicitHeight: Math.round(22 * Theme.uiScale)
-                    onClicked: {
-                        agentBridge.copyToClipboard((codeCard.block && codeCard.block.rawCode) || "")
-                        codeCard.copied = true
-                        resetTimer.restart()
+                    radius: Theme.radiusSm
+                    color: copyCodeMa.containsMouse ? Theme.btnHover : "transparent"
+
+                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                    RowLayout {
+                        id: copyCodeRow
+                        anchors.centerIn: parent
+                        spacing: Math.round(4 * Theme.uiScale)
+
+                        VectorIcon {
+                            Layout.preferredWidth: Math.round(12 * Theme.uiScale)
+                            Layout.preferredHeight: Math.round(12 * Theme.uiScale)
+                            name: codeCard.copied ? "check" : "copy"
+                            color: codeCard.copied ? Theme.statusGreen : Theme.textMuted
+                        }
+
+                        Text {
+                            text: codeCard.copied ? "已复制" : "复制"
+                            font.family: Theme.uiFont
+                            font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
+                            color: codeCard.copied ? Theme.statusGreen : Theme.textMuted
+                            renderType: Text.NativeRendering
+                        }
+                    }
+
+                    MouseArea {
+                        id: copyCodeMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            agentBridge.copyToClipboard((codeCard.block && codeCard.block.rawCode) || "")
+                            codeCard.copied = true
+                            resetTimer.restart()
+                        }
                     }
                 }
             }
 
-            CastorDivider {
+            Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                soft: true
+                height: 1
+                color: Theme.borderSoft
             }
         }
 
@@ -218,13 +324,14 @@ Rectangle {
             visible: codeCard.isOverflowing
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(26 * Theme.uiScale)
-            color: Theme.codeHeaderBg
+            color: "transparent"
 
-            CastorDivider {
+            Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                soft: true
+                height: 1
+                color: Theme.borderSoft
             }
 
             Rectangle {

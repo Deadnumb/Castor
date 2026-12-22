@@ -11,13 +11,14 @@ Item {
     id: transcriptView
 
     property int sidePad: Math.round(24 * Theme.uiScale)
-    property int maxMeasure: Math.round(736 * Theme.uiScale)
+    property int maxMeasure: Math.round(740 * Theme.uiScale)
     property alias stickToBottom: msgList.stickToBottom
     readonly property bool hasSelection: Boolean(selectionArea.hasSelection)
 
     signal paneActivated()
     signal contextMenuRequested(var anchorItem, real localX, real localY, string msgText)
     signal typeAheadRequested(string text)
+    signal runInTerminalRequested(string commandText)
 
     function scrollToBottom() {
         msgList.scrollToBottom()
@@ -68,9 +69,9 @@ Item {
             anchors.fill: parent
             clip: true
             interactive: false
-            topMargin: Math.round(16 * Theme.uiScale)
-            bottomMargin: Math.round(16 * Theme.uiScale)
-            spacing: Math.round(22 * Theme.uiScale)
+            topMargin: Math.round(12 * Theme.uiScale)
+            bottomMargin: Math.round(24 * Theme.uiScale)
+            spacing: Math.round(26 * Theme.uiScale)
             boundsBehavior: Flickable.StopAtBounds
             model: agentBridge.messageModel
 
@@ -223,6 +224,7 @@ Item {
             width: msgList.width
             sidePad: transcriptView.sidePad
             maxMeasure: transcriptView.maxMeasure
+            onRunInTerminalRequested: function(cmd) { transcriptView.runInTerminalRequested(cmd) }
         }
     }
     }
@@ -235,32 +237,48 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round(10 * Theme.uiScale)
-        width: Math.round(32 * Theme.uiScale)
-        height: Math.round(32 * Theme.uiScale)
-        radius: width / 2
+        implicitWidth: jumpRow.implicitWidth + Math.round(20 * Theme.uiScale)
+        height: Math.round(30 * Theme.uiScale)
+        radius: Theme.radiusControl
         color: jumpMa.containsMouse ? Theme.btnHover : Theme.composerBg
         border.width: 1
         border.color: jumpMa.containsMouse ? Theme.borderStrong : Theme.composerBorder
         opacity: msgList.showJumpToBottom ? 1.0 : 0.0
         visible: opacity > 0.01
-        scale: jumpMa.pressed ? 0.92 : (msgList.showJumpToBottom ? 1.0 : 0.88)
+        scale: jumpMa.pressed ? 0.94 : (msgList.showJumpToBottom ? 1.0 : 0.92)
 
-        Behavior on opacity { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Math.round((msgList.showJumpToBottom ? Theme.motionFastMs : Theme.motionInstantMs) * Theme.motionScale)
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on scale { NumberAnimation { duration: Math.round(Theme.motionFastMs * Theme.motionScale); easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
         Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
-        VectorIcon {
+        Row {
+            id: jumpRow
             anchors.centerIn: parent
-            width: Math.round(14 * Theme.uiScale)
-            height: Math.round(14 * Theme.uiScale)
-            name: "arrowUp"
-            rotation: 180
-            color: Theme.textPrimary
-        }
+            spacing: Math.round(5 * Theme.uiScale)
 
-        CastorTooltip {
-            visible: jumpMa.containsMouse && !jumpMa.pressed
-            text: "回到底部"
+            VectorIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.round(12 * Theme.uiScale)
+                height: Math.round(12 * Theme.uiScale)
+                name: "arrowUp"
+                rotation: 180
+                color: Theme.textPrimary
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "回到底部"
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontXs
+                font.weight: Font.Medium
+                color: Theme.textPrimary
+                renderType: Text.NativeRendering
+            }
         }
 
         MouseArea {

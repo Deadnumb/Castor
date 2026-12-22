@@ -4,8 +4,8 @@ import Castor 1.0
 import "../ui"
 import "MarkdownTableLayout.js" as TableLayout
 
-// Bordered rounded GFM table with tinted bold headers, row hover highlight, and selectable cells.
-Rectangle {
+// Frameless editorial GFM table with horizontal row hairlines only and selectable cells.
+Item {
     id: tableCard
     objectName: "markdown_table_card"
 
@@ -53,11 +53,7 @@ Rectangle {
         return TextEdit.AlignLeft
     }
 
-    implicitHeight: tableFlick.implicitHeight + 2
-    radius: Theme.radiusCard
-    color: Theme.codeCardBg
-    border.width: 1
-    border.color: Theme.tableBorder
+    implicitHeight: tableFlick.implicitHeight
     clip: true
 
     readonly property var headers: (block && block.headers) || []
@@ -65,11 +61,11 @@ Rectangle {
     readonly property var alignments: (block && block.alignments) || []
     readonly property var colUnits: TableLayout.computeTableCharUnits(headers, rows)
     readonly property int colCount: Math.max(headers.length, colUnits.length, 1)
-    readonly property int innerAvailableW: Math.max(120, width - 2)
+    readonly property int innerAvailableW: Math.max(120, width)
     readonly property var colWidths: TableLayout.scaleTableColumns(colUnits, innerAvailableW, sf(Theme.fontSm), Theme.uiScale)
     readonly property int totalTableW: TableLayout.sumWidths(colWidths, innerAvailableW)
     readonly property int cellPadH: Math.round(12 * Theme.uiScale)
-    readonly property int cellPadV: Math.round(8 * Theme.uiScale)
+    readonly property int cellPadV: Math.round(9 * Theme.uiScale)
     readonly property int minRowH: Math.round(34 * Theme.uiScale)
 
     function colWidthAt(idx) {
@@ -81,7 +77,6 @@ Rectangle {
         id: tableFlick
         readonly property bool canScrollH: contentWidth > width + 1
         anchors.fill: parent
-        anchors.margins: 1
         implicitHeight: tableInnerCol.implicitHeight
         contentWidth: Math.max(width, tableInnerCol.width)
         contentHeight: height
@@ -120,11 +115,10 @@ Rectangle {
             width: tableCard.totalTableW
             spacing: 0
 
-            Rectangle {
+            Item {
                 visible: tableCard.headers.length > 0
                 width: tableInnerCol.width
                 height: headerCellsRow.implicitHeight + (tableCard.rows.length > 0 ? 1 : 0)
-                color: Theme.tableHeaderBg
 
                 Row {
                     id: headerCellsRow
@@ -134,15 +128,16 @@ Rectangle {
                         delegate: Item {
                             required property var modelData
                             required property int index
+                            readonly property int leftPad: index === 0 ? 0 : tableCard.cellPadH
                             width: tableCard.colWidthAt(index)
                             height: Math.max(tableCard.minRowH, hdrCellText.implicitHeight + tableCard.cellPadV * 2)
 
                             TextEdit {
                                 id: hdrCellText
                                 readonly property string rawHtml: String(modelData || "")
-                                x: tableCard.cellPadH
+                                x: parent.leftPad
                                 y: tableCard.cellPadV
-                                width: Math.max(20, parent.width - tableCard.cellPadH * 2)
+                                width: Math.max(20, parent.width - parent.leftPad - tableCard.cellPadH)
                                 readOnly: true
                                 selectByMouse: true
                                 activeFocusOnPress: false
@@ -153,8 +148,8 @@ Rectangle {
                                 text: rawHtml
                                 font.family: Theme.uiFont
                                 font.pixelSize: tableCard.sf(Theme.fontSm)
-                                font.weight: Font.Bold
-                                color: Theme.textPrimary
+                                font.weight: Font.DemiBold
+                                color: Theme.textSecondary
                                 selectionColor: Theme.accentSelection
                                 selectedTextColor: Theme.textPrimary
                                 renderType: Text.NativeRendering
@@ -175,11 +170,13 @@ Rectangle {
                     }
                 }
 
-                CastorDivider {
+                Rectangle {
                     visible: tableCard.rows.length > 0
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
+                    height: 1
+                    color: Theme.tableBorder
                 }
             }
 
@@ -192,9 +189,7 @@ Rectangle {
                     readonly property bool isLastRow: index === tableCard.rows.length - 1
                     width: tableInnerCol.width
                     height: bodyCellsRow.implicitHeight + (isLastRow ? 0 : 1)
-                    color: rowHover.hovered
-                        ? Theme.tableRowHoverBg
-                        : ((index % 2 === 0) ? Theme.tableRowBg : Theme.tableRowAltBg)
+                    color: rowHover.hovered ? Theme.tableRowHoverBg : "transparent"
 
                     Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
@@ -208,15 +203,16 @@ Rectangle {
                             delegate: Item {
                                 required property var modelData
                                 required property int index
+                                readonly property int leftPad: index === 0 ? 0 : tableCard.cellPadH
                                 width: tableCard.colWidthAt(index)
                                 height: Math.max(tableCard.minRowH, bodyCellText.implicitHeight + tableCard.cellPadV * 2)
 
                                 TextEdit {
                                     id: bodyCellText
                                     readonly property string rawHtml: String(modelData || "")
-                                    x: tableCard.cellPadH
+                                    x: parent.leftPad
                                     y: tableCard.cellPadV
-                                    width: Math.max(20, parent.width - tableCard.cellPadH * 2)
+                                    width: Math.max(20, parent.width - parent.leftPad - tableCard.cellPadH)
                                     readOnly: true
                                     selectByMouse: true
                                     activeFocusOnPress: false
@@ -249,12 +245,13 @@ Rectangle {
                         }
                     }
 
-                    CastorDivider {
+                    Rectangle {
                         visible: !bodyRowBox.isLastRow
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        soft: true
+                        height: 1
+                        color: Theme.borderSoft
                     }
                 }
             }

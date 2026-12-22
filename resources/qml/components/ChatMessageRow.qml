@@ -4,8 +4,8 @@ import Castor 1.0
 import "../ui"
 
 // Single chat transcript row bound directly to ChatMessageModel roles.
-// User prompts render as right-aligned shrink-to-fit bubbles (max 80% measure);
-// assistant turns stay flush over canvas with frozen committed Markdown blocks.
+// User prompts render as left-aligned borderless pills (max 86% measure);
+// assistant turns open with a quiet model meta header and bare steps over canvas.
 Item {
     id: rowRoot
     required property int index
@@ -24,8 +24,13 @@ Item {
     required property bool streaming
 
     property int sidePad: Math.round(24 * Theme.uiScale)
-    property int maxMeasure: Math.round(736 * Theme.uiScale)
+    property int maxMeasure: Math.round(740 * Theme.uiScale)
+    signal runInTerminalRequested(string commandText)
 
+    readonly property var vendorInfo: Theme.vendorMeta(agentBridge.activeProvider)
+    readonly property string modelLabel: (agentBridge.activeModelDisplayName && agentBridge.activeModelDisplayName.length > 0)
+        ? agentBridge.activeModelDisplayName
+        : String(agentBridge.activeModel || "")
     readonly property double msgSeq: Number(messageSeq || 0)
     readonly property bool isUser: role === "user"
     readonly property string rawText: text || ""
@@ -39,9 +44,9 @@ Item {
         ? Math.round(14 * Theme.uiScale)
         : sidePad
     readonly property int maxUserBubbleW: Math.max(Math.min(msgCol.width, Math.round(140 * Theme.uiScale)),
-                                                   Math.round(msgCol.width * 0.80))
-    readonly property int userPadH: Math.round(15 * Theme.uiScale)
-    readonly property int userPadV: Math.round(11 * Theme.uiScale)
+                                                   Math.round(msgCol.width * 0.86))
+    readonly property int userPadH: Math.round(16 * Theme.uiScale)
+    readonly property int userPadV: Math.round(10 * Theme.uiScale)
     readonly property int maxUserTextW: Math.max(60, maxUserBubbleW - userPadH * 2)
     readonly property int collapsedUserTextH: Math.round(Theme.chatFontSize * 1.48 * 8)
     readonly property bool isLongUserPrompt: isUser && (rawText.length > 600 || rawText.split("\n").length > 8)
@@ -86,7 +91,61 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Math.round(8 * Theme.uiScale)
 
-        // Quiet collapsible reasoning disclosure (shimmer while active; hidden once finished if no real reasoning exists)
+        // Quiet Google AI Studio assistant meta header line (ProviderIcon + Model · duration + live dot)
+        RowLayout {
+            visible: !rowRoot.isUser
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: msgCol.width
+            spacing: Math.round(6 * Theme.uiScale)
+
+            VectorIcon {
+                Layout.preferredWidth: Math.round(13 * Theme.uiScale)
+                Layout.preferredHeight: Math.round(13 * Theme.uiScale)
+                name: rowRoot.vendorInfo.icon
+                color: rowRoot.vendorInfo.color
+            }
+
+            Text {
+                text: rowRoot.modelLabel
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontXs
+                font.weight: Font.Medium
+                color: Theme.textPrimary
+                elide: Text.ElideRight
+                renderType: Text.NativeRendering
+            }
+
+            Text {
+                visible: Boolean(rowRoot.traceDuration && rowRoot.traceDuration.length > 0)
+                text: "· " + (rowRoot.traceDuration || "")
+                font.family: Theme.monoFont
+                font.pixelSize: Math.max(10, Theme.fontXs - 1)
+                color: Theme.textMuted
+                renderType: Text.NativeRendering
+            }
+
+            Rectangle {
+                id: streamingPulseDot
+                visible: rowRoot.streaming
+                readonly property int dotSz: Math.max(5, Math.round(6 * Theme.uiScale))
+                Layout.preferredWidth: dotSz
+                Layout.preferredHeight: dotSz
+                radius: dotSz / 2
+                color: Theme.statusGreen
+
+                SequentialAnimation on opacity {
+                    running: rowRoot.visible && rowRoot.streaming && !castorHeadlessCheck && Theme.motionScale > 0
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 1.0; to: 0.35; duration: Math.round(Theme.motionShimmerMs * 0.45); easing.type: Easing.InOutSine }
+                    NumberAnimation { from: 0.35; to: 1.0; duration: Math.round(Theme.motionShimmerMs * 0.45); easing.type: Easing.InOutSine }
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+        }
+
+        // Quiet collapsible reasoning disclosure (shimmer while active; bare directly on canvas)
         ColumnLayout {
             visible: !rowRoot.isUser && (rowRoot.hasRealReasoning || rowRoot.streaming)
             Layout.fillWidth: true
@@ -140,11 +199,11 @@ Item {
 
                     VectorIcon {
                         visible: rowRoot.hasRealReasoning
-                        Layout.preferredWidth: Math.round(11 * Theme.uiScale)
-                        Layout.preferredHeight: Math.round(11 * Theme.uiScale)
-                        name: "chevronRight"
+                        Layout.preferredWidth: Math.round(12 * Theme.uiScale)
+                        Layout.preferredHeight: Math.round(12 * Theme.uiScale)
+                        name: "chevronDown"
                         color: Theme.textMuted
-                        rotation: rowRoot.traceExpanded ? 90 : 0
+                        rotation: rowRoot.traceExpanded ? 180 : 0
                         Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
                     }
                 }
@@ -159,33 +218,47 @@ Item {
                 }
             }
 
-            TextEdit {
-                id: reasoningEdit
+            Item {
                 visible: rowRoot.traceExpanded && rowRoot.hasRealReasoning
                 Layout.fillWidth: true
-                Layout.leftMargin: Math.round(24 * Theme.uiScale)
-                Layout.rightMargin: Math.round(8 * Theme.uiScale)
                 Layout.bottomMargin: Math.round(4 * Theme.uiScale)
-                readOnly: true
-                selectByMouse: true
-                activeFocusOnPress: false
-                persistentSelection: true
-                wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
-                text: rowRoot.reasoningText || ""
-                font.family: Theme.uiFont
-                font.pixelSize: Theme.fontXs
-                color: Theme.textReasoning
-                selectionColor: Theme.accentSelection
-                selectedTextColor: Theme.textPrimary
-                renderType: Text.NativeRendering
+                implicitHeight: reasoningEdit.implicitHeight
 
-                TranscriptUnit.messageSeq: (rowRoot.traceExpanded && rowRoot.hasRealReasoning) ? rowRoot.msgSeq : 0
-                TranscriptUnit.unitId: 100
-                TranscriptUnit.sub: 0
-                TranscriptUnit.role: TranscriptUnit.Text
-                TranscriptUnit.pieceKind: TranscriptUnit.Prose
-                TranscriptUnit.exportText: rowRoot.reasoningText || ""
-                TranscriptUnit.textItem: reasoningEdit
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 2
+                    color: Theme.borderSoft
+                }
+
+                TextEdit {
+                    id: reasoningEdit
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(8 * Theme.uiScale)
+                    readOnly: true
+                    selectByMouse: true
+                    activeFocusOnPress: false
+                    persistentSelection: true
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
+                    text: rowRoot.reasoningText || ""
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.fontXs
+                    color: Theme.textReasoning
+                    selectionColor: Theme.accentSelection
+                    selectedTextColor: Theme.textPrimary
+                    renderType: Text.NativeRendering
+
+                    TranscriptUnit.messageSeq: (rowRoot.traceExpanded && rowRoot.hasRealReasoning) ? rowRoot.msgSeq : 0
+                    TranscriptUnit.unitId: 100
+                    TranscriptUnit.sub: 0
+                    TranscriptUnit.role: TranscriptUnit.Text
+                    TranscriptUnit.pieceKind: TranscriptUnit.Prose
+                    TranscriptUnit.exportText: rowRoot.reasoningText || ""
+                    TranscriptUnit.textItem: reasoningEdit
+                }
             }
         }
 
@@ -289,15 +362,15 @@ Item {
             toolCalls: rowRoot.toolCalls
         }
 
-        // Right-aligned shrink-to-fit user bubble (max 80% width, fold long prompts, hover copy)
+        // Left-aligned borderless user bubble (max 86% measure, fold long prompts, hover copy)
         ColumnLayout {
             visible: rowRoot.isUser
-            Layout.alignment: Qt.AlignRight
+            Layout.alignment: Qt.AlignLeft
             spacing: Math.round(4 * Theme.uiScale)
 
             Rectangle {
                 id: userBubble
-                Layout.alignment: Qt.AlignRight
+                Layout.alignment: Qt.AlignLeft
                 readonly property int fittedTextW: Math.min(rowRoot.maxUserTextW, Math.ceil(userWidthProbe.implicitWidth) + 2)
                 readonly property bool isFolded: rowRoot.isLongUserPrompt && !rowRoot.userPromptExpanded
                 readonly property int textDisplayH: isFolded
@@ -307,8 +380,7 @@ Item {
                 implicitHeight: textDisplayH + rowRoot.userPadV * 2 + (rowRoot.isLongUserPrompt ? Math.round(24 * Theme.uiScale) : 0)
                 radius: Theme.radiusComposer
                 color: Theme.userBubbleBg
-                border.width: 1
-                border.color: Theme.userBubbleBorder
+                border.width: 0
                 clip: true
 
                 Item {
@@ -388,7 +460,7 @@ Item {
             }
 
             RowLayout {
-                Layout.alignment: Qt.AlignRight
+                Layout.alignment: Qt.AlignLeft
                 spacing: Math.round(4 * Theme.uiScale)
                 opacity: (userRowHover.hovered || userCopyBtn.hoveredOrCopied) ? 1.0 : 0.0
                 Behavior on opacity { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
@@ -433,6 +505,7 @@ Item {
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: msgCol.width
                     Layout.preferredHeight: implicitHeight
+                    onRunInTerminalRequested: function(cmd) { rowRoot.runInTerminalRequested(cmd) }
                 }
             }
         }
@@ -458,6 +531,7 @@ Item {
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: msgCol.width
                     Layout.preferredHeight: implicitHeight
+                    onRunInTerminalRequested: function(cmd) { rowRoot.runInTerminalRequested(cmd) }
                 }
             }
         }
