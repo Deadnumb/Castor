@@ -25,10 +25,12 @@ Window {
     property var groupRegistry: ({})
     property var livePanes: ({})
     property var livePaneWs: ({})
-    property var splitterRegistry: ({})
-    property var liveSplitHandles: ({})
     property bool syncScheduled: false
     property bool settingsOpen: false
+    property string _pendingTerminalTabId: ""
+    property string _pendingTerminalCommand: ""
+    property string _pendingAgentTabId: ""
+    property string _pendingAgentPrompt: ""
 
     // New-session Agent picker target metadata
     property string agentPickerProjectId: ""
@@ -49,13 +51,11 @@ Window {
     property string panelDragTargetSide: ""
     property alias overlayRoot: windowRoot
 
-    // Dynamic top-bar insets so top-edge TabGroupViews yield smoothly to pinned corner chrome
-    readonly property int topLeftTabInset: Math.max(
-        0, Math.round(leftPinnedCluster.x + leftPinnedCluster.width + Math.round(6 * Theme.uiScale) - sidebar.width)
-    )
-    readonly property int topRightTabInset: Math.max(
-        0, Math.round(windowCaptions.width + Math.round(4 * Theme.uiScale) - rightSidebar.width)
-    )
+    // Dynamic top-bar insets aligned with full-collapse left sidebar and right window captions
+    readonly property int topLeftTabInset: layoutStore.sidebarCollapsed ? Math.round(42 * Theme.uiScale) : 0
+    readonly property int topRightTabInset: !layoutStore.rightSidebarOpen
+                                            ? (windowCaptions.width + Math.round(6 * Theme.uiScale))
+                                            : 0
 
     // ZenMode restore snapshot & modal frosted-glass / unsaved-close guards
     property bool zenMode: false
@@ -285,6 +285,52 @@ Window {
         }
     }
 
+    function _findPreferredTabByKind(kind) {
+        const activeId = layoutStore.activeTabId
+        if (activeId && activeId.length > 0 && layoutStore.tabInfo(activeId).kind === kind) return activeId
+        const tabs = layoutStore.allTabs || []
+        let fallback = ""
+        for (let i = 0; i < tabs.length; ++i) {
+            const m = tabs[i]
+            if (!m || m.kind !== kind) continue
+            if (layoutStore.groupIdForTab(m.id) === layoutStore.activeGroupId) return m.id
+            if (fallback.length === 0) fallback = m.id
+        }
+        return fallback
+    }
+    function _dispatchPendingBridgeActions() {
+        const tp = (_pendingTerminalCommand.length > 0) ? livePanes[_pendingTerminalTabId] : null
+        if (tp) {
+            const cmd = _pendingTerminalCommand; _pendingTerminalCommand = ""; _pendingTerminalTabId = ""
+            if (typeof tp.executeCommandText === "function") tp.executeCommandText(cmd)
+            else if (typeof tp.sendText === "function") tp.sendText(cmd + "\r")
+        }
+        const cp = (_pendingAgentPrompt.length > 0) ? livePanes[_pendingAgentTabId] : null
+        if (cp) {
+            const prompt = _pendingAgentPrompt; _pendingAgentPrompt = ""; _pendingAgentTabId = ""
+            if (typeof cp.submitPromptText === "function") cp.submitPromptText(prompt)
+            else agentBridge.sendUserMessage(prompt)
+        }
+    }
+    function runCommandInTerminal(commandText) {
+        const cmd = String(commandText || "").trim(); if (cmd.length === 0) return
+        let tid = _findPreferredTabByKind("terminal")
+        if (tid.length === 0) tid = layoutStore.splitGroupNewTab(layoutStore.activeGroupId, "horizontal", "terminal", agentBridge.workspacePath)
+        if (!tid || tid.length === 0) return
+        const gid = layoutStore.groupIdForTab(tid); if (gid && gid.length > 0) layoutStore.activateTab(gid, tid)
+        _pendingTerminalTabId = tid; _pendingTerminalCommand = cmd
+        if (livePanes[tid]) _dispatchPendingBridgeActions(); else schedulePaneSync()
+    }
+    function sendTerminalErrorToAgent(errorText) {
+        const text = String(errorText || "").trim(); if (text.length === 0) return
+        let tid = _findPreferredTabByKind("chat")
+        if (tid.length === 0) { confirmWorkspaceLaunch("", layoutStore.activeGroupId, agentBridge.activeProvider || "codex", "", "", "", "chat", ""); tid = _findPreferredTabByKind("chat") }
+        if (!tid || tid.length === 0) { agentBridge.sendUserMessage(text); return }
+        const gid = layoutStore.groupIdForTab(tid); if (gid && gid.length > 0) layoutStore.activateTab(gid, tid)
+        _pendingAgentTabId = tid; _pendingAgentPrompt = text
+        if (livePanes[tid]) _dispatchPendingBridgeActions(); else schedulePaneSync()
+    }
+
     function openOrFocusSession(sessionId, title) { layoutStore.ensureSessionTab(sessionId, title, agentBridge.workspacePath, layoutStore.activeGroupId) }
     function openFileFromSidebar(title, filePath, preview) { layoutStore.openFileTab(filePath, title, layoutStore.activeGroupId, preview, agentBridge.workspacePath) }
     function openGitGraphTab() { layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId) }
@@ -307,17 +353,8 @@ Window {
         }
         schedulePaneSync()
     }
-    function registerSplitter(splitId, splitBox, nodeItem) {
-        splitterRegistry[splitId] = { box: splitBox, node: nodeItem }
-        syncSplitHandles()
-    }
-    function unregisterSplitter(splitId, splitBox) {
-        if (splitterRegistry[splitId] && splitterRegistry[splitId].box === splitBox) delete splitterRegistry[splitId]
-        syncSplitHandles()
-    }
 
     function schedulePaneSync() {
-        syncSplitHandles()
         if (syncScheduled) return
         syncScheduled = true
         Qt.callLater(runPaneSync)
@@ -371,39 +408,7 @@ Window {
             }
         }
         for (const tid in livePanes) { if (validIds[tid] && livePanes[tid]) mountPane(livePanes[tid], tid) }
-        syncSplitHandles()
-    }
-
-    function syncSplitHandles() {
-        for (const sid in liveSplitHandles) {
-            if (!splitterRegistry[sid]) {
-                const deadHandle = liveSplitHandles[sid]
-                delete liveSplitHandles[sid]
-                if (deadHandle) deadHandle.destroy()
-            }
-        }
-        for (const sid in splitterRegistry) {
-            const entry = splitterRegistry[sid]
-            let handle = liveSplitHandles[sid]
-            if (!handle && entry && entry.box && entry.node) {
-                handle = splitHandleComp.createObject(splitterOverlay, { splitId: sid, splitBox: entry.box, nodeItem: entry.node })
-                if (handle) liveSplitHandles[sid] = handle
-            }
-            if (!handle) continue
-            if (!layoutStore.isGroupZoomed && entry && entry.box && entry.node && entry.box.visible && entry.box.width > 20 && entry.box.height > 20) {
-                handle.splitBox = entry.box
-                handle.nodeItem = entry.node
-                const pt = entry.box.mapToItem(splitterOverlay, 0, 0)
-                const horiz = entry.node.isHorizontal
-                handle.x = Math.round(horiz ? (pt.x + entry.box.firstSize - 5) : pt.x)
-                handle.y = Math.round(horiz ? pt.y : (pt.y + entry.box.firstSize - 5))
-                handle.width = horiz ? 10 : Math.round(entry.box.width)
-                handle.height = horiz ? Math.round(entry.box.height) : 10
-                handle.visible = true
-            } else {
-                handle.visible = false
-            }
-        }
+        _dispatchPendingBridgeActions()
     }
 
     function beginTabDrag(tabId, title, icon, wx, wy) {
@@ -412,7 +417,7 @@ Window {
     }
     function updateTabDrag(wx, wy) {
         dragX = wx; dragY = wy
-        const hit = TabDragMath.computeDropTarget(groupRegistry, windowRoot, Theme.tabBarHeight, wx, wy)
+        const hit = TabDragMath.computeDropTarget(groupRegistry, windowRoot, Math.round(44 * Theme.uiScale), wx, wy)
         hoveredGroupId = hit.groupId; hoveredZone = hit.zone; dropPreviewRect = hit.previewRect
     }
     function endTabDrag() {
@@ -427,9 +432,6 @@ Window {
         if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
         syncSkinState(); schedulePaneSync()
     }
-
-    onWidthChanged: syncSplitHandles()
-    onHeightChanged: syncSplitHandles()
 
     Connections {
         target: layoutStore
@@ -494,13 +496,6 @@ Window {
     Component { id: codePaneComp; CodeViewerPane {} }
     Component { id: gitGraphPaneComp; GitGraphPane {} }
 
-    Component {
-        id: splitHandleComp
-        CastorSplitHandle {
-            onRatioLiveChanged: mainWindow.syncSplitHandles()
-        }
-    }
-
     Item {
         id: windowRoot
         objectName: "window_root"
@@ -551,7 +546,6 @@ Window {
                     Layout.preferredWidth: layoutStore.sidebarCollapsed ? 0 : layoutStore.sidebarWidth
                     Layout.fillHeight: true
                     enabled: !layoutStore.sidebarCollapsed
-                    onWidthChanged: mainWindow.syncSplitHandles()
                     onOpenFolderRequested: mainWindow.openFolderAction()
                     onOpenSessionRequested: function(sessionId, title) { mainWindow.openOrFocusSession(sessionId, title) }
                     onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
@@ -580,14 +574,12 @@ Window {
                     id: workbenchHost
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    onXChanged: mainWindow.syncSplitHandles()
-                    onWidthChanged: mainWindow.syncSplitHandles()
-                    onHeightChanged: mainWindow.syncSplitHandles()
 
                     SplitNodeView {
                         anchors.fill: parent
                         z: 1
                         nodeData: layoutStore.rootNode
+                        zoomedGroupId: layoutStore.zoomedGroupId
                         dragHost: mainWindow
                         isTopEdge: true
                         isLeftEdge: true
@@ -595,13 +587,6 @@ Window {
                     }
 
                     Item { id: paneStage; anchors.fill: parent; visible: false; z: Theme.zPanes }
-                    Item {
-                        id: splitterOverlay
-                        anchors.fill: parent
-                        z: Theme.zSplitters
-                        onWidthChanged: mainWindow.syncSplitHandles()
-                        onHeightChanged: mainWindow.syncSplitHandles()
-                    }
                 }
 
                 RightSidebar {
@@ -613,7 +598,6 @@ Window {
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: layoutStore.rightSidebarOpen ? layoutStore.rightSidebarWidth : 0
                     Layout.fillHeight: true
-                    onWidthChanged: mainWindow.syncSplitHandles()
                     onOpenFolderRequested: mainWindow.openFolderAction()
                     onOpenSessionRequested: function(sessionId, title) { mainWindow.openOrFocusSession(sessionId, title) }
                     onRequestCreateWorkspace: mainWindow.openWorkspaceDialog("")
@@ -651,10 +635,10 @@ Window {
                 id: leftPinnedCluster
                 z: Theme.zPinnedChrome
                 visible: !mainWindow.settingsOpen
-                x: Math.round(12 * Theme.uiScale)
+                x: layoutStore.sidebarCollapsed ? Math.round(8 * Theme.uiScale) : Math.round(12 * Theme.uiScale)
                 y: 0
                 collapsed: layoutStore.sidebarCollapsed
-                showTrailingDivider: mainWindow.topLeftTabInset > 4
+                showTrailingDivider: false
                 onToggleRequested: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
             }
 
@@ -693,7 +677,7 @@ Window {
             coordinateRoot: windowRoot
             visible: !mainWindow.settingsOpen && !layoutStore.sidebarCollapsed && sidebar.width > 16
             x: sidebar.width - 4
-            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX); mainWindow.syncSplitHandles() }
+            onDraggedTo: function(rootX) { layoutStore.sidebarWidth = Math.round(rootX) }
         }
         SidebarResizeSash {
             id: rightSash
@@ -702,13 +686,14 @@ Window {
             coordinateRoot: windowRoot
             visible: !mainWindow.settingsOpen && layoutStore.rightSidebarOpen && rightSidebar.width > 16
             x: rightSidebar.x - 4
-            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX); mainWindow.syncSplitHandles() }
+            onDraggedTo: function(rootX) { layoutStore.rightSidebarWidth = Math.round(windowRoot.width - rootX) }
         }
 
         NewTabPopover {
             id: newTabPopover
             onOpenTerminalRequested: function(gid) { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "") }
             onOpenAgentRequested: function(provider, gid) { mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "", "", "chat", "") }
+            onSplitGroupRequested: function(gid, orientation) { layoutStore.splitGroupNewTab(gid || layoutStore.activeGroupId, orientation, "terminal", agentBridge.workspacePath) }
             onOpenGitViewRequested: { layoutStore.focusPanel("git"); agentBridge.refreshGitStatus() }
             onOpenFilesViewRequested: layoutStore.focusPanel("files")
             onOpenWorkspaceDialogRequested: function(gid) { mainWindow.openWorkspaceDialog(gid || "") }
@@ -764,6 +749,7 @@ Window {
             z: Theme.zDragPreview
             dragActive: mainWindow.dragActive
             hoveredGroupId: mainWindow.hoveredGroupId
+            hoveredZone: mainWindow.hoveredZone
             dropPreviewRect: mainWindow.dropPreviewRect
             dragX: mainWindow.dragX
             dragY: mainWindow.dragY

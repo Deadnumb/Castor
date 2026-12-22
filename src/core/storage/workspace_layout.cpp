@@ -16,7 +16,7 @@ namespace {
 
 QString normalizeSkin(const QString &raw) {
     const QString s = raw.trimmed().toLower();
-    return (s == QLatin1String("light") || s == QLatin1String("dark") || s == QLatin1String("pure")) ? s : QStringLiteral("light");
+    return (s == QLatin1String("light") || s == QLatin1String("dark") || s == QLatin1String("pure")) ? s : QStringLiteral("dark");
 }
 QString normalizeTerminalTheme(const QString &raw) {
     return raw.trimmed().toLower() == QLatin1String("follow") ? QStringLiteral("follow") : QStringLiteral("dark");
@@ -118,12 +118,10 @@ bool collectSplitPath(const QVariantMap &node, const QString &groupId, QList<Spl
     if (type != QLatin1String("split")) return false;
     QList<SplitPathEntry> down;
     if (collectSplitPath(node.value(QStringLiteral("first")).toMap(), groupId, &down)) {
-        down.prepend(SplitPathEntry{node, true}); *path = down;
-        return true;
+        down.prepend(SplitPathEntry{node, true}); *path = down; return true;
     }
     if (collectSplitPath(node.value(QStringLiteral("second")).toMap(), groupId, &down)) {
-        down.prepend(SplitPathEntry{node, false}); *path = down;
-        return true;
+        down.prepend(SplitPathEntry{node, false}); *path = down; return true;
     }
     return false;
 }
@@ -140,6 +138,31 @@ QVariantMap swapLayoutGroupContents(const QVariantMap &node, const QString &sour
     copy.insert(QStringLiteral("first"), swapLayoutGroupContents(node.value(QStringLiteral("first")).toMap(), sourceId, targetId, sourceLeaf, targetLeaf));
     copy.insert(QStringLiteral("second"), swapLayoutGroupContents(node.value(QStringLiteral("second")).toMap(), sourceId, targetId, sourceLeaf, targetLeaf));
     return copy;
+}
+
+// Removes a leaf group from the split tree and promotes its surviving sibling.
+QVariantMap removeGroupFromLayoutTree(const QVariantMap &node, const QString &groupId, bool &removed) {
+    const QString type = node.value(QStringLiteral("type")).toString();
+    if (type == QLatin1String("group")) {
+        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
+        removed = true; return QVariantMap{};
+    }
+    if (type != QLatin1String("split")) return node;
+    bool remFirst = false;
+    const QVariantMap nextFirst = removeGroupFromLayoutTree(node.value(QStringLiteral("first")).toMap(), groupId, remFirst);
+    if (remFirst) {
+        removed = true;
+        if (nextFirst.isEmpty()) return node.value(QStringLiteral("second")).toMap();
+        QVariantMap copy = node; copy.insert(QStringLiteral("first"), nextFirst); return copy;
+    }
+    bool remSecond = false;
+    const QVariantMap nextSecond = removeGroupFromLayoutTree(node.value(QStringLiteral("second")).toMap(), groupId, remSecond);
+    if (remSecond) {
+        removed = true;
+        if (nextSecond.isEmpty()) return node.value(QStringLiteral("first")).toMap();
+        QVariantMap copy = node; copy.insert(QStringLiteral("second"), nextSecond); return copy;
+    }
+    return node;
 }
 
 } // namespace
@@ -161,19 +184,15 @@ QString WorkspaceLayoutStore::storagePath() const {
     return QDir(base).filePath(QStringLiteral("workspace-layout.json"));
 }
 void WorkspaceLayoutStore::initEmptyLayout() {
-    m_allTabs.clear();
-    m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString());
-    m_activeGroupId = QStringLiteral("grp-1");
-    m_zoomedGroupId.clear();
+    m_allTabs.clear(); m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString());
+    m_activeGroupId = QStringLiteral("grp-1"); m_zoomedGroupId.clear();
 }
 void WorkspaceLayoutStore::stashActiveWorkspaceState() {
     if (m_activeWorkspaceId.isEmpty()) m_activeWorkspaceId = QStringLiteral("default");
     m_layoutsByWorkspace.insert(m_activeWorkspaceId, WorkspaceSplitState{m_rootNode, m_allTabs, m_activeGroupId, m_zoomedGroupId});
 }
 void WorkspaceLayoutStore::sanitizeZoomedGroup() {
-    if (!m_zoomedGroupId.isEmpty() && !castor::storage::layoutHasGroup(m_rootNode, m_zoomedGroupId)) {
-        m_zoomedGroupId.clear(); emit zoomedGroupChanged();
-    }
+    if (!m_zoomedGroupId.isEmpty() && !castor::storage::layoutHasGroup(m_rootNode, m_zoomedGroupId)) { m_zoomedGroupId.clear(); emit zoomedGroupChanged(); }
 }
 void WorkspaceLayoutStore::loadOrInit()
 {
@@ -194,7 +213,7 @@ void WorkspaceLayoutStore::loadOrInit()
     m_markdownScale = clampCategoryScale(cat.markdown.value_or(1.0)); m_codeScale = clampCategoryScale(cat.code.value_or(1.0));
     m_sidebarScale = clampCategoryScale(cat.sidebar.value_or(1.0));
     m_sidebarCollapsed = doc.sidebarCollapsed; m_sidebarWidth = std::clamp(doc.sidebarWidth.value_or(252), 190, 420);
-    m_rightSidebarOpen = doc.rightSidebarOpen; m_rightSidebarWidth = std::clamp(doc.rightSidebarWidth.value_or(272), 228, 480);
+    m_rightSidebarOpen = doc.rightSidebarOpen; m_rightSidebarWidth = std::clamp(doc.rightSidebarWidth.value_or(268), 228, 480);
     if (doc.leftPanels.has_value() || doc.rightPanels.has_value()) {
         QSet<QString> seen;
         m_leftPanels = sanitizePanelList(doc.leftPanels, seen); m_rightPanels = sanitizePanelList(doc.rightPanels, seen);
@@ -268,49 +287,22 @@ void WorkspaceLayoutStore::saveNow()
     doc.layoutsByWorkspace = std::move(mapOut);
     castor::storage::saveWorkspaceLayoutDoc(storagePath(), doc);
 }
-void WorkspaceLayoutStore::setSkin(const QString &skin) {
-    const QString norm = normalizeSkin(skin);
-    if (m_skin == norm) return;
-    m_skin = norm; saveNow(); emit skinChanged();
-}
-void WorkspaceLayoutStore::setTerminalTheme(const QString &theme) {
-    const QString norm = normalizeTerminalTheme(theme);
-    if (m_terminalTheme == norm) return;
-    m_terminalTheme = norm; saveNow(); emit terminalThemeChanged();
-}
-void WorkspaceLayoutStore::setUiFont(const QString &font) {
-    const QString trimmed = font.trimmed();
-    if (m_uiFont == trimmed) return;
-    m_uiFont = trimmed; saveNow(); emit uiFontChanged();
-}
-QString WorkspaceLayoutStore::resolvedUiFont() const {
-    const QString wanted = m_uiFont.trimmed();
-    return (!wanted.isEmpty() && QFontDatabase::hasFamily(wanted)) ? wanted : m_defaultUiFont;
-}
+void WorkspaceLayoutStore::setSkin(const QString &skin) { const QString n = normalizeSkin(skin); if (m_skin != n) { m_skin = n; saveNow(); emit skinChanged(); } }
+void WorkspaceLayoutStore::setTerminalTheme(const QString &theme) { const QString n = normalizeTerminalTheme(theme); if (m_terminalTheme != n) { m_terminalTheme = n; saveNow(); emit terminalThemeChanged(); } }
+void WorkspaceLayoutStore::setUiFont(const QString &font) { const QString t = font.trimmed(); if (m_uiFont != t) { m_uiFont = t; saveNow(); emit uiFontChanged(); } }
+QString WorkspaceLayoutStore::resolvedUiFont() const { const QString w = m_uiFont.trimmed(); return (!w.isEmpty() && QFontDatabase::hasFamily(w)) ? w : m_defaultUiFont; }
 QFont WorkspaceLayoutStore::codeEditorFont(int pixelSize) const {
-    QFont font(m_defaultCodeFont);
-    font.setPixelSize(std::max(1, pixelSize));
-    font.setStyleHint(QFont::Monospace);
-    font.setFixedPitch(true);
-    for (QFont::Tag tag : {QFont::Tag("calt"), QFont::Tag("liga"), QFont::Tag("dlig"), QFont::Tag("clig")})
-        font.setFeature(tag, 0);
+    QFont font(m_defaultCodeFont); font.setPixelSize(std::max(1, pixelSize)); font.setStyleHint(QFont::Monospace); font.setFixedPitch(true);
+    for (QFont::Tag tag : {QFont::Tag("calt"), QFont::Tag("liga"), QFont::Tag("dlig"), QFont::Tag("clig")}) font.setFeature(tag, 0);
     return font;
 }
-void WorkspaceLayoutStore::setTabDirty(const QString &tabId, bool dirty)
-{
+void WorkspaceLayoutStore::setTabDirty(const QString &tabId, bool dirty) {
     if (tabId.isEmpty()) return;
     const bool promoted = dirty && promotePreviewTabInternal(tabId, false);
-    const bool changed = dirty ? (!m_dirtyTabs.contains(tabId) && (m_dirtyTabs.insert(tabId), true))
-                               : m_dirtyTabs.remove(tabId);
+    const bool changed = dirty ? (!m_dirtyTabs.contains(tabId) && (m_dirtyTabs.insert(tabId), true)) : m_dirtyTabs.remove(tabId);
     if (!changed && !promoted) return;
-    if (changed) {
-        ++m_dirtyRevision;
-        emit dirtyTabsChanged();
-    }
-    if (promoted) {
-        ++m_layoutRevision; saveNow();
-        emit allTabsChanged(); emit layoutChanged();
-    }
+    if (changed) { ++m_dirtyRevision; emit dirtyTabsChanged(); }
+    if (promoted) { ++m_layoutRevision; saveNow(); emit allTabsChanged(); emit layoutChanged(); }
 }
 bool WorkspaceLayoutStore::isTabDirty(const QString &tabId) const { return !tabId.isEmpty() && m_dirtyTabs.contains(tabId); }
 QStringList WorkspaceLayoutStore::dirtyTabIds() const { return QStringList(m_dirtyTabs.cbegin(), m_dirtyTabs.cend()); }
@@ -320,8 +312,7 @@ void WorkspaceLayoutStore::cycleSkin() {
     else setSkin(QStringLiteral("light"));
 }
 void WorkspaceLayoutStore::setUiScale(double scale) {
-    const double next = clampScale(scale);
-    if (std::abs(m_uiScale - next) < 0.001) return;
+    const double next = clampScale(scale); if (std::abs(m_uiScale - next) < 0.001) return;
     m_uiScale = next; scheduleSave(); emit uiScaleChanged();
 }
 void WorkspaceLayoutStore::zoomIn() { setUiScale(m_uiScale + 0.1); }
@@ -407,13 +398,10 @@ void WorkspaceLayoutStore::setActiveGroupId(const QString &groupId) {
     if (groupId.isEmpty() || m_activeGroupId == groupId || !castor::storage::layoutHasGroup(m_rootNode, groupId)) return;
     m_activeGroupId = groupId; ++m_layoutRevision; saveNow(); emit layoutChanged();
 }
-QString WorkspaceLayoutStore::activeTabId() const {
-    return castor::storage::findLayoutGroup(m_rootNode, m_activeGroupId).value(QStringLiteral("activeTabId")).toString();
-}
+QString WorkspaceLayoutStore::activeTabId() const { return castor::storage::findLayoutGroup(m_rootNode, m_activeGroupId).value(QStringLiteral("activeTabId")).toString(); }
 int WorkspaceLayoutStore::groupCount() const { return castor::storage::countLayoutGroups(m_rootNode); }
 QVariantMap WorkspaceLayoutStore::tabInfo(const QString &tabId) const {
-    for (const QVariant &v : m_allTabs)
-        if (v.toMap().value(QStringLiteral("id")).toString() == tabId) return v.toMap();
+    for (const QVariant &v : m_allTabs) if (v.toMap().value(QStringLiteral("id")).toString() == tabId) return v.toMap();
     return QVariantMap{};
 }
 QString WorkspaceLayoutStore::groupIdForTab(const QString &tabId) const { return castor::storage::findLayoutGroupContainingTab(m_rootNode, tabId); }
@@ -540,12 +528,8 @@ QString WorkspaceLayoutStore::findOrFocusSessionTab(const QString &sessionId)
     }
     return QString();
 }
-QString WorkspaceLayoutStore::openTab(const QString &kind,
-                                      const QString &title,
-                                      const QString &filePath,
-                                      const QString &sessionId,
-                                      const QString &projectPath,
-                                      const QString &targetGroupId)
+QString WorkspaceLayoutStore::openTab(const QString &kind, const QString &title, const QString &filePath,
+                                      const QString &sessionId, const QString &projectPath, const QString &targetGroupId)
 {
     const QString normPath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
     if (!normPath.isEmpty()) return openFileTab(normPath, title, targetGroupId, false, projectPath);
@@ -554,28 +538,19 @@ QString WorkspaceLayoutStore::openTab(const QString &kind,
         if (!existing.isEmpty()) return existing;
     }
     const int n = ++m_nextId;
-    const QString tabId = (kind == QLatin1String("terminal")) ? QStringLiteral("term_%1").arg(n)
-        : QStringLiteral("tab_%1_%2").arg(kind).arg(n);
+    const QString tabId = (kind == QLatin1String("terminal")) ? QStringLiteral("term_%1").arg(n) : QStringLiteral("tab_%1_%2").arg(kind).arg(n);
     QString label = title.trimmed();
     if (label.isEmpty()) label = (kind == QLatin1String("terminal")) ? QStringLiteral("pwsh 7") : (kind == QLatin1String("chat")) ? QStringLiteral("Codex") : QStringLiteral("Untitled");
     m_allTabs.append(QVariantMap{
         {QStringLiteral("id"), tabId}, {QStringLiteral("kind"), kind}, {QStringLiteral("title"), label},
         {QStringLiteral("icon"), iconForTab(kind, normPath)}, {QStringLiteral("filePath"), normPath},
-        {QStringLiteral("sessionId"), sessionId}, {QStringLiteral("projectPath"), projectPath},
-        {QStringLiteral("isPreview"), false},
+        {QStringLiteral("sessionId"), sessionId}, {QStringLiteral("projectPath"), projectPath}, {QStringLiteral("isPreview"), false},
     });
     QString destGrp = targetGroupId.isEmpty() ? m_activeGroupId : targetGroupId;
-    if (destGrp.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, destGrp))
-        destGrp = castor::storage::firstLayoutGroupId(m_rootNode);
-    if (destGrp.isEmpty()) {
-        m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{tabId}, tabId); destGrp = QStringLiteral("grp-1");
-    } else {
-        bool added = false;
-        m_rootNode = castor::storage::addTabToLayoutGroup(m_rootNode, destGrp, tabId, added);
-    }
-    m_activeGroupId = destGrp;
-    ++m_layoutRevision; saveNow();
-    emit allTabsChanged(); emit layoutChanged();
+    if (destGrp.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, destGrp)) destGrp = castor::storage::firstLayoutGroupId(m_rootNode);
+    if (destGrp.isEmpty()) { m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{tabId}, tabId); destGrp = QStringLiteral("grp-1"); }
+    else { bool added = false; m_rootNode = castor::storage::addTabToLayoutGroup(m_rootNode, destGrp, tabId, added); }
+    m_activeGroupId = destGrp; ++m_layoutRevision; saveNow(); emit allTabsChanged(); emit layoutChanged();
     return tabId;
 }
 void WorkspaceLayoutStore::activateTab(const QString &groupId, const QString &tabId) {
@@ -600,6 +575,28 @@ void WorkspaceLayoutStore::closeTab(const QString &tabId) {
     ++m_layoutRevision; saveNow();
     if (clearedDirty) emit dirtyTabsChanged();
     emit allTabsChanged(); emit layoutChanged();
+}
+void WorkspaceLayoutStore::closeGroup(const QString &groupId) {
+    const QString target = groupId.trimmed();
+    if (target.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, target)) return;
+    QSet<QString> removedIds;
+    for (const QVariant &v : castor::storage::findLayoutGroup(m_rootNode, target).value(QStringLiteral("tabIds")).toList())
+        removedIds.insert(v.toString());
+    bool removed = false;
+    const QVariantMap nextRoot = removeGroupFromLayoutTree(m_rootNode, target, removed);
+    if (!removed) return;
+    m_rootNode = nextRoot.isEmpty() ? makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString()) : nextRoot;
+    for (int i = m_allTabs.size() - 1; i >= 0; --i)
+        if (removedIds.contains(m_allTabs[i].toMap().value(QStringLiteral("id")).toString())) m_allTabs.removeAt(i);
+    if (!castor::storage::layoutHasGroup(m_rootNode, m_activeGroupId))
+        m_activeGroupId = castor::storage::firstLayoutGroupId(m_rootNode);
+    sanitizeZoomedGroup();
+    const bool clearedDirty = !removedIds.isEmpty() && m_dirtyTabs.intersects(removedIds);
+    if (clearedDirty) { m_dirtyTabs.subtract(removedIds); ++m_dirtyRevision; }
+    ++m_layoutRevision; saveNow();
+    if (clearedDirty) emit dirtyTabsChanged();
+    if (!removedIds.isEmpty()) emit allTabsChanged();
+    emit layoutChanged();
 }
 void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone)
 {
@@ -752,14 +749,11 @@ void WorkspaceLayoutStore::closeSessionTabs(const QString &sessionId) {
     if (stashedChanged || clearedDirty) saveNow();
     if (clearedDirty) emit dirtyTabsChanged();
 }
-QString WorkspaceLayoutStore::splitGroupNewTab(const QString &groupId,
-                                               const QString &orientation,
-                                               const QString &kind,
-                                               const QString &projectPath)
+QString WorkspaceLayoutStore::splitGroupNewTab(const QString &groupId, const QString &orientation,
+                                               const QString &kind, const QString &projectPath)
 {
     QString targetGrp = groupId.isEmpty() ? m_activeGroupId : groupId;
-    if (targetGrp.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, targetGrp))
-        targetGrp = castor::storage::firstLayoutGroupId(m_rootNode);
+    if (targetGrp.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, targetGrp)) targetGrp = castor::storage::firstLayoutGroupId(m_rootNode);
     if (castor::storage::findLayoutGroup(m_rootNode, targetGrp).value(QStringLiteral("tabIds")).toList().isEmpty())
         return openTab(kind, QString(), QString(), QString(), projectPath, targetGrp);
     const int n = ++m_nextId;
@@ -768,17 +762,14 @@ QString WorkspaceLayoutStore::splitGroupNewTab(const QString &groupId,
     m_allTabs.append(QVariantMap{
         {QStringLiteral("id"), tabId}, {QStringLiteral("kind"), kind}, {QStringLiteral("title"), label},
         {QStringLiteral("icon"), iconForTab(kind, QString())}, {QStringLiteral("filePath"), QString()},
-        {QStringLiteral("sessionId"), QString()}, {QStringLiteral("projectPath"), projectPath},
-        {QStringLiteral("isPreview"), false},
+        {QStringLiteral("sessionId"), QString()}, {QStringLiteral("projectPath"), projectPath}, {QStringLiteral("isPreview"), false},
     });
     const QString newGroupId = QStringLiteral("grp-%1").arg(++m_nextId);
     const QVariantMap newGroup = makeGroup(newGroupId, QVariantList{tabId}, tabId);
     const QString orient = (orientation == QLatin1String("vertical")) ? QStringLiteral("vertical") : QStringLiteral("horizontal");
     bool wrapped = false;
     m_rootNode = castor::storage::wrapLayoutGroupInSplit(m_rootNode, targetGrp, orient, false, newGroup, m_nextId, wrapped);
-    m_activeGroupId = newGroupId;
-    ++m_layoutRevision; saveNow();
-    emit allTabsChanged(); emit layoutChanged();
+    m_activeGroupId = newGroupId; ++m_layoutRevision; saveNow(); emit allTabsChanged(); emit layoutChanged();
     return tabId;
 }
 void WorkspaceLayoutStore::setSplitRatio(const QString &splitId, double ratio) {
