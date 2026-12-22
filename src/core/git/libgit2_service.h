@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +41,7 @@ struct GitStatusEntry {
     bool untracked = false;
     bool conflicted = false;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 struct GitCommitInfo {
@@ -53,7 +53,7 @@ struct GitCommitInfo {
     std::string summary;
     std::vector<std::string> parents;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 struct GitBranchInfo {
@@ -62,7 +62,7 @@ struct GitBranchInfo {
     bool isHead = false;
     std::string targetOid;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 struct GitWorktreeInfo {
@@ -72,7 +72,7 @@ struct GitWorktreeInfo {
     bool isMain = false;
     bool isLocked = false;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 // Pure C++20 in-process libgit2 service for local Git operations without spawning git.exe.

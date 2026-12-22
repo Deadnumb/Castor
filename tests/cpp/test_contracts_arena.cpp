@@ -7,11 +7,10 @@
 #include "core/contracts/arena_pool.h"
 #include "core/contracts/proto_wire.h"
 #include "core/git/libgit2_service.h"
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 #include "runtime/orchestration/orchestrator.h"
 #include "runtime/session_registry.h"
-
-#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -105,7 +104,7 @@ int testAllSixDomainsRoundTrip()
     eventIn.sessionId = "sess-42";
     eventIn.seq = 12;
     eventIn.type = "turn.assistant.delta";
-    eventIn.payload = {{"text", "hello"}, {"tokens", 2}};
+    eventIn.payload = castor::json::JsonValue::object({{"text", "hello"}, {"tokens", 2}});
     eventIn.timestampMs = 1700000001234LL;
     auto *eventProto = castor::contracts::toProto(eventIn, &scope.arena());
     const auto eventOut = castor::contracts::fromProto(*eventProto);

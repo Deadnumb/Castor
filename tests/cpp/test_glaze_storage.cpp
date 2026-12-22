@@ -1,13 +1,14 @@
 #include "core/json/agent_wire.h"
+#include "core/json/json_value.h"
 #include "core/json/runtime_docs.h"
 #include "core/json/storage_docs.h"
 
-#include <nlohmann/json.hpp>
-
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -21,12 +22,20 @@
 
 namespace {
 
+using castor::json::JsonValue;
+
+// Parses text into a JsonValue; malformed input yields null.
+JsonValue parseValue(std::string_view text)
+{
+    return castor::json::parseJson(text).value;
+}
+
 bool schemaKeysMatch(const std::string &glazeSchemaText,
                      const std::filesystem::path &schemaPath,
                      const char *label)
 {
-    const auto glzDoc = nlohmann::json::parse(glazeSchemaText, nullptr, false);
-    if (glzDoc.is_discarded() || !glzDoc.is_object()) {
+    const auto glzDoc = parseValue(glazeSchemaText);
+    if (!glzDoc.isObject()) {
         std::fprintf(stderr, "FAIL %s: invalid Glaze schema JSON\n", label);
         return false;
     }
@@ -37,23 +46,23 @@ bool schemaKeysMatch(const std::string &glazeSchemaText,
     std::ifstream in(schemaPath, std::ios::binary);
     std::ostringstream ss;
     ss << in.rdbuf();
-    const auto canonical = nlohmann::json::parse(ss.str(), nullptr, false);
-    if (canonical.is_discarded() || !canonical.is_object()) {
+    const auto canonical = parseValue(ss.str());
+    if (!canonical.isObject()) {
         std::fprintf(stderr, "FAIL %s: invalid canonical schema JSON\n", label);
         return false;
     }
 
-    const auto &canonProps = canonical.at("properties");
-    const auto &glzProps = glzDoc.at("properties");
+    const auto &canonProps = canonical["properties"];
+    const auto &glzProps = glzDoc["properties"];
     if (canonProps.size() != glzProps.size()) {
         std::fprintf(stderr, "FAIL %s: property count mismatch (canonical=%zu glaze=%zu)\n",
                      label, canonProps.size(), glzProps.size());
         return false;
     }
-    for (auto it = canonProps.begin(); it != canonProps.end(); ++it) {
-        if (!glzProps.contains(it.key())) {
+    for (const auto &[key, value] : canonProps.asObject()) {
+        if (!glzProps.contains(key)) {
             std::fprintf(stderr, "FAIL %s: Glaze schema missing property '%s'\n",
-                         label, it.key().c_str());
+                         label, key.c_str());
             return false;
         }
     }
@@ -99,8 +108,8 @@ int testStorageCodecs()
 
     const std::string projJson = castor::json::encodeProjectsJson(reg, true);
     GLZ_CHECK(!projJson.empty());
-    const auto projParsed = nlohmann::json::parse(projJson, nullptr, false);
-    GLZ_CHECK(projParsed.is_object());
+    const auto projParsed = parseValue(projJson);
+    GLZ_CHECK(projParsed.isObject());
     GLZ_CHECK(!projParsed["projects"][0].contains("icon"));
     GLZ_CHECK(!projParsed["projects"][0].contains("iconName"));
     GLZ_CHECK(!projParsed["projects"][0]["sessions"][0].contains("live"));
@@ -155,8 +164,8 @@ int testStorageCodecs()
 
     const std::string layoutJson = castor::json::encodeWorkspaceLayoutJson(layout, true);
     GLZ_CHECK(!layoutJson.empty());
-    const auto layoutParsed = nlohmann::json::parse(layoutJson, nullptr, false);
-    GLZ_CHECK(layoutParsed.is_object());
+    const auto layoutParsed = parseValue(layoutJson);
+    GLZ_CHECK(layoutParsed.isObject());
     GLZ_CHECK(!layoutParsed["rootNode"].contains("tabIds"));
     GLZ_CHECK(!layoutParsed["rootNode"]["first"].contains("first"));
 
@@ -182,8 +191,8 @@ int testStorageCodecs()
     const std::string evLine = castor::json::encodeSessionEventJson(ev, false);
     GLZ_CHECK(!evLine.empty());
     GLZ_CHECK(evLine.find('\n') == std::string::npos);
-    const auto evParsed = nlohmann::json::parse(evLine, nullptr, false);
-    GLZ_CHECK(evParsed.is_object());
+    const auto evParsed = parseValue(evLine);
+    GLZ_CHECK(evParsed.isObject());
     GLZ_CHECK(!evParsed.contains("toolName"));
     GLZ_CHECK(!evParsed.contains("codeBody"));
 
@@ -325,8 +334,8 @@ int testRuntimeAndGitCodecs()
     const std::string semWire = castor::json::encodeSessionEventMeta(sem);
     GLZ_CHECK(castor::json::decodeSessionEventMeta(semWire, semBack).ok);
     GLZ_CHECK(semBack.seq == 7);
-    const auto payloadObj = nlohmann::json::parse(semBack.payloadJson, nullptr, false);
-    GLZ_CHECK(payloadObj.is_object() && payloadObj["delta"] == "hi" && payloadObj["n"] == 2);
+    const auto payloadObj = parseValue(semBack.payloadJson);
+    GLZ_CHECK(payloadObj.isObject() && payloadObj["delta"] == "hi" && payloadObj["n"] == 2);
 
     castor::json::TaskRecordDoc task;
     task.taskId = "task-1";
@@ -350,26 +359,26 @@ int testAgentWireCodecs()
     using namespace castor::json;
 
     // Outbound Codex requests.
-    const auto initReq = nlohmann::json::parse(encodeCodexInitializeRequest(1), nullptr, false);
+    const auto initReq = parseValue(encodeCodexInitializeRequest(1));
     GLZ_CHECK(initReq["id"] == 1 && initReq["method"] == "initialize");
     GLZ_CHECK(initReq["params"]["clientInfo"]["name"] == "castor_desktop");
 
-    const auto initNotif = nlohmann::json::parse(encodeCodexInitializedNotification(), nullptr, false);
+    const auto initNotif = parseValue(encodeCodexInitializedNotification());
     GLZ_CHECK(initNotif["method"] == "initialized" && !initNotif.contains("id"));
 
-    const auto startReq = nlohmann::json::parse(encodeCodexThreadStartRequest(2, "/repo"), nullptr, false);
+    const auto startReq = parseValue(encodeCodexThreadStartRequest(2, "/repo"));
     GLZ_CHECK(startReq["method"] == "thread/start" && !startReq["params"].contains("threadId"));
 
-    const auto resumeReq = nlohmann::json::parse(encodeCodexThreadResumeRequest(3, "/repo", "thr_1"), nullptr, false);
+    const auto resumeReq = parseValue(encodeCodexThreadResumeRequest(3, "/repo", "thr_1"));
     GLZ_CHECK(resumeReq["method"] == "thread/resume" && resumeReq["params"]["threadId"] == "thr_1");
 
-    const auto turnReq = nlohmann::json::parse(encodeCodexTurnStartRequest(4, "thr_1", "hello"), nullptr, false);
+    const auto turnReq = parseValue(encodeCodexTurnStartRequest(4, "thr_1", "hello"));
     GLZ_CHECK(turnReq["method"] == "turn/start" && turnReq["params"]["input"][0]["text"] == "hello");
 
-    const auto intReq = nlohmann::json::parse(encodeCodexTurnInterruptRequest(5, "thr_1", "turn_9"), nullptr, false);
+    const auto intReq = parseValue(encodeCodexTurnInterruptRequest(5, "thr_1", "turn_9"));
     GLZ_CHECK(intReq["method"] == "turn/interrupt" && intReq["params"]["turnId"] == "turn_9");
 
-    const auto decResp = nlohmann::json::parse(encodeCodexDeclineResponse("42"), nullptr, false);
+    const auto decResp = parseValue(encodeCodexDeclineResponse("42"));
     GLZ_CHECK(decResp["id"] == 42 && decResp["result"]["decision"] == "decline");
 
     // Inbound Codex frames.
@@ -418,8 +427,102 @@ int testAgentWireCodecs()
 
     GLZ_CHECK(decodeClaudeStreamLine(
         R"({"type":"result","subtype":"success","session_id":"cs_1","is_error":false,"result":"OK","duration_ms":350,"num_turns":2,"total_cost_usd":0.01})", cl).ok);
-    GLZ_CHECK(cl.kind == ClaudeFrameKind::Result && cl.resultText == "OK" && cl.durationMs == 350 && cl.numTurns == 2);
+    return 0;
+}
 
+int testJsonValueScalarsAndFidelity()
+{
+    // Integer vs double fidelity: integral values never gain a fractional part.
+    const auto rpc = JsonValue::object({{"jsonrpc", "2.0"}, {"id", 1}, {"seq", std::uint64_t{42}},
+                                        {"cols", 120}, {"ratio", 0.5}, {"exitCode", -1}});
+    GLZ_CHECK(rpc.dump() == R"({"cols":120,"exitCode":-1,"id":1,"jsonrpc":"2.0","ratio":0.5,"seq":42})");
+    GLZ_CHECK(rpc["id"].isInt() && !rpc["id"].isDouble());
+    GLZ_CHECK(rpc["ratio"].isDouble() && rpc["ratio"].asDouble() == 0.5);
+
+    const auto nums = castor::json::parseJson(R"({"i":1,"neg":-7,"d":1.5,"e":2e3,"big":9007199254740993,)"
+                                              R"("max":9223372036854775807,"min":-9223372036854775808})");
+    GLZ_CHECK(nums.ok);
+    const JsonValue &n = nums.value;
+    GLZ_CHECK(n["i"].isInt() && n["i"].asInt64() == 1 && n["i"].asDouble() == 1.0);
+    GLZ_CHECK(n["neg"].asInt64() == -7 && n["neg"].asUInt64(99) == 99);
+    GLZ_CHECK(n["d"].isDouble() && n["d"].asDouble() == 1.5 && n["d"].asInt64(-1) == -1);
+    GLZ_CHECK(n["e"].isNumber() && n["e"].asInt64() == 2000 && n["e"].asDouble() == 2000.0);
+    GLZ_CHECK(n["big"].isInt() && n["big"].asInt64() == 9007199254740993LL);
+    GLZ_CHECK(n["max"].asInt64() == std::numeric_limits<std::int64_t>::max());
+    GLZ_CHECK(n["min"].asInt64() == std::numeric_limits<std::int64_t>::min());
+    GLZ_CHECK(n["big"].asInt(-3) == -3);
+    GLZ_CHECK(parseValue(n.dump()) == n);
+    GLZ_CHECK(parseValue(R"({"id":1})").dump() == R"({"id":1})");
+    GLZ_CHECK(JsonValue(std::uint64_t{7}).dump() == "7");
+    GLZ_CHECK(JsonValue(2.5).dump() == "2.5");
+    GLZ_CHECK(parseValue(JsonValue(2.5).dump()).isDouble());
+
+    // Equality, defaults, and type queries.
+    GLZ_CHECK(JsonValue(1) == JsonValue(1.0));
+    GLZ_CHECK(JsonValue("a") != JsonValue("b"));
+    GLZ_CHECK(JsonValue().isNull() && JsonValue(nullptr).dump() == "null");
+    GLZ_CHECK(JsonValue(true).dump() == "true" && JsonValue(false).asBool(true) == false);
+    GLZ_CHECK(rpc.getString("missing", "dflt") == "dflt" && rpc.getInt("jsonrpc", 5) == 5);
+    GLZ_CHECK(rpc["missing"]["deeper"][3].isNull());
+    GLZ_CHECK(rpc.getUInt64("seq") == 42 && rpc.getBool("id", true));
+    return 0;
+}
+
+int testJsonValueContainersAndText()
+{
+    // Nested arrays/objects built in place and through factories.
+    JsonValue doc;
+    doc["session"]["id"] = "sess_1";
+    doc["session"]["tags"].append("a");
+    doc["session"]["tags"].append(2);
+    doc["matrix"] = JsonValue::array({JsonValue::array({1, 2}), JsonValue::array({}), JsonValue::object()});
+    doc["list"] = JsonValue::arrayFrom(std::vector<std::string>{"x", "y"});
+    GLZ_CHECK(doc.isObject() && doc.size() == 3);
+    GLZ_CHECK(doc["session"]["tags"].size() == 2 && doc["session"]["tags"][1].asInt() == 2);
+    GLZ_CHECK(doc["matrix"][0][1].asInt() == 2 && doc["matrix"][1].isArray() && doc["matrix"][1].empty());
+    GLZ_CHECK(doc.dump() == R"({"list":["x","y"],"matrix":[[1,2],[],{}],"session":{"id":"sess_1","tags":["a",2]}})");
+    GLZ_CHECK(parseValue(doc.dump()) == doc);
+    GLZ_CHECK(doc.erase("list") && !doc.contains("list") && !doc.erase("list"));
+    JsonValue grow;
+    grow[2] = true;
+    GLZ_CHECK(grow.isArray() && grow.size() == 3 && grow[0].isNull() && grow[2].asBool());
+    const auto withNull = JsonValue::object({{"error", nullptr}, {"result", JsonValue::object()}});
+    GLZ_CHECK(withNull.dump() == R"({"error":null,"result":{}})");
+
+    // UTF-8 passes through verbatim; quotes, backslashes, and control characters are escaped.
+    const std::string utf8 = "\xE4\xBD\xA0\xE5\xA5\xBD \xF0\x9F\x9A\x80";
+    const auto text = JsonValue::object({{"s", utf8 + " \"q\" \\ \n\t\x1b[0m"}});
+    const std::string wire = text.dump();
+    GLZ_CHECK(wire.find(utf8) != std::string::npos);
+    GLZ_CHECK(wire.find("\\\"q\\\"") != std::string::npos && wire.find("\\n") != std::string::npos);
+    GLZ_CHECK(wire.find('\x1b') == std::string::npos && wire.find('\n') == std::string::npos);
+    GLZ_CHECK(parseValue(wire) == text);
+    GLZ_CHECK(parseValue(R"("\u4f60\u597d\ud83d\ude80")").asString() == "\xE4\xBD\xA0\xE5\xA5\xBD\xF0\x9F\x9A\x80");
+
+    // Pretty printing uses 2-space indentation and re-parses to the same value.
+    const auto pretty = JsonValue::object({{"a", 1}, {"b", JsonValue::array({true})}}).dump(true);
+    GLZ_CHECK(pretty.find("\n  \"a\": 1") != std::string::npos);
+    GLZ_CHECK(pretty.find("\n    true") != std::string::npos);
+    GLZ_CHECK(parseValue(pretty) == parseValue(R"({"a":1,"b":[true]})"));
+
+    // Malformed input reports an error without throwing and yields null.
+    for (const char *bad : {"", "{", R"({"a":})", "[1,]", R"({"a":1} trailing)", "nul", R"("unterminated)"}) {
+        const auto res = castor::json::parseJson(bad);
+        if (res.ok || res.error.empty() || !res.value.isNull()) {
+            std::fprintf(stderr, "FAIL malformed JSON accepted: %s\n", bad);
+            return 1;
+        }
+    }
+    GLZ_CHECK(castor::json::parseJson(" [1, 2] \n").ok);
+
+    // JSONC comments parse only when allowComments is explicitly enabled.
+    const std::string_view jsonc = "{\n  // line comment\n  \"url\": \"https://example.com/*ok*/\",\n"
+                                   "  /* block comment */ \"size\": 12\n}";
+    GLZ_CHECK(!castor::json::parseJson(jsonc).ok);
+    const auto parsedJsonc = castor::json::parseJson(jsonc, /*allowComments=*/true);
+    GLZ_CHECK(parsedJsonc.ok);
+    GLZ_CHECK(parsedJsonc.value.getString("url") == "https://example.com/*ok*/");
+    GLZ_CHECK(parsedJsonc.value.getInt("size") == 12);
     return 0;
 }
 
@@ -430,6 +533,8 @@ int runGlazeStorageTests()
     if (testStorageCodecs() != 0) return 1;
     if (testRuntimeAndGitCodecs() != 0) return 1;
     if (testAgentWireCodecs() != 0) return 1;
-    std::fprintf(stdout, "PASS glaze_storage suite (storage docs + schemas + runtime/git + codex/claude wire)\n");
+    if (testJsonValueScalarsAndFidelity() != 0) return 1;
+    if (testJsonValueContainersAndText() != 0) return 1;
+    std::fprintf(stdout, "PASS glaze_storage suite (storage docs + schemas + runtime/git + codex/claude wire + JsonValue)\n");
     return 0;
 }

@@ -1,9 +1,8 @@
 #include "terminal_profile.h"
 
+#include "core/json/json_value.h"
 #include "core/json/storage_docs.h"
 #include "platform/fs/platform_paths.h"
-
-#include <nlohmann/json.hpp>
 
 #include <QDir>
 #include <QFile>
@@ -21,8 +20,8 @@
 
 namespace {
 
-// Remove trailing commas before '}' or ']' while skipping strings and JSONC comments so
-// nlohmann::json::parse(..., /*ignore_comments=*/true) parses Windows Terminal settings.json cleanly.
+// Remove trailing commas before '}' or ']' while preserving strings and JSONC comments so
+// Windows Terminal settings.json parses cleanly via castor::json::parseJson(..., true).
 std::string stripTrailingCommas(std::string_view raw)
 {
     std::string clean;
@@ -89,28 +88,25 @@ std::string stripTrailingCommas(std::string_view raw)
     return clean;
 }
 
-QString jsonString(const nlohmann::json &obj, const char *key)
+QString jsonString(const castor::json::JsonValue &obj, const char *key)
 {
-    if (!obj.is_object()) return {};
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_string()) return {};
-    return QString::fromStdString(it->get<std::string>());
+    const auto *val = obj.find(key);
+    if (!val || !val->isString()) return {};
+    return QString::fromStdString(val->asString());
 }
 
-double jsonDouble(const nlohmann::json &obj, const char *key, double fallback = 0.0)
+double jsonDouble(const castor::json::JsonValue &obj, const char *key, double fallback = 0.0)
 {
-    if (!obj.is_object()) return fallback;
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_number()) return fallback;
-    return it->get<double>();
+    const auto *val = obj.find(key);
+    if (!val || !val->isNumber()) return fallback;
+    return val->asDouble(fallback);
 }
 
-const nlohmann::json &jsonObject(const nlohmann::json &obj, const char *key)
+const castor::json::JsonValue &jsonObject(const castor::json::JsonValue &obj, const char *key)
 {
-    static const nlohmann::json kEmpty = nlohmann::json::object();
-    if (!obj.is_object()) return kEmpty;
-    const auto it = obj.find(key);
-    return (it != obj.end() && it->is_object()) ? *it : kEmpty;
+    static const castor::json::JsonValue kEmpty = castor::json::JsonValue::object();
+    const auto *val = obj.find(key);
+    return (val && val->isObject()) ? *val : kEmpty;
 }
 
 QString normalizeWeightName(const QString &raw)
@@ -259,7 +255,7 @@ QString stripNoProfileFlag(const QString &cmd)
     return kept.join(QLatin1Char(' '));
 }
 
-QString resolveShellFromProfileObj(const nlohmann::json &prof)
+QString resolveShellFromProfileObj(const castor::json::JsonValue &prof)
 {
     const QString source = jsonString(prof, "source");
     const QString cmd = jsonString(prof, "commandline").trimmed();
@@ -450,17 +446,17 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
             const QByteArray raw = f.readAll();
             const std::string clean =
                 stripTrailingCommas(std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())));
-            const nlohmann::json root =
-                nlohmann::json::parse(clean, nullptr, false, /*ignore_comments=*/true);
-            if (root.is_discarded() || !root.is_object()) continue;
+            const auto parsed = castor::json::parseJson(clean, /*allowComments=*/true);
+            if (!parsed.ok || !parsed.value.isObject()) continue;
+            const castor::json::JsonValue &root = parsed.value;
 
             const QString defaultGuid = jsonString(root, "defaultProfile");
-            const nlohmann::json &profiles = jsonObject(root, "profiles");
-            const nlohmann::json &defaults = jsonObject(profiles, "defaults");
+            const castor::json::JsonValue &profiles = jsonObject(root, "profiles");
+            const castor::json::JsonValue &defaults = jsonObject(profiles, "defaults");
 
-            nlohmann::json activeProfile = nlohmann::json::object();
-            if (const auto it = profiles.find("list"); it != profiles.end() && it->is_array()) {
-                for (const auto &item : *it) {
+            castor::json::JsonValue activeProfile = castor::json::JsonValue::object();
+            if (const auto *list = profiles.find("list"); list && list->isArray()) {
+                for (const auto &item : list->asArray()) {
                     if (!defaultGuid.isEmpty() &&
                         jsonString(item, "guid").compare(defaultGuid, Qt::CaseInsensitive) == 0) {
                         activeProfile = item;
@@ -471,8 +467,8 @@ TerminalPrefsData TerminalProfile::detectHostDefaultsUncached()
 
             // Read only non-conflicting preferences (font face/size/weight, cursor shape, default shell)
             // so Windows Terminal themes never clash with Castor's palette.
-            const nlohmann::json &defFont = jsonObject(defaults, "font");
-            const nlohmann::json &profFont = jsonObject(activeProfile, "font");
+            const castor::json::JsonValue &defFont = jsonObject(defaults, "font");
+            const castor::json::JsonValue &profFont = jsonObject(activeProfile, "font");
 
             QString face = jsonString(profFont, "face");
             if (face.isEmpty()) face = jsonString(activeProfile, "fontFace");

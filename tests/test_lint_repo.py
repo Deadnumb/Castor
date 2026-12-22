@@ -773,6 +773,24 @@ class TestLintRepo(unittest.TestCase):
         self.assertTrue(any("DoesNotExist.qml" in x for x in hits), hits)
         self.assertTrue(any("src/missing/file.cpp" in x for x in hits), hits)
 
+    def test_catches_nlohmann_json_and_unisolated_glaze_includes(self) -> None:
+        v = self._run_on_tree({
+            "xmake.lua": 'add_requires("xmake::nlohmann_json")\n',
+            "src/runtime/bad.cpp": '#include <nlohmann/json.hpp>\n#include <glaze/glaze.hpp>\nvoid f() {}\n',
+            "src/core/json/bad.h": '#include <glaze/glaze.hpp>\nstruct Bad {};\n',
+            "src/core/json/good.cpp": '#include <glaze/glaze.hpp>\nvoid ok() {}\n',
+            "src/runtime/drivers/codex_protocol.cpp": '#include <glaze/glaze.hpp>\nvoid ok2() {}\n',
+            "tests/cpp/bad_test.cpp": '#include <nlohmann/json.hpp>\n#include <glaze/glaze.hpp>\nvoid t() {}\n',
+        })
+        self.assertTrue(any("xmake.lua:1 [no-nlohmann-json]" in x for x in v), v)
+        self.assertTrue(any("src/runtime/bad.cpp:1 [no-nlohmann-json]" in x for x in v), v)
+        self.assertTrue(any("src/runtime/bad.cpp:2 [glaze-isolated]" in x for x in v), v)
+        self.assertTrue(any("src/core/json/bad.h:1 [glaze-isolated]" in x for x in v), v)
+        self.assertTrue(any("tests/cpp/bad_test.cpp:1 [no-nlohmann-json]" in x for x in v), v)
+        self.assertTrue(any("tests/cpp/bad_test.cpp:2 [glaze-isolated]" in x for x in v), v)
+        self.assertFalse(any("src/core/json/good.cpp" in x for x in v), v)
+        self.assertFalse(any("src/runtime/drivers/codex_protocol.cpp" in x for x in v), v)
+
 
 if __name__ == "__main__":
     unittest.main()

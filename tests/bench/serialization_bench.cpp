@@ -4,10 +4,9 @@
 #include "castor/v1/session.pb.h"
 #include "core/contracts/arena_pool.h"
 #include "core/git/libgit2_service.h"
+#include "core/json/json_value.h"
 #include "core/json/runtime_docs.h"
 #include "core/json/storage_docs.h"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -246,20 +245,34 @@ Dataset buildDataset()
     return ds;
 }
 
-bool runNlohmannBatch(const Dataset &ds,
-                      std::string &commitsWire,
-                      std::string &eventsWire,
-                      std::uint64_t &checksumOut)
+bool runJsonValueBatch(const Dataset &ds,
+                       std::string &commitsWire,
+                       std::string &eventsWire,
+                       std::uint64_t &checksumOut)
 {
-    nlohmann::json commitsJson = nlohmann::json::array();
-    for (const auto &c : ds.coreCommits) {
-        commitsJson.push_back(c.toJson());
-    }
-    commitsWire = commitsJson.dump();
+    using castor::json::JsonValue;
 
-    nlohmann::json eventsJson = nlohmann::json::array();
+    JsonValue commitsJson = JsonValue::array();
+    for (const auto &c : ds.coreCommits) {
+        JsonValue parents = JsonValue::array();
+        for (const auto &p : c.parents) {
+            parents.append(p);
+        }
+        commitsJson.append(JsonValue::object({
+            {"oid", c.oid},
+            {"shortOid", c.shortOid},
+            {"author", c.author},
+            {"email", c.email},
+            {"timestamp", c.timestamp},
+            {"summary", c.summary},
+            {"parents", std::move(parents)},
+        }));
+    }
+    commitsWire = castor::json::dumpJson(commitsJson);
+
+    JsonValue eventsJson = JsonValue::array();
     for (const auto &e : ds.rawEvents) {
-        eventsJson.push_back({
+        eventsJson.append(JsonValue::object({
             {"version", 1},
             {"sessionId", e.sessionId},
             {"seq", e.seq},
@@ -267,36 +280,35 @@ bool runNlohmannBatch(const Dataset &ds,
             {"kind", e.kind},
             {"text", e.text},
             {"durationMs", e.timestampMs},
-        });
+        }));
     }
-    eventsWire = eventsJson.dump();
+    eventsWire = castor::json::dumpJson(eventsJson);
 
-    const auto parsedCommits = nlohmann::json::parse(commitsWire, nullptr, false);
-    const auto parsedEvents = nlohmann::json::parse(eventsWire, nullptr, false);
-    if (!parsedCommits.is_array() || parsedCommits.size() != kCommitsPerBatch
-        || !parsedEvents.is_array() || parsedEvents.size() != kEventsPerBatch) {
+    const castor::json::JsonParseResult parsedCommits = castor::json::parseJson(commitsWire);
+    const castor::json::JsonParseResult parsedEvents = castor::json::parseJson(eventsWire);
+    if (!parsedCommits.ok || !parsedCommits.value.isArray() || parsedCommits.value.size() != kCommitsPerBatch
+        || !parsedEvents.ok || !parsedEvents.value.isArray() || parsedEvents.value.size() != kEventsPerBatch) {
         return false;
     }
 
     std::uint64_t h = 0xCBF29CE484222325ULL;
-    for (const auto &item : parsedCommits) {
-        h = mixStr(h, item.at("oid").get_ref<const std::string &>())
-        ;
-        h = mixStr(h, item.at("shortOid").get_ref<const std::string &>());
-        h = mixStr(h, item.at("author").get_ref<const std::string &>());
-        h = mixStr(h, item.at("email").get_ref<const std::string &>());
-        h = mixInt(h, item.at("timestamp").get<std::int64_t>());
-        h = mixStr(h, item.at("summary").get_ref<const std::string &>());
-        for (const auto &p : item.at("parents")) {
-            h = mixStr(h, p.get_ref<const std::string &>());
+    for (const auto &item : parsedCommits.value.asArray()) {
+        h = mixStr(h, item["oid"].stringView());
+        h = mixStr(h, item["shortOid"].stringView());
+        h = mixStr(h, item["author"].stringView());
+        h = mixStr(h, item["email"].stringView());
+        h = mixInt(h, item["timestamp"].asInt64());
+        h = mixStr(h, item["summary"].stringView());
+        for (const auto &p : item["parents"].asArray()) {
+            h = mixStr(h, p.stringView());
         }
     }
-    for (const auto &ev : parsedEvents) {
-        h = mixStr(h, ev.at("sessionId").get_ref<const std::string &>());
-        h = mixInt(h, ev.at("seq").get<std::int64_t>());
-        h = mixStr(h, ev.at("kind").get_ref<const std::string &>());
-        h = mixStr(h, ev.at("text").get_ref<const std::string &>());
-        h = mixInt(h, ev.at("durationMs").get<std::int64_t>());
+    for (const auto &ev : parsedEvents.value.asArray()) {
+        h = mixStr(h, ev["sessionId"].stringView());
+        h = mixInt(h, ev["seq"].asInt64());
+        h = mixStr(h, ev["kind"].stringView());
+        h = mixStr(h, ev["text"].stringView());
+        h = mixInt(h, ev["durationMs"].asInt64());
     }
     checksumOut = h;
     return true;
@@ -483,7 +495,7 @@ SerializationBenchReport runSerializationBench()
     rep.batchesPerSample = kBatchesPerSample;
     rep.recordsPerBatch = kRecordsPerBatch;
 
-    std::string nlCommitsWire, nlEventsWire;
+    std::string jvCommitsWire, jvEventsWire;
     std::string glzCommitsWire, glzEventsWire;
     std::string pbHeapCommitsWire, pbHeapEventsWire;
     std::string pbArenaCommitsWire, pbArenaEventsWire;
@@ -494,13 +506,13 @@ SerializationBenchReport runSerializationBench()
     // Warm reusable wire and arena capacities before measuring steady-state allocations and timings.
     std::uint64_t warmCheck = 0;
     for (int w = 0; w < 2; ++w) {
-        runNlohmannBatch(ds, nlCommitsWire, nlEventsWire, warmCheck);
+        runJsonValueBatch(ds, jvCommitsWire, jvEventsWire, warmCheck);
         runGlazeBatch(ds, glzCommitsWire, glzEventsWire, glzDecodedCommits, glzDecodedEvents, warmCheck);
         runProtobufHeapBatch(ds, pbHeapCommitsWire, pbHeapEventsWire, warmCheck);
         runProtobufArenaBatch(ds, arenaBuf, pbArenaCommitsWire, pbArenaEventsWire, warmCheck);
     }
 
-    rep.nlohmannDom.wireBytesPerBatch = nlCommitsWire.size() + nlEventsWire.size();
+    rep.jsonValueDom.wireBytesPerBatch = jvCommitsWire.size() + jvEventsWire.size();
     rep.glazeReflected.wireBytesPerBatch = glzCommitsWire.size() + glzEventsWire.size();
     rep.protobufHeap.wireBytesPerBatch = pbHeapCommitsWire.size() + pbHeapEventsWire.size();
     rep.protobufArena.wireBytesPerBatch = pbArenaCommitsWire.size() + pbArenaEventsWire.size();
@@ -508,11 +520,11 @@ SerializationBenchReport runSerializationBench()
     // Dedicated untimed single-batch allocation probes so counter instrumentation does not skew timings.
     {
         AllocProbeScope probe;
-        if (!runNlohmannBatch(ds, nlCommitsWire, nlEventsWire, rep.nlohmannDom.checksum)) {
-            ++rep.nlohmannDom.errorCount;
+        if (!runJsonValueBatch(ds, jvCommitsWire, jvEventsWire, rep.jsonValueDom.checksum)) {
+            ++rep.jsonValueDom.errorCount;
         }
-        rep.nlohmannDom.allocsPerBatch = tl_allocCount;
-        rep.nlohmannDom.allocBytesPerBatch = tl_allocBytes;
+        rep.jsonValueDom.allocsPerBatch = tl_allocCount;
+        rep.jsonValueDom.allocBytesPerBatch = tl_allocBytes;
     }
     {
         AllocProbeScope probe;
@@ -541,8 +553,8 @@ SerializationBenchReport runSerializationBench()
         rep.protobufArena.allocBytesPerBatch = tl_allocBytes;
     }
 
-    std::vector<double> nlSamples, glzSamples, pbHeapSamples, pbArenaSamples;
-    nlSamples.reserve(kSamples);
+    std::vector<double> jvSamples, glzSamples, pbHeapSamples, pbArenaSamples;
+    jvSamples.reserve(kSamples);
     glzSamples.reserve(kSamples);
     pbHeapSamples.reserve(kSamples);
     pbArenaSamples.reserve(kSamples);
@@ -554,15 +566,15 @@ SerializationBenchReport runSerializationBench()
             const auto t0 = std::chrono::steady_clock::now();
             for (int b = 0; b < kBatchesPerSample; ++b) {
                 std::uint64_t h = 0;
-                if (!runNlohmannBatch(ds, nlCommitsWire, nlEventsWire, h)) {
-                    ++rep.nlohmannDom.errorCount;
+                if (!runJsonValueBatch(ds, jvCommitsWire, jvEventsWire, h)) {
+                    ++rep.jsonValueDom.errorCount;
                 }
                 acc = acc * 1315423911ULL + h;
             }
             const double us = std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - t0).count();
-            if (acc == 0) ++rep.nlohmannDom.errorCount;
-            nlSamples.push_back(us / kBatchesPerSample);
+            if (acc == 0) ++rep.jsonValueDom.errorCount;
+            jvSamples.push_back(us / kBatchesPerSample);
         }
         {
             std::uint64_t acc = 0;
@@ -612,15 +624,15 @@ SerializationBenchReport runSerializationBench()
         }
     }
 
-    finalizeMetrics(rep.nlohmannDom, nlSamples);
+    finalizeMetrics(rep.jsonValueDom, jvSamples);
     finalizeMetrics(rep.glazeReflected, glzSamples);
     finalizeMetrics(rep.protobufHeap, pbHeapSamples);
     finalizeMetrics(rep.protobufArena, pbArenaSamples);
 
-    rep.checksumMatched = (rep.nlohmannDom.checksum != 0)
-        && (rep.nlohmannDom.checksum == rep.glazeReflected.checksum)
-        && (rep.nlohmannDom.checksum == rep.protobufHeap.checksum)
-        && (rep.nlohmannDom.checksum == rep.protobufArena.checksum);
+    rep.checksumMatched = (rep.jsonValueDom.checksum != 0)
+        && (rep.jsonValueDom.checksum == rep.glazeReflected.checksum)
+        && (rep.jsonValueDom.checksum == rep.protobufHeap.checksum)
+        && (rep.jsonValueDom.checksum == rep.protobufArena.checksum);
     return rep;
 }
 

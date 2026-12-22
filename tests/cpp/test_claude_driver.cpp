@@ -1,11 +1,13 @@
+#include "core/json/json_value.h"
 #include "runtime/drivers/claude_driver.h"
 #include "runtime/drivers/claude_protocol.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #define CLAUDE_CHECK(cond)                                                     \
@@ -19,6 +21,28 @@
 namespace {
 
 using namespace castor::claude;
+using castor::json::JsonValue;
+
+JsonValue jobj(std::initializer_list<std::pair<std::string_view, JsonValue>> members)
+{
+    return JsonValue::object(members);
+}
+
+JsonValue jarr(std::initializer_list<JsonValue> items)
+{
+    return JsonValue::array(items);
+}
+
+// Captures every JSON object line the driver writes to the CLI stdin.
+auto makeSentCollector(std::vector<JsonValue> &sent)
+{
+    return [&sent](std::string_view line) {
+        auto parsed = castor::json::parseJson(line);
+        if (!parsed.ok || !parsed.value.isObject()) return false;
+        sent.push_back(std::move(parsed.value));
+        return true;
+    };
+}
 
 int testFiveBucketClassificationAndLaunchArgs()
 {
@@ -69,8 +93,10 @@ int testFiveBucketClassificationAndLaunchArgs()
     CLAUDE_CHECK(hasFlag("high"));
 
     const auto userLine = encodeUserMessage("hello claude");
-    const auto userDoc = nlohmann::json::parse(userLine, nullptr, false);
-    CLAUDE_CHECK(userDoc.is_object());
+    const auto userParsed = castor::json::parseJson(userLine);
+    CLAUDE_CHECK(userParsed.ok);
+    const JsonValue &userDoc = userParsed.value;
+    CLAUDE_CHECK(userDoc.isObject());
     CLAUDE_CHECK(userDoc["type"] == "user");
     CLAUDE_CHECK(userDoc["message"]["role"] == "user");
     CLAUDE_CHECK(userDoc["message"]["content"][0]["type"] == "text");
@@ -80,13 +106,8 @@ int testFiveBucketClassificationAndLaunchArgs()
 
 int testSystemInitAndStreamingDeltas()
 {
-    std::vector<nlohmann::json> sent;
-    ClaudeDriver driver([&](std::string_view line) {
-        auto doc = nlohmann::json::parse(line, nullptr, false);
-        if (!doc.is_object()) return false;
-        sent.push_back(std::move(doc));
-        return true;
-    });
+    std::vector<JsonValue> sent;
+    ClaudeDriver driver(makeSentCollector(sent));
 
     std::string readySession;
     std::string readyModel;
@@ -119,66 +140,66 @@ int testSystemInitAndStreamingDeltas()
     CLAUDE_CHECK(sent[0]["type"] == "user");
 
     std::string ndjson;
-    ndjson += nlohmann::json{
+    ndjson += jobj({
         {"type", "system"},
         {"subtype", "init"},
         {"session_id", "claude-sess-42"},
         {"model", "claude-sonnet-4-5-20250929"},
-        {"tools", nlohmann::json::array({"Read", "Edit", "Bash"})},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+        {"tools", jarr({"Read", "Edit", "Bash"})},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {{"type", "ping"}}},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+        {"event", jobj({{"type", "ping"}})},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {
+        {"event", jobj({
             {"type", "content_block_delta"},
             {"index", 0},
-            {"delta", {{"type", "thinking_delta"}, {"thinking", "Plan step 1. "}}},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+            {"delta", jobj({{"type", "thinking_delta"}, {"thinking", "Plan step 1. "}})},
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {
+        {"event", jobj({
             {"type", "content_block_delta"},
             {"index", 0},
-            {"delta", {{"type", "thinking_delta"}, {"thinking", "Plan step 2."}}},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+            {"delta", jobj({{"type", "thinking_delta"}, {"thinking", "Plan step 2."}})},
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {
+        {"event", jobj({
             {"type", "content_block_delta"},
             {"index", 1},
-            {"delta", {{"type", "text_delta"}, {"text", "Hello, "}}},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+            {"delta", jobj({{"type", "text_delta"}, {"text", "Hello, "}})},
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {
+        {"event", jobj({
             {"type", "content_block_delta"},
             {"index", 1},
-            {"delta", {{"type", "text_delta"}, {"text", "Claude!"}}},
-        }},
-    }.dump() + "\n";
+            {"delta", jobj({{"type", "text_delta"}, {"text", "Claude!"}})},
+        })},
+    }).dump() + "\n";
     // Duplicate assistant text & thinking blocks must NOT double-emit after deltas.
-    ndjson += nlohmann::json{
+    ndjson += jobj({
         {"type", "assistant"},
-        {"message", {
+        {"message", jobj({
             {"model", "claude-sonnet-4-5-20250929"},
-            {"content", nlohmann::json::array({
-                {{"type", "thinking"}, {"thinking", "Plan step 1. Plan step 2."}},
-                {{"type", "text"}, {"text", "Hello, Claude!"}},
+            {"content", jarr({
+                jobj({{"type", "thinking"}, {"thinking", "Plan step 1. Plan step 2."}}),
+                jobj({{"type", "text"}, {"text", "Hello, Claude!"}}),
             })},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "result"},
         {"subtype", "success"},
         {"is_error", false},
         {"result", "Hello, Claude!"},
-    }.dump() + "\n";
+    }).dump() + "\n";
 
     driver.injectSyntheticNdjsonForTesting(ndjson);
 
@@ -201,25 +222,25 @@ int testToolUseAndToolResultMatching()
     driver.setCallbacks(std::move(cbs));
 
     std::string ndjson;
-    ndjson += nlohmann::json{
+    ndjson += jobj({
         {"type", "assistant"},
-        {"message", {
-            {"content", nlohmann::json::array({
-                {{"type", "tool_use"}, {"id", "tu-bash"}, {"name", "Bash"}, {"input", {{"command", "git status"}}}},
-                {{"type", "tool_use"}, {"id", "tu-read"}, {"name", "Read"}, {"input", {{"file_path", "src/main.cpp"}}}},
+        {"message", jobj({
+            {"content", jarr({
+                jobj({{"type", "tool_use"}, {"id", "tu-bash"}, {"name", "Bash"}, {"input", jobj({{"command", "git status"}})}}),
+                jobj({{"type", "tool_use"}, {"id", "tu-read"}, {"name", "Read"}, {"input", jobj({{"file_path", "src/main.cpp"}})}}),
             })},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "user"},
-        {"message", {
-            {"content", nlohmann::json::array({
-                {{"type", "tool_result"}, {"tool_use_id", "tu-bash"}, {"is_error", false}, {"content", "clean tree"}},
-                {{"type", "tool_result"}, {"tool_use_id", "tu-read"}, {"is_error", true},
-                 {"content", nlohmann::json::array({{{"type", "text"}, {"text", "file not found"}}})}},
+        {"message", jobj({
+            {"content", jarr({
+                jobj({{"type", "tool_result"}, {"tool_use_id", "tu-bash"}, {"is_error", false}, {"content", "clean tree"}}),
+                jobj({{"type", "tool_result"}, {"tool_use_id", "tu-read"}, {"is_error", true},
+                      {"content", jarr({jobj({{"type", "text"}, {"text", "file not found"}})})}}),
             })},
-        }},
-    }.dump() + "\n";
+        })},
+    }).dump() + "\n";
 
     driver.injectSyntheticNdjsonForTesting(ndjson);
 
@@ -263,39 +284,39 @@ int testResultTokenUsageAndErrorHandling()
     driver.setCallbacks(std::move(cbs));
 
     std::string ndjson;
-    ndjson += nlohmann::json{
+    ndjson += jobj({
         {"type", "stream_event"},
-        {"event", {
+        {"event", jobj({
             {"type", "message_start"},
-            {"message", {
+            {"message", jobj({
                 {"model", "claude-opus-4-5"},
-                {"usage", {
+                {"usage", jobj({
                     {"input_tokens", 100},
                     {"cache_read_input_tokens", 500},
                     {"cache_creation_input_tokens", 50},
-                }},
-            }},
-        }},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+                })},
+            })},
+        })},
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "system"},
         {"subtype", "compact_boundary"},
-    }.dump() + "\n";
-    ndjson += nlohmann::json{
+    }).dump() + "\n";
+    ndjson += jobj({
         {"type", "result"},
         {"subtype", "error_max_turns"},
         {"is_error", true},
-        {"errors", nlohmann::json::array({"Reached max turn limit"})},
-        {"usage", {
+        {"errors", jarr({"Reached max turn limit"})},
+        {"usage", jobj({
             {"input_tokens", 1200},
             {"output_tokens", 300},
             {"cache_read_input_tokens", 4000},
             {"cache_creation_input_tokens", 200},
-        }},
-        {"modelUsage", {
-            {"claude-opus-4-5", {{"contextWindow", 200000}}},
-        }},
-    }.dump() + "\n";
+        })},
+        {"modelUsage", jobj({
+            {"claude-opus-4-5", jobj({{"contextWindow", 200000}})},
+        })},
+    }).dump() + "\n";
 
     driver.injectSyntheticNdjsonForTesting(ndjson);
 
@@ -331,13 +352,8 @@ int testBidirectionalApprovalPolicies()
     CLAUDE_CHECK(!evaluateToolApproval("on-request", "Bash", "{\"command\":\"ls\"}").allow);
 
     // End-to-end control_request -> control_response via ClaudeDriver.
-    std::vector<nlohmann::json> sent;
-    ClaudeDriver driver([&](std::string_view line) {
-        auto doc = nlohmann::json::parse(line, nullptr, false);
-        if (!doc.is_object()) return false;
-        sent.push_back(std::move(doc));
-        return true;
-    });
+    std::vector<JsonValue> sent;
+    ClaudeDriver driver(makeSentCollector(sent));
 
     std::vector<ClaudeDriver::NoticeEvent> notices;
     ClaudeDriver::Callbacks cbs;
@@ -346,16 +362,16 @@ int testBidirectionalApprovalPolicies()
 
     driver.setApprovalPolicy("on-request");
     std::string reqs;
-    reqs += nlohmann::json{
+    reqs += jobj({
         {"type", "control_request"},
         {"request_id", "req-allow"},
-        {"request", {{"subtype", "can_use_tool"}, {"tool_name", "Read"}, {"input", {{"file_path", "README.md"}}}}},
-    }.dump() + "\n";
-    reqs += nlohmann::json{
+        {"request", jobj({{"subtype", "can_use_tool"}, {"tool_name", "Read"}, {"input", jobj({{"file_path", "README.md"}})}})},
+    }).dump() + "\n";
+    reqs += jobj({
         {"type", "control_request"},
         {"request_id", "req-deny"},
-        {"request", {{"subtype", "can_use_tool"}, {"tool_name", "Write"}, {"input", {{"file_path", "evil.txt"}}}}},
-    }.dump() + "\n";
+        {"request", jobj({{"subtype", "can_use_tool"}, {"tool_name", "Write"}, {"input", jobj({{"file_path", "evil.txt"}})}})},
+    }).dump() + "\n";
     driver.injectSyntheticNdjsonForTesting(reqs);
 
     CLAUDE_CHECK(sent.size() == 2);
@@ -368,23 +384,23 @@ int testBidirectionalApprovalPolicies()
     CLAUDE_CHECK(sent[1]["type"] == "control_response");
     CLAUDE_CHECK(sent[1]["response"]["request_id"] == "req-deny");
     CLAUDE_CHECK(sent[1]["response"]["response"]["behavior"] == "deny");
-    CLAUDE_CHECK(!sent[1]["response"]["response"]["message"].get<std::string>().empty());
+    CLAUDE_CHECK(!sent[1]["response"]["response"]["message"].asString().empty());
     CLAUDE_CHECK(!notices.empty() && notices[0].severity == "warning");
 
     // Verify auto-edit blocks destructive Bash and allows safe Bash.
     sent.clear();
     driver.setApprovalPolicy("auto-edit");
     std::string autoReqs;
-    autoReqs += nlohmann::json{
+    autoReqs += jobj({
         {"type", "control_request"},
         {"request_id", "req-safe"},
-        {"request", {{"subtype", "can_use_tool"}, {"tool_name", "Bash"}, {"input", {{"command", "xmake lint"}}}}},
-    }.dump() + "\n";
-    autoReqs += nlohmann::json{
+        {"request", jobj({{"subtype", "can_use_tool"}, {"tool_name", "Bash"}, {"input", jobj({{"command", "xmake lint"}})}})},
+    }).dump() + "\n";
+    autoReqs += jobj({
         {"type", "control_request"},
         {"request_id", "req-bad"},
-        {"request", {{"subtype", "can_use_tool"}, {"tool_name", "Bash"}, {"input", {{"command", "git push --force origin main"}}}}},
-    }.dump() + "\n";
+        {"request", jobj({{"subtype", "can_use_tool"}, {"tool_name", "Bash"}, {"input", jobj({{"command", "git push --force origin main"}})}})},
+    }).dump() + "\n";
     driver.injectSyntheticNdjsonForTesting(autoReqs);
 
     CLAUDE_CHECK(sent.size() == 2);

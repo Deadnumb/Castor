@@ -4,7 +4,7 @@
 #include "platform/process/process_tree.h"
 #include "platform/pty/raw_pty.h"
 
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,17 +40,17 @@ struct SessionRecord {
     int cols = 120;
     int rows = 30;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 struct SessionEvent {
     std::string sessionId;
     std::uint64_t seq = 0;
     std::string type;
-    nlohmann::json payload = nlohmann::json::object();
+    castor::json::JsonValue payload = castor::json::JsonValue::object();
     std::int64_t timestampMs = 0;
 
-    nlohmann::json toJson() const;
+    castor::json::JsonValue toJson() const;
 };
 
 // Runtime-owned registry for chat and terminal sessions decoupled from any UI client.
@@ -103,7 +103,7 @@ public:
     // Appends an event with a strictly monotonic per-session seq, persists it, and notifies subscribers.
     std::uint64_t appendEvent(const std::string &sessionId,
                               std::string type,
-                              nlohmann::json payload);
+                              castor::json::JsonValue payload);
 
     std::vector<SessionEvent> replayEvents(const std::string &sessionId, std::uint64_t afterSeq) const;
 

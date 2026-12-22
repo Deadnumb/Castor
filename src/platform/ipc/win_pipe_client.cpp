@@ -77,51 +77,42 @@ void readManifestIfPresent(PipeEndpointConfig &cfg, bool allowTokenFallback)
     if (!ifs.is_open()) return;
     std::ostringstream oss;
     oss << ifs.rdbuf();
-    const auto parsed = nlohmann::json::parse(oss.str(), nullptr, false);
-    if (!parsed.is_object()) return;
-    if (cfg.pipePath.empty() && parsed.contains("pipe") && parsed["pipe"].is_string()) {
-        cfg.pipePath = parsed["pipe"].get<std::string>();
+    auto parsed = castor::json::parseJson(oss.str());
+    if (!parsed.ok || !parsed.value.isObject()) return;
+    const castor::json::JsonValue &manifest = parsed.value;
+    if (cfg.pipePath.empty() && manifest["pipe"].isString()) {
+        cfg.pipePath = manifest["pipe"].asString();
     }
-    if (allowTokenFallback && cfg.token.empty() && parsed.contains("token") && parsed["token"].is_string()) {
-        cfg.token = parsed["token"].get<std::string>();
+    if (allowTokenFallback && cfg.token.empty() && manifest["token"].isString()) {
+        cfg.token = manifest["token"].asString();
     }
 }
 
-bool idsMatch(const nlohmann::json &jsonId, std::uint64_t expectedId)
+bool idsMatch(const castor::json::JsonValue &jsonId, std::uint64_t expectedId)
 {
-    if (jsonId.is_number_unsigned()) {
-        return jsonId.get<std::uint64_t>() == expectedId;
-    }
-    if (jsonId.is_number_integer()) {
-        const auto v = jsonId.get<std::int64_t>();
+    if (jsonId.isInt()) {
+        const auto v = jsonId.asInt64();
         return v >= 0 && static_cast<std::uint64_t>(v) == expectedId;
     }
-    if (jsonId.is_string()) {
-        return jsonId.get<std::string>() == std::to_string(expectedId);
+    if (jsonId.isString()) {
+        return jsonId.stringView() == std::to_string(expectedId);
     }
     return false;
 }
 
-void populateRpcError(RpcCallResult &out, const nlohmann::json &errObj)
+void populateRpcError(RpcCallResult &out, const castor::json::JsonValue &errObj)
 {
     out.ok = false;
-    if (errObj.contains("code")) {
-        if (errObj["code"].is_number_integer()) {
-            out.errorCode = errObj["code"].get<int>();
-        } else if (errObj["code"].is_string()) {
-            out.errorCodeStr = errObj["code"].get<std::string>();
-        }
+    const castor::json::JsonValue &code = errObj["code"];
+    if (code.isInt()) {
+        out.errorCode = code.asInt();
+    } else if (code.isString()) {
+        out.errorCodeStr = code.asString();
     }
-    if (errObj.contains("message") && errObj["message"].is_string()) {
-        out.errorMessage = errObj["message"].get<std::string>();
-    } else {
-        out.errorMessage = "RPC error";
-    }
-    if (errObj.contains("data") && errObj["data"].is_object()) {
-        const auto &data = errObj["data"];
-        if (data.contains("errorCode") && data["errorCode"].is_string()) {
-            out.errorCodeStr = data["errorCode"].get<std::string>();
-        }
+    out.errorMessage = errObj["message"].isString() ? errObj["message"].asString() : std::string("RPC error");
+    const castor::json::JsonValue &dataCode = errObj["data"]["errorCode"];
+    if (dataCode.isString()) {
+        out.errorCodeStr = dataCode.asString();
     }
 }
 
@@ -478,8 +469,8 @@ void WinPipeClient::handleServerPing(std::uint32_t streamId)
     (void)sendFrame(pong, ignored, 2000);
 }
 
-void WinPipeClient::dispatchEventPush(const nlohmann::json &payload,
-                                      std::vector<nlohmann::json> *collector)
+void WinPipeClient::dispatchEventPush(const castor::json::JsonValue &payload,
+                                      std::vector<castor::json::JsonValue> *collector)
 {
     if (collector) {
         collector->push_back(payload);
@@ -493,11 +484,11 @@ bool WinPipeClient::hello(std::string_view clientName,
                           std::string &errorOut,
                           std::uint32_t timeoutMs)
 {
-    const nlohmann::json body = {
+    const auto body = castor::json::JsonValue::object({
         {"version", castor::protocol::kProtocolVersion},
         {"token", m_config.token},
-        {"client", std::string(clientName)},
-    };
+        {"client", clientName},
+    });
     const auto wire = castor::protocol::encodeJsonFrame(
         castor::protocol::FrameType::Hello, body.dump(), 0);
     if (!writeAll(wire.data(), wire.size(), timeoutMs, errorOut)) {
@@ -513,11 +504,11 @@ bool WinPipeClient::hello(std::string_view clientName,
         return true;
     }
     if (reply->type == castor::protocol::FrameType::Error) {
-        const auto parsed = nlohmann::json::parse(reply->payloadAsString(), nullptr, false);
-        if (parsed.is_object() && parsed.contains("message") && parsed["message"].is_string()) {
-            errorOut = parsed["message"].get<std::string>();
-        } else if (parsed.is_object() && parsed.contains("error") && parsed["error"].is_string()) {
-            errorOut = parsed["error"].get<std::string>();
+        const auto parsed = castor::json::parseJson(reply->payloadAsString());
+        if (parsed.value["message"].isString()) {
+            errorOut = parsed.value["message"].asString();
+        } else if (parsed.value["error"].isString()) {
+            errorOut = parsed.value["error"].asString();
         } else {
             errorOut = reply->payloadAsString().empty() ? "Handshake rejected by runtime" : reply->payloadAsString();
         }
@@ -528,17 +519,17 @@ bool WinPipeClient::hello(std::string_view clientName,
 }
 
 RpcCallResult WinPipeClient::rpcCall(std::string_view method,
-                                     const nlohmann::json &params,
+                                     const castor::json::JsonValue &params,
                                      std::uint32_t timeoutMs)
 {
     RpcCallResult res;
     const std::uint64_t reqId = m_nextRequestId++;
-    const nlohmann::json reqObj = {
+    const auto reqObj = castor::json::JsonValue::object({
         {"jsonrpc", "2.0"},
         {"id", reqId},
-        {"method", std::string(method)},
-        {"params", params.is_null() ? nlohmann::json::object() : params},
-    };
+        {"method", method},
+        {"params", params.isNull() ? castor::json::JsonValue::object() : params},
+    });
     const auto wire = castor::protocol::encodeJsonFrame(
         castor::protocol::FrameType::RpcRequest, reqObj.dump(), 0);
     const std::uint32_t sendTimeoutMs = timeoutMs == 0 ? 5000 : timeoutMs;
@@ -575,56 +566,55 @@ RpcCallResult WinPipeClient::rpcCall(std::string_view method,
             continue;
         }
         if (frame->type == castor::protocol::FrameType::EventPush) {
-            const auto parsed = nlohmann::json::parse(frame->payloadAsString(), nullptr, false);
-            if (!parsed.is_discarded()) {
-                dispatchEventPush(parsed, &res.events);
+            auto parsed = castor::json::parseJson(frame->payloadAsString());
+            if (parsed.ok) {
+                dispatchEventPush(parsed.value, &res.events);
             }
             continue;
         }
         if (frame->type == castor::protocol::FrameType::Error) {
-            const auto parsed = nlohmann::json::parse(frame->payloadAsString(), nullptr, false);
-            if (parsed.is_object() && parsed.contains("error") && parsed["error"].is_object()) {
-                populateRpcError(res, parsed["error"]);
-            } else if (parsed.is_object() && parsed.contains("message") && parsed["message"].is_string()) {
-                res.errorMessage = parsed["message"].get<std::string>();
+            const auto parsed = castor::json::parseJson(frame->payloadAsString());
+            if (parsed.value["error"].isObject()) {
+                populateRpcError(res, parsed.value["error"]);
+            } else if (parsed.value["message"].isString()) {
+                res.errorMessage = parsed.value["message"].asString();
             } else {
                 res.errorMessage = frame->payloadAsString();
             }
             return res;
         }
         if (frame->type == castor::protocol::FrameType::RpcResponse) {
-            const auto parsed = nlohmann::json::parse(frame->payloadAsString(), nullptr, false);
-            if (!parsed.is_object()) {
+            auto parsedDoc = castor::json::parseJson(frame->payloadAsString());
+            castor::json::JsonValue &parsed = parsedDoc.value;
+            if (!parsed.isObject()) {
                 res.errorMessage = "Malformed JSON in RpcResponse frame";
                 return res;
             }
-            if (parsed.contains("id") && !parsed["id"].is_null() && !idsMatch(parsed["id"], reqId)) {
+            if (!parsed["id"].isNull() && !idsMatch(parsed["id"], reqId)) {
                 continue;
             }
-            if (parsed.contains("error") && parsed["error"].is_object()) {
+            if (parsed["error"].isObject()) {
                 populateRpcError(res, parsed["error"]);
                 return res;
             }
-            if (parsed.contains("result")) {
+            if (castor::json::JsonValue *result = parsed.find("result")) {
                 // Handle handlers that wrap domain errors in result.error.
-                if (parsed["result"].is_object() &&
-                    parsed["result"].contains("error") &&
-                    parsed["result"]["error"].is_object()) {
-                    populateRpcError(res, parsed["result"]["error"]);
+                if ((*result)["error"].isObject()) {
+                    populateRpcError(res, (*result)["error"]);
                     return res;
                 }
                 res.ok = true;
-                res.result = parsed["result"];
+                res.result = std::move(*result);
                 return res;
             }
             res.ok = true;
-            res.result = nlohmann::json::object();
+            res.result = castor::json::JsonValue::object();
             return res;
         }
     }
 }
 
-bool WinPipeClient::readEventPush(nlohmann::json &eventOut,
+bool WinPipeClient::readEventPush(castor::json::JsonValue &eventOut,
                                   std::uint32_t timeoutMs,
                                   bool &timedOut,
                                   std::string &errorOut)
@@ -655,12 +645,12 @@ bool WinPipeClient::readEventPush(nlohmann::json &eventOut,
             continue;
         }
         if (frame->type == castor::protocol::FrameType::EventPush) {
-            const auto parsed = nlohmann::json::parse(frame->payloadAsString(), nullptr, false);
-            if (parsed.is_discarded()) {
+            auto parsed = castor::json::parseJson(frame->payloadAsString());
+            if (!parsed.ok) {
                 errorOut = "Malformed JSON in EventPush frame";
                 return false;
             }
-            eventOut = parsed;
+            eventOut = std::move(parsed.value);
             if (m_eventCallback) m_eventCallback(eventOut);
             return true;
         }

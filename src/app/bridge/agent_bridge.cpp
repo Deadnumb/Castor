@@ -53,7 +53,7 @@ castor::ipc::RpcCallResult callRuntimeRpc(const QString &dataDir,
     if (!client->connect(err) || !client->hello("castor-shell", err, 1000)) {
         return {};
     }
-    return client->rpcCall(method, nlohmann::json::object(), rpcTimeoutMs);
+    return client->rpcCall(method, castor::json::JsonValue::object(), rpcTimeoutMs);
 }
 
 struct AtomicFlagGuard {
@@ -647,7 +647,7 @@ bool AgentBridge::ensureRuntimeDaemon()
 
         if (const auto status = callRuntimeRpc(dataDirCopy, instance, "runtime.status", 500, 1500);
             status.ok) {
-            pid = status.result.value("pid", 0);
+            pid = status.result.getInt("pid", 0);
             connected = true;
         } else if (!m_shuttingDown.load()) {
             QString runtimeExe = QDir(appDir).filePath(QStringLiteral("castor-runtime.exe"));
@@ -673,7 +673,7 @@ bool AgentBridge::ensureRuntimeDaemon()
                         const auto res =
                             callRuntimeRpc(dataDirCopy, instance, "runtime.status", 500, 1500);
                         if (res.ok) {
-                            pid = res.result.value("pid", 0);
+                            pid = res.result.getInt("pid", 0);
                             connected = true;
                             break;
                         }

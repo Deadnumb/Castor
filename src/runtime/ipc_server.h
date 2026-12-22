@@ -6,7 +6,7 @@
 #include "runtime/scheduler.h"
 #include "runtime/session_registry.h"
 
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 
 #include <atomic>
 #include <chrono>
@@ -30,7 +30,7 @@ struct IpcServerConfig {
 };
 
 struct BuiltinRpcResult {
-    nlohmann::json result = nlohmann::json::object();
+    castor::json::JsonValue result = castor::json::JsonValue::object();
     std::string errorCode;
     std::string errorMessage;
     bool triggerStop = false;
@@ -47,13 +47,13 @@ struct BuiltinRpcResult {
 // JSON-RPC dispatch, monotonic session event replay/push, and multiplexed terminal I/O.
 class IpcServer {
 public:
-    using RpcHandler = std::function<nlohmann::json(const nlohmann::json &params, const std::string &callerToken)>;
-    using AsyncRpcCallback = std::function<void(nlohmann::json)>;
-    using AsyncRpcHandler = std::function<void(const nlohmann::json &params,
+    using RpcHandler = std::function<castor::json::JsonValue(const castor::json::JsonValue &params, const std::string &callerToken)>;
+    using AsyncRpcCallback = std::function<void(castor::json::JsonValue)>;
+    using AsyncRpcHandler = std::function<void(const castor::json::JsonValue &params,
                                                const std::string &callerToken,
                                                std::uint64_t connectionId,
                                                AsyncRpcCallback done)>;
-    using BuiltinRpcHandler = std::function<asio::awaitable<BuiltinRpcResult>(const nlohmann::json &params)>;
+    using BuiltinRpcHandler = std::function<asio::awaitable<BuiltinRpcResult>(const castor::json::JsonValue &params)>;
     using ConnectionClosedHook = std::function<void(std::uint64_t connectionId)>;
     using StopHandler = std::function<void()>;
     using TokenValidator = std::function<bool(std::string_view token)>;
@@ -106,7 +106,7 @@ private:
     };
 
     struct RpcOutcome {
-        nlohmann::json envelope;
+        castor::json::JsonValue envelope;
         bool triggerStop = false;
     };
 
@@ -120,11 +120,11 @@ private:
     void closeConnection(const std::shared_ptr<ConnectionState> &state);
 
     void dispatchAsyncRpc(const std::shared_ptr<ConnectionState> &state,
-                          const nlohmann::json &id,
-                          const nlohmann::json &params,
+                          const castor::json::JsonValue &id,
+                          const castor::json::JsonValue &params,
                           const std::string &callerToken,
                           const AsyncRpcHandler &handler);
-    asio::awaitable<RpcOutcome> dispatchRpc(const nlohmann::json &req,
+    asio::awaitable<RpcOutcome> dispatchRpc(const castor::json::JsonValue &req,
                                             const std::string &defaultToken,
                                             bool isRootToken);
 

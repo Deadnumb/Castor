@@ -1,8 +1,7 @@
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 #include "platform/ipc/win_pipe_client.h"
 #include "runtime/orchestration/orchestrator.h"
-
-#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -33,6 +32,7 @@
 namespace {
 
 using namespace castor::orchestration;
+using castor::json::JsonValue;
 
 int testRootSpawnAndChildDepthEnforcement()
 {
@@ -102,7 +102,7 @@ int testRootSpawnAndChildDepthEnforcement()
     // Attempting to spoof callerToken inside JSON params must still be rejected.
     const auto rejectedRpc = orch.handleRpc(
         "orch.spawn",
-        {{"prompt", "Grandchild via RPC"}, {"callerToken", rootTok}},
+        JsonValue::object({{"prompt", "Grandchild via RPC"}, {"callerToken", rootTok}}),
         spawned.task.scopedToken);
     ORCH_CHECK(rejectedRpc.contains("error"));
     ORCH_CHECK(rejectedRpc["error"]["code"] == kRpcErrMaxDepthExceeded);
@@ -202,13 +202,13 @@ int testEventDrivenWaitAndRpcRoundtrip()
     // Spawn via handleRpc: scopedToken is top-level on orch.spawn only, never on taskRecord.
     const auto spawnJson = orch.handleRpc(
         "orch.spawn",
-        {{"prompt", "Run fast check"}, {"mode", "attached"}, {"agentType", "codex"}, {"cwd", "."}},
+        JsonValue::object({{"prompt", "Run fast check"}, {"mode", "attached"}, {"agentType", "codex"}, {"cwd", "."}}),
         rootTok);
     ORCH_CHECK(spawnJson.contains("task"));
     ORCH_CHECK(!spawnJson["task"].contains("scopedToken"));
-    ORCH_CHECK(spawnJson.contains("scopedToken") && spawnJson["scopedToken"].is_string());
-    ORCH_CHECK(!spawnJson["scopedToken"].get<std::string>().empty());
-    const std::string taskId = spawnJson["task"]["taskId"].get<std::string>();
+    ORCH_CHECK(spawnJson.contains("scopedToken") && spawnJson["scopedToken"].isString());
+    ORCH_CHECK(!spawnJson["scopedToken"].asString().empty());
+    const std::string taskId = spawnJson["task"]["taskId"].asString();
     ORCH_CHECK(spawnJson["task"]["state"] == "running");
     ORCH_CHECK(spawnJson["task"]["depth"] == 1);
 
@@ -248,12 +248,12 @@ int testEventDrivenWaitAndRpcRoundtrip()
     ORCH_CHECK(wakeLatencyMs < 20);
 
     // Verify orch.status, orch.wait (already terminal), and waitAsync waiting_input + timeout.
-    const auto statusAll = orch.handleRpc("orch.status", nlohmann::json::object(), rootTok);
+    const auto statusAll = orch.handleRpc("orch.status", JsonValue::object(), rootTok);
     ORCH_CHECK(statusAll.contains("tasks") && statusAll["tasks"].size() == 1);
 
     const auto waitRpc = orch.handleRpc(
         "orch.wait",
-        {{"taskIds", {taskId}}, {"timeoutMs", 1000}},
+        JsonValue::object({{"taskIds", JsonValue::array({taskId})}, {"timeoutMs", 1000}}),
         rootTok);
     ORCH_CHECK(waitRpc["timedOut"] == false);
     ORCH_CHECK(waitRpc["wakeReason"] == "terminal");
@@ -300,14 +300,14 @@ int testEventDrivenWaitAndRpcRoundtrip()
     // Follow-up send resumes WaitingInput task to Running.
     const auto sendRpc = orch.handleRpc(
         "orch.send",
-        {{"taskId", task2.task.taskId}, {"message", "Proceed with option A"}},
+        JsonValue::object({{"taskId", task2.task.taskId}, {"message", "Proceed with option A"}}),
         rootTok);
     ORCH_CHECK(sendRpc.contains("task"));
     ORCH_CHECK(sendRpc["task"]["state"] == "running");
 
-    const auto stopRpc = orch.handleRpc("orch.stop", {{"taskId", task2.task.taskId}}, rootTok);
+    const auto stopRpc = orch.handleRpc("orch.stop", JsonValue::object({{"taskId", task2.task.taskId}}), rootTok);
     ORCH_CHECK(stopRpc["task"]["state"] == "stopped");
-    const auto killRpc = orch.handleRpc("orch.kill", {{"taskId", task2.task.taskId}}, rootTok);
+    const auto killRpc = orch.handleRpc("orch.kill", JsonValue::object({{"taskId", task2.task.taskId}}), rootTok);
     ORCH_CHECK(killRpc["task"]["state"] == "stopped"); // already terminal
     return 0;
 }
@@ -379,11 +379,12 @@ int testWinPipeClientRoundtrip()
                 CloseHandle(pipe);
                 return;
             }
-            const auto helloJson = nlohmann::json::parse(hello->payloadAsString(), nullptr, false);
-            if (!helloJson.is_object() ||
-                helloJson.value("version", 0) != castor::protocol::kProtocolVersion ||
-                helloJson.value("token", "") != token) {
-                const nlohmann::json err = {{"message", "Invalid capability token"}};
+            const auto helloParsed = castor::json::parseJson(hello->payloadAsString());
+            const JsonValue &helloJson = helloParsed.value;
+            if (!helloParsed.ok || !helloJson.isObject() ||
+                helloJson.getInt("version", 0) != castor::protocol::kProtocolVersion ||
+                helloJson.getString("token") != token) {
+                const JsonValue err = JsonValue::object({{"message", "Invalid capability token"}});
                 (void)writePipeExact(pipe, castor::protocol::encodeJsonFrame(
                                                castor::protocol::FrameType::Error, err.dump(), 0));
                 FlushFileBuffers(pipe);
@@ -392,7 +393,7 @@ int testWinPipeClientRoundtrip()
                 continue;
             }
 
-            const nlohmann::json ack = {{"version", castor::protocol::kProtocolVersion}};
+            const JsonValue ack = JsonValue::object({{"version", castor::protocol::kProtocolVersion}});
             if (!writePipeExact(pipe, castor::protocol::encodeJsonFrame(
                                           castor::protocol::FrameType::HelloAck, ack.dump(), 0))) {
                 DisconnectNamedPipe(pipe);
@@ -408,12 +409,13 @@ int testWinPipeClientRoundtrip()
                     CloseHandle(pipe);
                     return;
                 }
-                const auto reqJson = nlohmann::json::parse(req->payloadAsString());
-                const std::string method = reqJson["method"].get<std::string>();
-                const auto params = reqJson.value("params", nlohmann::json::object());
+                const JsonValue reqJson = castor::json::parseJson(req->payloadAsString()).value;
+                const std::string method = reqJson["method"].asString();
+                const JsonValue *paramsField = reqJson.find("params");
+                const JsonValue params = paramsField ? *paramsField : JsonValue::object();
 
                 if (r == 0) {
-                    const nlohmann::json push = {{"event", "task.created"}, {"method", method}};
+                    const JsonValue push = JsonValue::object({{"event", "task.created"}, {"method", method}});
                     if (!writePipeExact(pipe, castor::protocol::encodeJsonFrame(
                                                   castor::protocol::FrameType::EventPush, push.dump(), 0))) {
                         DisconnectNamedPipe(pipe);
@@ -423,7 +425,7 @@ int testWinPipeClientRoundtrip()
                 }
 
                 const auto rpcOut = orch.handleRpc(method, params, token);
-                nlohmann::json resp = {{"jsonrpc", "2.0"}, {"id", reqJson["id"]}};
+                JsonValue resp = JsonValue::object({{"jsonrpc", "2.0"}, {"id", reqJson["id"]}});
                 if (rpcOut.contains("error")) {
                     resp["error"] = rpcOut["error"];
                 } else {
@@ -463,21 +465,21 @@ int testWinPipeClientRoundtrip()
     goodCfg.pipePath = pipeName;
     goodCfg.token = token;
     castor::ipc::WinPipeClient client(goodCfg);
-    std::vector<nlohmann::json> pushedEvents;
-    client.setEventCallback([&](const nlohmann::json &ev) { pushedEvents.push_back(ev); });
+    std::vector<JsonValue> pushedEvents;
+    client.setEventCallback([&](const JsonValue &ev) { pushedEvents.push_back(ev); });
     ORCH_CHECK(client.connect(err));
     ORCH_CHECK(client.hello("test-good", err));
 
     const auto spawnCall = client.rpcCall(
         "orch.spawn",
-        {{"prompt", "Pipe roundtrip task"}, {"mode", "attached"}, {"agentType", "codex"}});
+        JsonValue::object({{"prompt", "Pipe roundtrip task"}, {"mode", "attached"}, {"agentType", "codex"}}));
     ORCH_CHECK(spawnCall.ok);
     ORCH_CHECK(spawnCall.events.size() == 1);
     ORCH_CHECK(spawnCall.events[0]["event"] == "task.created");
     ORCH_CHECK(pushedEvents.size() == 1);
-    const std::string spawnedId = spawnCall.result["task"]["taskId"].get<std::string>();
+    const std::string spawnedId = spawnCall.result["task"]["taskId"].asString();
 
-    const auto statusCall = client.rpcCall("orch.status", {{"taskId", spawnedId}});
+    const auto statusCall = client.rpcCall("orch.status", JsonValue::object({{"taskId", spawnedId}}));
     ORCH_CHECK(statusCall.ok);
     ORCH_CHECK(statusCall.result["tasks"].size() == 1);
     ORCH_CHECK(statusCall.result["tasks"][0]["taskId"] == spawnedId);

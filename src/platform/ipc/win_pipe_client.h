@@ -30,11 +30,11 @@ public:
     // Pushed EventPush frames received while waiting are collected and delivered to m_eventCallback.
     // Passing timeoutMs == 0 disables the client-side deadline.
     RpcCallResult rpcCall(std::string_view method,
-                          const nlohmann::json &params,
+                          const castor::json::JsonValue &params,
                           std::uint32_t timeoutMs = 30000) override;
 
     // Waits for the next EventPush frame (automatically replying to Ping frames).
-    bool readEventPush(nlohmann::json &eventOut,
+    bool readEventPush(castor::json::JsonValue &eventOut,
                        std::uint32_t timeoutMs,
                        bool &timedOut,
                        std::string &errorOut) override;
@@ -58,7 +58,7 @@ private:
                    bool &timedOut,
                    std::string &errorOut);
     void handleServerPing(std::uint32_t streamId);
-    void dispatchEventPush(const nlohmann::json &payload, std::vector<nlohmann::json> *collector);
+    void dispatchEventPush(const castor::json::JsonValue &payload, std::vector<castor::json::JsonValue> *collector);
 
     PipeEndpointConfig m_config;
     void *m_pipe = nullptr; // HANDLE on Windows (INVALID_HANDLE_VALUE stored as nullptr)

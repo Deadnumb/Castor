@@ -1,7 +1,7 @@
 #pragma once
 
 #include <asio.hpp>
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 
 #include <cstdint>
 #include <functional>
@@ -81,7 +81,7 @@ struct TaskRecord {
     std::int64_t updatedAtMs = 0;
     std::string scopedToken;
 
-    nlohmann::json toJson(bool includeToken = false) const;
+    castor::json::JsonValue toJson(bool includeToken = false) const;
 };
 
 struct SpawnRequest {
@@ -206,9 +206,9 @@ public:
 
     // JSON-RPC dispatcher for orch.spawn, orch.send, orch.wait, orch.status, orch.stop, orch.kill.
     // Returns a result payload object on success, or {"error": {"code", "message", "data": {"errorCode"}}}.
-    nlohmann::json handleRpc(std::string_view method,
-                             const nlohmann::json &params,
-                             std::string_view callerToken);
+    castor::json::JsonValue handleRpc(std::string_view method,
+                                      const castor::json::JsonValue &params,
+                                      std::string_view callerToken);
 
 private:
     struct FallbackIo;

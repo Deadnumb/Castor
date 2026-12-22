@@ -1,9 +1,9 @@
 #pragma once
 
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 
 #include <asio.hpp>
-#include <nlohmann/json.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -70,8 +70,8 @@ struct RpcCallResult {
     int errorCode = 0;
     std::string errorCodeStr;
     std::string errorMessage;
-    nlohmann::json result;
-    std::vector<nlohmann::json> events;
+    castor::json::JsonValue result;
+    std::vector<castor::json::JsonValue> events;
 };
 
 // Resolves local IPC endpoint and capability token with precedence:
@@ -84,7 +84,7 @@ PipeEndpointConfig resolveEndpointConfig(const PipeEndpointConfig &overrides = {
 // Platform-neutral local IPC client speaking Castor Protocol v2 binary framing.
 class LocalIpcClient {
 public:
-    using EventPushCallback = std::function<void(const nlohmann::json &)>;
+    using EventPushCallback = std::function<void(const castor::json::JsonValue &)>;
 
     virtual ~LocalIpcClient() = default;
 
@@ -98,10 +98,10 @@ public:
     virtual bool hello(std::string_view clientName, std::string &errorOut, std::uint32_t timeoutMs = 5000) = 0;
 
     virtual RpcCallResult rpcCall(std::string_view method,
-                                  const nlohmann::json &params,
+                                  const castor::json::JsonValue &params,
                                   std::uint32_t timeoutMs = 30000) = 0;
 
-    virtual bool readEventPush(nlohmann::json &eventOut,
+    virtual bool readEventPush(castor::json::JsonValue &eventOut,
                                std::uint32_t timeoutMs,
                                bool &timedOut,
                                std::string &errorOut) = 0;

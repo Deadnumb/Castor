@@ -14,6 +14,8 @@
 
 namespace castor::runtime {
 
+using castor::json::JsonValue;
+
 namespace {
 
 using rpc_json::getBool;
@@ -22,8 +24,8 @@ using rpc_json::getString;
 using rpc_json::getUInt32;
 using rpc_json::getUInt64;
 
-std::string resolveCallerToken(const nlohmann::json &req,
-                               const nlohmann::json &params,
+std::string resolveCallerToken(const JsonValue &req,
+                               const JsonValue &params,
                                const std::string &defaultToken,
                                bool isRootToken)
 {
@@ -41,25 +43,25 @@ std::string resolveCallerToken(const nlohmann::json &req,
     return defaultToken;
 }
 
-nlohmann::json formatCustomRpcEnvelope(const nlohmann::json &id, nlohmann::json res)
+JsonValue formatCustomRpcEnvelope(const JsonValue &id, JsonValue res)
 {
-    if (res.is_object() && res.size() == 1 && res.contains("error") && res["error"].is_object()) {
-        return {{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(res["error"])}};
+    if (res.isObject() && res.size() == 1 && res.contains("error") && res["error"].isObject()) {
+        return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(res["error"])}});
     }
-    return {{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(res)}};
+    return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(res)}});
 }
 
-nlohmann::json makeRpcErrorEnvelope(const nlohmann::json &id,
-                                    const std::string &code,
-                                    const std::string &message)
+JsonValue makeRpcErrorEnvelope(const JsonValue &id,
+                               const std::string &code,
+                               const std::string &message)
 {
-    return {
+    return JsonValue::object({
         {"id", id},
-        {"error", {
+        {"error", JsonValue::object({
             {"code", code},
             {"message", message},
-        }},
-    };
+        })},
+    });
 }
 
 } // namespace
@@ -369,14 +371,14 @@ asio::awaitable<void> IpcServer::writerLoop(std::shared_ptr<ConnectionState> sta
 }
 
 void IpcServer::dispatchAsyncRpc(const std::shared_ptr<ConnectionState> &state,
-                                 const nlohmann::json &id,
-                                 const nlohmann::json &params,
+                                 const JsonValue &id,
+                                 const JsonValue &params,
                                  const std::string &callerToken,
                                  const AsyncRpcHandler &handler)
 {
     auto weakState = std::weak_ptr<ConnectionState>(state);
     auto replied = std::make_shared<std::atomic<bool>>(false);
-    auto done = [this, weakState, id, replied](nlohmann::json res) {
+    auto done = [this, weakState, id, replied](JsonValue res) {
         if (replied->exchange(true, std::memory_order_acq_rel)) {
             return;
         }
@@ -385,11 +387,11 @@ void IpcServer::dispatchAsyncRpc(const std::shared_ptr<ConnectionState> &state,
             return;
         }
         try {
-            const nlohmann::json envelope = formatCustomRpcEnvelope(id, std::move(res));
+            const JsonValue envelope = formatCustomRpcEnvelope(id, std::move(res));
             enqueueFrame(s, castor::protocol::encodeJsonFrame(
                                 castor::protocol::FrameType::RpcResponse, envelope.dump()));
         } catch (const std::exception &ex) {
-            const nlohmann::json err = makeRpcErrorEnvelope(id, "ERR_FRAME_TOO_LARGE", ex.what());
+            const JsonValue err = makeRpcErrorEnvelope(id, "ERR_FRAME_TOO_LARGE", ex.what());
             enqueueFrame(s, castor::protocol::encodeJsonFrame(
                                 castor::protocol::FrameType::RpcResponse, err.dump()));
         }
@@ -399,7 +401,7 @@ void IpcServer::dispatchAsyncRpc(const std::shared_ptr<ConnectionState> &state,
         handler(params, callerToken, state->id, std::move(done));
     } catch (const std::exception &ex) {
         if (!replied->exchange(true, std::memory_order_acq_rel)) {
-            const nlohmann::json err = makeRpcErrorEnvelope(id, "ERR_INTERNAL", ex.what());
+            const JsonValue err = makeRpcErrorEnvelope(id, "ERR_INTERNAL", ex.what());
             enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                     castor::protocol::FrameType::RpcResponse, err.dump()));
         }
@@ -425,10 +427,10 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
 
             decoder.feed(readBuf.data(), n);
             if (decoder.hasError()) {
-                const nlohmann::json err = {
+                const JsonValue err = JsonValue::object({
                     {"code", "ERR_BAD_FRAME"},
                     {"message", decoder.errorMessage()},
-                };
+                });
                 enqueueFrame(
                     state,
                     castor::protocol::encodeJsonFrame(castor::protocol::FrameType::Error, err.dump()),
@@ -441,23 +443,23 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
 
                 if (!state->authenticated) {
                     if (frame.type != castor::protocol::FrameType::Hello) {
-                        const nlohmann::json err = {
+                        const JsonValue err = JsonValue::object({
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "First frame must be Hello"},
-                        };
+                        });
                         enqueueFrame(state,
                                      castor::protocol::encodeJsonFrame(
                                          castor::protocol::FrameType::Error, err.dump()),
                                      true);
                         co_return;
                     }
-                    const nlohmann::json hello =
-                        nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                    if (hello.is_discarded() || !hello.is_object()) {
-                        const nlohmann::json err = {
+                    const JsonValue hello =
+                        castor::json::parseJson(frame.payloadAsString()).value;
+                    if (!hello.isObject()) {
+                        const JsonValue err = JsonValue::object({
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "Invalid Hello JSON payload"},
-                        };
+                        });
                         enqueueFrame(state,
                                      castor::protocol::encodeJsonFrame(
                                          castor::protocol::FrameType::Error, err.dump()),
@@ -481,10 +483,10 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     }
                     if (version != static_cast<int>(castor::protocol::kProtocolVersion) ||
                         (!isRoot && !isExtraValid)) {
-                        const nlohmann::json err = {
+                        const JsonValue err = JsonValue::object({
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "Unsupported protocol version or invalid capability token"},
-                        };
+                        });
                         enqueueFrame(state,
                                      castor::protocol::encodeJsonFrame(
                                          castor::protocol::FrameType::Error, err.dump()),
@@ -494,12 +496,12 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     state->authenticated = true;
                     state->isRootToken = isRoot;
                     state->authToken = token;
-                    const nlohmann::json ack = {
+                    const JsonValue ack = JsonValue::object({
                         {"version", castor::protocol::kProtocolVersion},
                         {"instance", m_config.instanceName},
                         {"pid", castor::platform::currentPid()},
                         {"server", "castor-runtime"},
-                    };
+                    });
                     enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                             castor::protocol::FrameType::HelloAck, ack.dump()));
                     continue;
@@ -516,20 +518,20 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     break;
 
                 case castor::protocol::FrameType::RpcRequest: {
-                    const nlohmann::json req =
-                        nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                    if (req.is_discarded() || !req.is_object()) {
-                        const nlohmann::json resp =
+                    const JsonValue req =
+                        castor::json::parseJson(frame.payloadAsString()).value;
+                    if (!req.isObject()) {
+                        const JsonValue resp =
                             makeRpcErrorEnvelope(nullptr, "ERR_PARSE", "Invalid RPC JSON");
                         enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                                 castor::protocol::FrameType::RpcResponse, resp.dump()));
                         break;
                     }
-                    const nlohmann::json id = req.contains("id") ? req["id"] : nlohmann::json(nullptr);
+                    const JsonValue id = req.contains("id") ? req["id"] : JsonValue(nullptr);
                     const std::string method = getString(req, "method");
-                    const nlohmann::json params = req.contains("params") && req["params"].is_object()
+                    const JsonValue params = req.contains("params") && req["params"].isObject()
                                                       ? req["params"]
-                                                      : nlohmann::json::object();
+                                                      : JsonValue::object();
                     AsyncRpcHandler asyncHandler;
                     if (!method.empty()) {
                         std::lock_guard<std::mutex> lock(m_mutex);
@@ -554,7 +556,7 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                                      false,
                                      outcome.triggerStop);
                     } catch (const std::exception &ex) {
-                        const nlohmann::json err =
+                        const JsonValue err =
                             makeRpcErrorEnvelope(id, "ERR_FRAME_TOO_LARGE", ex.what());
                         enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                                 castor::protocol::FrameType::RpcResponse, err.dump()));
@@ -568,19 +570,19 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                 case castor::protocol::FrameType::TerminalResize:
                 case castor::protocol::FrameType::FlowCredit: {
                     if (!state->isRootToken) {
-                        const nlohmann::json err = {
+                        const JsonValue err = JsonValue::object({
                             {"code", "ERR_UNAUTHORIZED"},
                             {"message", "Scoped child tokens cannot access session streams or terminals"},
-                        };
+                        });
                         enqueueFrame(state, castor::protocol::encodeJsonFrame(
                                                 castor::protocol::FrameType::Error, err.dump()));
                         break;
                     }
 
                     if (frame.type == castor::protocol::FrameType::Subscribe) {
-                        const nlohmann::json sub =
-                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                        if (sub.is_discarded() || !sub.is_object()) break;
+                        const JsonValue sub =
+                            castor::json::parseJson(frame.payloadAsString()).value;
+                        if (!sub.isObject()) break;
                         const std::string sessionId = getString(sub, "sessionId");
                         const std::uint64_t afterSeq = getUInt64(sub, "afterSeq", 0);
                         std::uint32_t streamId = getUInt32(sub, "streamId", frame.streamId);
@@ -633,9 +635,9 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                                 });
                         }
                     } else if (frame.type == castor::protocol::FrameType::Unsubscribe) {
-                        const nlohmann::json unsub =
-                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                        if (!unsub.is_discarded() && unsub.is_object()) {
+                        const JsonValue unsub =
+                            castor::json::parseJson(frame.payloadAsString()).value;
+                        if (unsub.isObject()) {
                             const std::uint32_t streamId = getUInt32(unsub, "streamId", frame.streamId);
                             if (streamId > 0) {
                                 m_sessions.unregisterTerminalSink(streamId, state->id);
@@ -652,16 +654,16 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                                 frame.streamId, frame.payload.data(), frame.payload.size());
                         }
                     } else if (frame.type == castor::protocol::FrameType::TerminalResize) {
-                        const nlohmann::json sz =
-                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                        if (!sz.is_discarded() && sz.is_object() && frame.streamId > 0) {
+                        const JsonValue sz =
+                            castor::json::parseJson(frame.payloadAsString()).value;
+                        if (sz.isObject() && frame.streamId > 0) {
                             m_sessions.resizeTerminal(
                                 frame.streamId, getInt(sz, "cols", 120), getInt(sz, "rows", 30));
                         }
                     } else if (frame.type == castor::protocol::FrameType::FlowCredit) {
-                        const nlohmann::json fc =
-                            nlohmann::json::parse(frame.payloadAsString(), nullptr, false);
-                        if (!fc.is_discarded() && fc.is_object()) {
+                        const JsonValue fc =
+                            castor::json::parseJson(frame.payloadAsString()).value;
+                        if (fc.isObject()) {
                             const std::uint32_t streamId = getUInt32(fc, "streamId", frame.streamId);
                             const std::uint64_t rawBytes =
                                 getUInt64(fc, "bytes", getUInt64(fc, "credits", 0));
@@ -693,16 +695,16 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
     closeConnection(state);
 }
 
-asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::json &req,
+asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const JsonValue &req,
                                                               const std::string &defaultToken,
                                                               bool isRootToken)
 {
     RpcOutcome outcome;
-    const nlohmann::json id = req.contains("id") ? req["id"] : nlohmann::json(nullptr);
+    const JsonValue id = req.contains("id") ? req["id"] : JsonValue(nullptr);
     const std::string method = getString(req, "method");
-    const nlohmann::json params = req.contains("params") && req["params"].is_object()
+    const JsonValue params = req.contains("params") && req["params"].isObject()
                                       ? req["params"]
-                                      : nlohmann::json::object();
+                                      : JsonValue::object();
     if (method.empty()) {
         outcome.envelope = makeRpcErrorEnvelope(id, "ERR_INVALID_REQUEST", "RPC method is required");
         co_return outcome;
@@ -723,7 +725,7 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
 
     if (custom) {
         try {
-            nlohmann::json res = co_await m_scheduler.runBlocking([custom, params, callerToken]() {
+            JsonValue res = co_await m_scheduler.runBlocking([custom, params, callerToken]() {
                 return custom(params, callerToken);
             });
             outcome.envelope = formatCustomRpcEnvelope(id, std::move(res));
@@ -750,7 +752,7 @@ asio::awaitable<IpcServer::RpcOutcome> IpcServer::dispatchRpc(const nlohmann::js
         if (!res.ok()) {
             outcome.envelope = makeRpcErrorEnvelope(id, res.errorCode, res.errorMessage);
         } else {
-            outcome.envelope = {{"id", id}, {"result", std::move(res.result)}};
+            outcome.envelope = JsonValue::object({{"id", id}, {"result", std::move(res.result)}});
             outcome.triggerStop = res.triggerStop;
         }
     } catch (const std::exception &ex) {

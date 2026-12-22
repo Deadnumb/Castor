@@ -1,8 +1,8 @@
 #pragma once
 
+#include "core/json/json_value.h"
 #include "platform/process/process_info.h"
 
-#include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/fmt/bundled/color.h>
 
@@ -18,11 +18,11 @@ inline void printError(bool jsonOutput,
                        int rpcCode = 0)
 {
     if (jsonOutput) {
-        nlohmann::json obj = {
+        auto obj = castor::json::JsonValue::object({
             {"ok", false},
-            {"errorCode", std::string(errorCode)},
-            {"message", std::string(message)},
-        };
+            {"errorCode", errorCode},
+            {"message", message},
+        });
         if (rpcCode != 0) obj["code"] = rpcCode;
         fmt::print(stderr, "{}\n", obj.dump());
         return;
@@ -35,15 +35,15 @@ inline void printError(bool jsonOutput,
     }
 }
 
-inline void printTaskSummary(const nlohmann::json &task)
+inline void printTaskSummary(const castor::json::JsonValue &task)
 {
-    const std::string taskId = task.value("taskId", "");
-    const std::string state = task.value("state", "");
-    const std::string mode = task.value("mode", "");
-    const std::string agent = task.value("agentType", "");
-    const int depth = task.value("depth", 0);
-    const std::string summary = task.value("resultSummary", "");
-    const std::string err = task.value("errorMessage", "");
+    const std::string taskId = task.getString("taskId");
+    const std::string state = task.getString("state");
+    const std::string mode = task.getString("mode");
+    const std::string agent = task.getString("agentType");
+    const int depth = task.getInt("depth", 0);
+    const std::string summary = task.getString("resultSummary");
+    const std::string err = task.getString("errorMessage");
 
     std::string stateText = state;
     if (castor::platform::isStreamTty(false)) {
@@ -63,31 +63,29 @@ inline void printTaskSummary(const nlohmann::json &task)
     fmt::print(stdout, "\n");
 }
 
-inline void printSuccessOutput(const std::string &command, bool jsonOutput, const nlohmann::json &result)
+inline void printSuccessOutput(const std::string &command, bool jsonOutput, const castor::json::JsonValue &result)
 {
     if (jsonOutput) {
         fmt::print(stdout, "{}\n", result.dump());
         return;
     }
     if ((command == "spawn" || command == "send" || command == "stop" || command == "kill") &&
-        result.contains("task") && result["task"].is_object()) {
+        result["task"].isObject()) {
         printTaskSummary(result["task"]);
         return;
     }
-    if (command == "status" && result.contains("tasks") && result["tasks"].is_array()) {
+    if (command == "status" && result["tasks"].isArray()) {
         if (result["tasks"].empty()) {
             fmt::print(stdout, "No tasks found.\n");
             return;
         }
-        for (const auto &t : result["tasks"]) printTaskSummary(t);
+        for (const auto &t : result["tasks"].asArray()) printTaskSummary(t);
         return;
     }
     if (command == "wait") {
         fmt::print(stdout, "wakeReason={} timedOut={}\n",
-                   result.value("wakeReason", ""), result.value("timedOut", false) ? "true" : "false");
-        if (result.contains("tasks") && result["tasks"].is_array()) {
-            for (const auto &t : result["tasks"]) printTaskSummary(t);
-        }
+                   result.getString("wakeReason"), result.getBool("timedOut", false) ? "true" : "false");
+        for (const auto &t : result["tasks"].asArray()) printTaskSummary(t);
         return;
     }
     fmt::print(stdout, "{}\n", result.dump());

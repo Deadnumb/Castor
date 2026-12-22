@@ -346,7 +346,7 @@ int main(int argc, char *argv[])
     const castor::bench::SerializationBenchReport serRes = castor::bench::runSerializationBench();
     const IdleResult idleRes = measureIdleWakeups(app);
 
-    const std::size_t serErrors = serRes.nlohmannDom.errorCount
+    const std::size_t serErrors = serRes.jsonValueDom.errorCount
         + serRes.glazeReflected.errorCount
         + serRes.protobufHeap.errorCount
         + serRes.protobufArena.errorCount;
@@ -358,11 +358,11 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    const double glazeVsNlohmannSpeedup = serRes.nlohmannDom.medianRecordsPerSec > 0.0
-        ? serRes.glazeReflected.medianRecordsPerSec / serRes.nlohmannDom.medianRecordsPerSec
+    const double glazeVsJsonValueSpeedup = serRes.jsonValueDom.medianRecordsPerSec > 0.0
+        ? serRes.glazeReflected.medianRecordsPerSec / serRes.jsonValueDom.medianRecordsPerSec
         : 0.0;
-    const double protoArenaVsNlohmannSpeedup = serRes.nlohmannDom.medianRecordsPerSec > 0.0
-        ? serRes.protobufArena.medianRecordsPerSec / serRes.nlohmannDom.medianRecordsPerSec
+    const double protoArenaVsJsonValueSpeedup = serRes.jsonValueDom.medianRecordsPerSec > 0.0
+        ? serRes.protobufArena.medianRecordsPerSec / serRes.jsonValueDom.medianRecordsPerSec
         : 0.0;
 
     std::fprintf(stdout,
@@ -382,7 +382,7 @@ int main(int argc, char *argv[])
         "\n=== Serialization & Arena Benchmark (%d runs x %d batches x %d records) ===\n"
         "Codec               Median krec/s [min..max]        Wire MB/s   Allocs/batch (per rec)   Alloc KB/batch\n"
         "------------------  ------------------------------  ----------  -----------------------  --------------\n"
-        "nlohmann_json_dom   %7.1f [%7.1f..%7.1f]          %7.1f     %6zu (%6.2f)          %8.2f\n"
+        "jsonvalue_dom       %7.1f [%7.1f..%7.1f]          %7.1f     %6zu (%6.2f)          %8.2f\n"
         "glaze_reflected     %7.1f [%7.1f..%7.1f] (%4.2fx)  %7.1f     %6zu (%6.2f)          %8.2f\n"
         "protobuf_lite_heap  %7.1f [%7.1f..%7.1f]          %7.1f     %6zu (%6.2f)          %8.2f\n"
         "protobuf_lite_arena %7.1f [%7.1f..%7.1f] (%4.2fx)  %7.1f     %6zu (%6.2f)          %8.2f\n\n",
@@ -397,17 +397,17 @@ int main(int argc, char *argv[])
         latRes.p99Us,
         idleRes.wakeups2s, idleRes.cpuMs2s,
         serRes.sampleCount, serRes.batchesPerSample, serRes.recordsPerBatch,
-        serRes.nlohmannDom.medianRecordsPerSec / 1000.0,
-        serRes.nlohmannDom.minRecordsPerSec / 1000.0,
-        serRes.nlohmannDom.maxRecordsPerSec / 1000.0,
-        serRes.nlohmannDom.medianMbPerSec,
-        serRes.nlohmannDom.allocsPerBatch,
-        serRes.nlohmannDom.allocsPerRecord,
-        static_cast<double>(serRes.nlohmannDom.allocBytesPerBatch) / 1024.0,
+        serRes.jsonValueDom.medianRecordsPerSec / 1000.0,
+        serRes.jsonValueDom.minRecordsPerSec / 1000.0,
+        serRes.jsonValueDom.maxRecordsPerSec / 1000.0,
+        serRes.jsonValueDom.medianMbPerSec,
+        serRes.jsonValueDom.allocsPerBatch,
+        serRes.jsonValueDom.allocsPerRecord,
+        static_cast<double>(serRes.jsonValueDom.allocBytesPerBatch) / 1024.0,
         serRes.glazeReflected.medianRecordsPerSec / 1000.0,
         serRes.glazeReflected.minRecordsPerSec / 1000.0,
         serRes.glazeReflected.maxRecordsPerSec / 1000.0,
-        glazeVsNlohmannSpeedup,
+        glazeVsJsonValueSpeedup,
         serRes.glazeReflected.medianMbPerSec,
         serRes.glazeReflected.allocsPerBatch,
         serRes.glazeReflected.allocsPerRecord,
@@ -422,7 +422,7 @@ int main(int argc, char *argv[])
         serRes.protobufArena.medianRecordsPerSec / 1000.0,
         serRes.protobufArena.minRecordsPerSec / 1000.0,
         serRes.protobufArena.maxRecordsPerSec / 1000.0,
-        protoArenaVsNlohmannSpeedup,
+        protoArenaVsJsonValueSpeedup,
         serRes.protobufArena.medianMbPerSec,
         serRes.protobufArena.allocsPerBatch,
         serRes.protobufArena.allocsPerRecord,
@@ -450,9 +450,9 @@ int main(int argc, char *argv[])
         "    \"records_per_batch\": %d,\n"
         "    \"checksum_matched\": true,\n"
         "    \"error_count\": %zu,\n"
-        "    \"glaze_vs_nlohmann_speedup\": %.2f,\n"
-        "    \"protobuf_arena_vs_nlohmann_speedup\": %.2f,\n"
-        "    \"nlohmann_json_dom\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
+        "    \"glaze_vs_jsonvalue_speedup\": %.2f,\n"
+        "    \"protobuf_arena_vs_jsonvalue_speedup\": %.2f,\n"
+        "    \"jsonvalue_dom\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
         "    \"glaze_reflected\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
         "    \"protobuf_lite_heap\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu},\n"
         "    \"protobuf_lite_arena\": {\"median_krec_s\": %.1f, \"median_mb_s\": %.1f, \"allocs_per_batch\": %zu, \"alloc_bytes_per_batch\": %zu}\n"
@@ -476,12 +476,12 @@ int main(int argc, char *argv[])
         serRes.batchesPerSample,
         serRes.recordsPerBatch,
         serErrors,
-        glazeVsNlohmannSpeedup,
-        protoArenaVsNlohmannSpeedup,
-        serRes.nlohmannDom.medianRecordsPerSec / 1000.0,
-        serRes.nlohmannDom.medianMbPerSec,
-        serRes.nlohmannDom.allocsPerBatch,
-        serRes.nlohmannDom.allocBytesPerBatch,
+        glazeVsJsonValueSpeedup,
+        protoArenaVsJsonValueSpeedup,
+        serRes.jsonValueDom.medianRecordsPerSec / 1000.0,
+        serRes.jsonValueDom.medianMbPerSec,
+        serRes.jsonValueDom.allocsPerBatch,
+        serRes.jsonValueDom.allocBytesPerBatch,
         serRes.glazeReflected.medianRecordsPerSec / 1000.0,
         serRes.glazeReflected.medianMbPerSec,
         serRes.glazeReflected.allocsPerBatch,

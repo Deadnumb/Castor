@@ -263,6 +263,10 @@ ZERO_QT_FILE_STEMS = {
 
 QT_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:Q[A-Z]|Qt)')
 
+NLOHMANN_JSON_RE = re.compile(r"(?:nlohmann/json\.hpp|\bnlohmann_json\b|\bnlohmann::)")
+GLAZE_INCLUDE_RE = re.compile(r'#\s*include\s*[<"]glaze/')
+GLAZE_ALLOWED_CPP_FILES = {"src/runtime/drivers/codex_protocol.cpp"}
+
 WIN_UTF8_API_RE = re.compile(r"\b(MultiByteToWideChar|WideCharToMultiByte)\b")
 WIN_UTF8_ALLOWED_FILES = {"src/platform/win_utf8.h", "src/platform/win_utf8.cpp"}
 
@@ -868,6 +872,27 @@ def _is_neutral_platform_header(rel: str) -> bool:
     if p.suffix not in {".h", ".hpp"}:
         return False
     return not p.name.startswith(PLATFORM_IMPL_PREFIXES)
+
+
+def check_json_stack_discipline(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    glaze_allowed = (
+        (rel.startswith("src/core/json/") and rel.endswith(".cpp"))
+        or rel in GLAZE_ALLOWED_CPP_FILES
+    )
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        if NLOHMANN_JSON_RE.search(code):
+            violations.append(
+                f"{rel}:{idx} [no-nlohmann-json] nlohmann_json is banned; use castor::json::JsonValue "
+                f"(src/core/json/json_value.h) or typed codecs in src/core/json/."
+            )
+        if not glaze_allowed and GLAZE_INCLUDE_RE.search(code):
+            violations.append(
+                f"{rel}:{idx} [glaze-isolated] Direct <glaze/...> include is banned outside castor_json "
+                f".cpp files; route JSON serialization through src/core/json/."
+            )
+    return violations
 
 
 def check_platform_isolation(rel: str, text: str) -> list[str]:
@@ -1750,6 +1775,10 @@ def lint_repo(root: Path) -> list[str]:
                     violations.append(
                         f"{rel}:{idx} [no-gpl-qt] GPL-only Qt module is banned; stick to LGPLv3 Qt6 modules."
                     )
+                if NLOHMANN_JSON_RE.search(code):
+                    violations.append(
+                        f"{rel}:{idx} [no-nlohmann-json] nlohmann_json is banned; use glaze via castor_json."
+                    )
                 for pat, msg in BANNED_STACK_PATTERNS:
                     if pat.search(code):
                         violations.append(f"{rel}:{idx} [banned-api] {msg}")
@@ -1774,6 +1803,8 @@ def lint_repo(root: Path) -> list[str]:
                     violations.extend(check_no_handrolled_cli(rel, text))
                     violations.extend(check_no_raw_fprintf_in_runtime(rel, text))
                     violations.extend(check_platform_isolation(rel, text))
+            if path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
+                violations.extend(check_json_stack_discipline(rel, text))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
             violations.extend(check_canonical_terms(rel, text, term_rules))

@@ -5,7 +5,7 @@
 #include "runtime/scheduler.h"
 #include "runtime/session_registry.h"
 
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 
 #include <cstdint>
 #include <functional>
@@ -16,36 +16,24 @@ namespace castor::runtime {
 
 namespace rpc_json {
 
-inline std::string getString(const nlohmann::json &obj, const char *key, const std::string &def = {})
+// Typed member reads that fall back to def when obj is not an object, the key is missing,
+// or the member has another kind (integers must also fit the target range).
+inline std::string getString(const castor::json::JsonValue &obj, const char *key, const std::string &def = {})
 {
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_string()) return def;
-    return it->get<std::string>();
+    return obj.getString(key, def);
 }
 
-inline bool getBool(const nlohmann::json &obj, const char *key, bool def = false)
+inline bool getBool(const castor::json::JsonValue &obj, const char *key, bool def = false)
 {
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_boolean()) return def;
-    return it->get<bool>();
+    return obj.getBool(key, def);
 }
 
-inline std::uint64_t getUInt64(const nlohmann::json &obj, const char *key, std::uint64_t def = 0)
+inline std::uint64_t getUInt64(const castor::json::JsonValue &obj, const char *key, std::uint64_t def = 0)
 {
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end()) return def;
-    if (it->is_number_unsigned()) return it->get<std::uint64_t>();
-    if (it->is_number_integer()) {
-        const auto v = it->get<std::int64_t>();
-        return v >= 0 ? static_cast<std::uint64_t>(v) : def;
-    }
-    return def;
+    return obj.getUInt64(key, def);
 }
 
-inline std::uint32_t getUInt32(const nlohmann::json &obj, const char *key, std::uint32_t def = 0)
+inline std::uint32_t getUInt32(const castor::json::JsonValue &obj, const char *key, std::uint32_t def = 0)
 {
     const std::uint64_t v = getUInt64(obj, key, static_cast<std::uint64_t>(def));
     if (v > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
@@ -54,26 +42,9 @@ inline std::uint32_t getUInt32(const nlohmann::json &obj, const char *key, std::
     return static_cast<std::uint32_t>(v);
 }
 
-inline int getInt(const nlohmann::json &obj, const char *key, int def = 0)
+inline int getInt(const castor::json::JsonValue &obj, const char *key, int def = 0)
 {
-    if (!obj.is_object()) return def;
-    const auto it = obj.find(key);
-    if (it == obj.end()) return def;
-    if (it->is_number_integer()) {
-        const auto v = it->get<std::int64_t>();
-        if (v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) {
-            return def;
-        }
-        return static_cast<int>(v);
-    }
-    if (it->is_number_unsigned()) {
-        const auto v = it->get<std::uint64_t>();
-        if (v > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-            return def;
-        }
-        return static_cast<int>(v);
-    }
-    return def;
+    return obj.getInt(key, def);
 }
 
 } // namespace rpc_json

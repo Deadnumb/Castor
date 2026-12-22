@@ -10,6 +10,7 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | Build with `xmake` only (no `CMakeLists.txt`); LGPLv3 Qt 6 modules only                                                                                                                            | `xmake lint` (`[no-cmake]`, `[no-gpl-qt]`)                                                                       |
 | Every third-party dependency registered in `schema/dependency-licenses.json` (no GPL/AGPL/SSPL/proprietary; LGPL/MPL dynamic-only)                                                                 | `xmake lint` (`[dependency-license]`)                                                                            |
 | No Qt headers in core, platform, runtime, or CLI modules                                                                                                                                           | `xmake lint` (`[no-qt-in-core]`)                                                                                 |
+| Single JSON library (`glaze` isolated strictly inside `castor_json` `.cpp` files; no `nlohmann_json`)                                                                                              | `xmake lint` (`[no-nlohmann-json]`, `[glaze-isolated]`)                                                          |
 | Single Win32 UTF-8 conversion boundary (`src/platform/win_utf8.h`)                                                                                                                                 | `xmake lint` (`[single-win-utf8]`)                                                                               |
 | OS headers, `#ifdef` OS guards, and `win_*`/`posix_*`/`conpty_*` imports stay strictly inside OS-specific files under `src/platform/` (zero tolerance outside `src/platform/` and in neutral `src/platform/` headers) | `xmake lint` (`[no-platform-impl-import]`, `[no-os-headers-outside-platform]`, `[no-os-ifdef-outside-platform]`) |
 | Entrypoints `src/*/main.cpp` stay &lt;= 220 lines and use `CLI::App` (no `argv[i]` loops)                                                                                                          | `xmake lint` (`[slim-entrypoint]`, `[no-handrolled-cli]`)                                                        |
@@ -41,8 +42,7 @@ Check this table and `xmake.lua` before writing >80 lines of non-domain infrastr
 | Logging & formatting               | `spdlog` / `fmt` (`<spdlog/spdlog.h>`, `<spdlog/fmt/fmt.h>`)             |
 | Async & coroutines                 | `Asio` (standalone, `<asio.hpp>`)                                        |
 | Control-plane contracts & RPC wire | `Buf` + `protobuf-cpp` (`libprotobuf-lite`, `<google/protobuf/arena.h>`) |
-| Typed JSON & NDJSON reflection     | `glaze` (`<glaze/glaze.hpp>`, isolated to `castor_json`)                 |
-| Dynamic/unstructured JSON          | `nlohmann_json` (`<nlohmann/json.hpp>`)                                  |
+| Typed & dynamic JSON / NDJSON      | `glaze` (`src/core/json/`, isolated to `castor_json`)                    |
 | Git operations                     | `libgit2` (`<git2.h>`)                                                   |
 | Syntax highlighting                | `tree-sitter` (`<tree_sitter/api.h>`)                                    |
 | Markdown parsing                   | `md4c` (`<md4c.h>`)                                                      |

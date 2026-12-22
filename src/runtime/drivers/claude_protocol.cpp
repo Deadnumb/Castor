@@ -1,6 +1,6 @@
 #include "runtime/drivers/claude_protocol.h"
 
-#include <nlohmann/json.hpp>
+#include "core/json/json_value.h"
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
@@ -13,7 +13,7 @@ namespace castor::claude {
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = castor::json::JsonValue;
 
 constexpr std::size_t kMaxToolDetailBytes = 160;
 constexpr std::size_t kMaxToolOutputBytes = 16384;
@@ -29,33 +29,26 @@ std::string toLowerAscii(std::string_view sv)
 
 std::string jsonStringField(const Json &obj, std::string_view key)
 {
-    if (!obj.is_object()) return {};
-    const auto it = obj.find(key);
-    if (it == obj.end() || !it->is_string()) return {};
-    return it->get<std::string>();
+    return obj.getString(key);
 }
 
 std::int64_t jsonInt64Field(const Json &obj, std::string_view key)
 {
-    if (!obj.is_object()) return 0;
-    const auto it = obj.find(key);
-    if (it == obj.end()) return 0;
-    if (it->is_number_integer()) return it->get<std::int64_t>();
-    if (it->is_number_unsigned()) return static_cast<std::int64_t>(it->get<std::uint64_t>());
-    if (it->is_number_float()) return static_cast<std::int64_t>(it->get<double>());
+    const Json *it = obj.find(key);
+    if (it == nullptr) return 0;
+    if (it->isInt()) return it->asInt64();
+    if (it->isDouble()) return static_cast<std::int64_t>(it->asDouble());
     return 0;
 }
 
 bool jsonBoolField(const Json &obj, std::string_view key)
 {
-    if (!obj.is_object()) return false;
-    const auto it = obj.find(key);
-    return it != obj.end() && it->is_boolean() && it->get<bool>();
+    return obj.getBool(key, false);
 }
 
 void populateUsage(const Json &usageObj, TokenUsageSnapshot &out)
 {
-    if (!usageObj.is_object()) return;
+    if (!usageObj.isObject()) return;
     bool any = false;
     if (usageObj.contains("input_tokens")) {
         out.inputTokens = jsonInt64Field(usageObj, "input_tokens");
@@ -83,11 +76,11 @@ void populateUsage(const Json &usageObj, TokenUsageSnapshot &out)
 void populateModelContextWindow(const Json &root, std::string_view preferredModel, TokenUsageSnapshot &out)
 {
     const auto it = root.find("modelUsage");
-    if (it == root.end() || !it->is_object()) return;
+    if (it == nullptr || !it->isObject()) return;
 
     std::int64_t fallbackWindow = 0;
-    for (const auto &[modelKey, entry] : it->items()) {
-        if (!entry.is_object()) continue;
+    for (const auto &[modelKey, entry] : it->asObject()) {
+        if (!entry.isObject()) continue;
         const std::int64_t cw = jsonInt64Field(entry, "contextWindow");
         if (cw <= 0) continue;
         if (!preferredModel.empty() && modelKey == preferredModel) {
@@ -105,8 +98,8 @@ void populateModelContextWindow(const Json &root, std::string_view preferredMode
 
 std::string formatToolInputSummary(std::string_view toolName, const Json &input)
 {
-    if (!input.is_object()) {
-        return input.is_string() ? truncateBytes(input.get<std::string>(), kMaxToolDetailBytes) : std::string{};
+    if (!input.isObject()) {
+        return input.isString() ? truncateBytes(input.asString(), kMaxToolDetailBytes) : std::string{};
     }
 
     const std::string lower = toLowerAscii(toolName);
@@ -157,15 +150,15 @@ std::string formatToolInputSummary(std::string_view toolName, const Json &input)
 std::string extractToolResultText(const Json &block)
 {
     const auto it = block.find("content");
-    if (it == block.end() || it->is_null()) return {};
-    if (it->is_string()) return truncateBytes(it->get<std::string>(), kMaxToolOutputBytes);
-    if (it->is_array()) {
+    if (it == nullptr || it->isNull()) return {};
+    if (it->isString()) return truncateBytes(it->asString(), kMaxToolOutputBytes);
+    if (it->isArray()) {
         std::string out;
-        for (const auto &part : *it) {
-            if (part.is_string()) {
+        for (const auto &part : it->asArray()) {
+            if (part.isString()) {
                 if (!out.empty()) out += '\n';
-                out += part.get<std::string>();
-            } else if (part.is_object()) {
+                out += part.asString();
+            } else if (part.isObject()) {
                 const std::string text = jsonStringField(part, "text");
                 if (!text.empty()) {
                     if (!out.empty()) out += '\n';
@@ -176,7 +169,7 @@ std::string extractToolResultText(const Json &block)
         }
         return truncateBytes(out, kMaxToolOutputBytes);
     }
-    if (it->is_object()) {
+    if (it->isObject()) {
         return truncateBytes(it->dump(), kMaxToolOutputBytes);
     }
     return {};
@@ -186,12 +179,12 @@ std::string extractResultErrors(const Json &doc)
 {
     std::string combined;
     const auto errIt = doc.find("errors");
-    if (errIt != doc.end() && errIt->is_array()) {
-        for (const auto &entry : *errIt) {
+    if (errIt != nullptr && errIt->isArray()) {
+        for (const auto &entry : errIt->asArray()) {
             std::string piece;
-            if (entry.is_string()) {
-                piece = trimAscii(entry.get<std::string>());
-            } else if (entry.is_object()) {
+            if (entry.isString()) {
+                piece = trimAscii(entry.asString());
+            } else if (entry.isObject()) {
                 piece = trimAscii(jsonStringField(entry, "message"));
                 if (piece.empty()) piece = trimAscii(jsonStringField(entry, "error"));
                 if (piece.empty()) piece = entry.dump();
@@ -373,8 +366,8 @@ IncomingMessage parseIncomingLine(std::string_view line)
         return msg;
     }
 
-    const Json doc = Json::parse(trimmed, nullptr, false);
-    if (!doc.is_object()) {
+    const Json doc = castor::json::parseJson(trimmed).value;
+    if (!doc.isObject()) {
         return msg;
     }
 
@@ -395,11 +388,11 @@ IncomingMessage parseIncomingLine(std::string_view line)
         if (msg.subtype == "init") {
             msg.kind = IncomingKind::SystemInit;
             msg.model = jsonStringField(doc, "model");
-            if (const auto toolsIt = doc.find("tools"); toolsIt != doc.end() && toolsIt->is_array()) {
-                for (const auto &t : *toolsIt) {
-                    if (t.is_string()) {
-                        msg.tools.push_back(t.get<std::string>());
-                    } else if (t.is_object()) {
+            if (const auto toolsIt = doc.find("tools"); toolsIt != nullptr && toolsIt->isArray()) {
+                for (const auto &t : toolsIt->asArray()) {
+                    if (t.isString()) {
+                        msg.tools.push_back(t.asString());
+                    } else if (t.isObject()) {
                         const std::string name = jsonStringField(t, "name");
                         if (!name.empty()) msg.tools.push_back(name);
                     }
@@ -437,7 +430,7 @@ IncomingMessage parseIncomingLine(std::string_view line)
 
     if (msg.type == "stream_event") {
         const auto evIt = doc.find("event");
-        if (evIt == doc.end() || !evIt->is_object()) {
+        if (evIt == nullptr || !evIt->isObject()) {
             msg.kind = IncomingKind::Suppressed;
             msg.bucket = ClaudeEventBucket::SuppressedBenign;
             return msg;
@@ -447,11 +440,11 @@ IncomingMessage parseIncomingLine(std::string_view line)
         msg.subtype = evType;
         msg.bucket = classifyClaudeEvent(msg.type, evType, false);
         if (evType == "content_block_delta") {
-            if (ev.contains("index") && ev["index"].is_number_integer()) {
-                msg.contentBlockIndex = ev["index"].get<int>();
+            if (ev.contains("index") && ev["index"].isInt()) {
+                msg.contentBlockIndex = ev["index"].asInt();
             }
             const auto deltaIt = ev.find("delta");
-            if (deltaIt != ev.end() && deltaIt->is_object()) {
+            if (deltaIt != nullptr && deltaIt->isObject()) {
                 const std::string deltaType = jsonStringField(*deltaIt, "type");
                 if (deltaType == "text_delta") {
                     msg.kind = IncomingKind::TextDelta;
@@ -470,9 +463,9 @@ IncomingMessage parseIncomingLine(std::string_view line)
         }
         if (evType == "message_start") {
             msg.kind = IncomingKind::MessageStart;
-            if (const auto mIt = ev.find("message"); mIt != ev.end() && mIt->is_object()) {
+            if (const auto mIt = ev.find("message"); mIt != nullptr && mIt->isObject()) {
                 msg.model = jsonStringField(*mIt, "model");
-                if (const auto uIt = mIt->find("usage"); uIt != mIt->end()) {
+                if (const auto uIt = mIt->find("usage"); uIt != nullptr) {
                     populateUsage(*uIt, msg.tokenUsage);
                 }
             }
@@ -480,7 +473,7 @@ IncomingMessage parseIncomingLine(std::string_view line)
         }
         if (evType == "message_delta") {
             msg.kind = IncomingKind::MessageDelta;
-            if (const auto uIt = ev.find("usage"); uIt != ev.end()) {
+            if (const auto uIt = ev.find("usage"); uIt != nullptr) {
                 populateUsage(*uIt, msg.tokenUsage);
             }
             return msg;
@@ -493,12 +486,12 @@ IncomingMessage parseIncomingLine(std::string_view line)
         msg.bucket = ClaudeEventBucket::TimelineSubstantive;
         msg.kind = IncomingKind::AssistantMessage;
         const auto mIt = doc.find("message");
-        if (mIt != doc.end() && mIt->is_object()) {
+        if (mIt != nullptr && mIt->isObject()) {
             msg.model = jsonStringField(*mIt, "model");
             const auto cIt = mIt->find("content");
-            if (cIt != mIt->end() && cIt->is_array()) {
-                for (const auto &block : *cIt) {
-                    if (!block.is_object()) continue;
+            if (cIt != nullptr && cIt->isArray()) {
+                for (const auto &block : cIt->asArray()) {
+                    if (!block.isObject()) continue;
                     const std::string btype = jsonStringField(block, "type");
                     ContentBlock cb;
                     if (btype == "tool_use") {
@@ -507,7 +500,7 @@ IncomingMessage parseIncomingLine(std::string_view line)
                         cb.name = jsonStringField(block, "name");
                         cb.toolKind = toolKindForClaudeTool(cb.name);
                         const auto inIt = block.find("input");
-                        cb.detail = (inIt != block.end()) ? formatToolInputSummary(cb.name, *inIt) : std::string{};
+                        cb.detail = (inIt != nullptr) ? formatToolInputSummary(cb.name, *inIt) : std::string{};
                         cb.title = cb.detail.empty() ? cb.name : truncateBytes(cb.name + " · " + cb.detail, 96);
                         msg.blocks.push_back(std::move(cb));
                     } else if (btype == "thinking") {
@@ -529,11 +522,11 @@ IncomingMessage parseIncomingLine(std::string_view line)
         msg.bucket = ClaudeEventBucket::TimelineSubstantive;
         msg.kind = IncomingKind::ToolResultMessage;
         const auto mIt = doc.find("message");
-        if (mIt != doc.end() && mIt->is_object()) {
+        if (mIt != nullptr && mIt->isObject()) {
             const auto cIt = mIt->find("content");
-            if (cIt != mIt->end() && cIt->is_array()) {
-                for (const auto &block : *cIt) {
-                    if (!block.is_object()) continue;
+            if (cIt != nullptr && cIt->isArray()) {
+                for (const auto &block : cIt->asArray()) {
+                    if (!block.isObject()) continue;
                     if (jsonStringField(block, "type") != "tool_result") continue;
                     ContentBlock cb;
                     cb.type = ContentBlock::Type::ToolResult;
@@ -555,7 +548,7 @@ IncomingMessage parseIncomingLine(std::string_view line)
             msg.durationMs = jsonInt64Field(doc, "duration_ms");
             msg.hasDurationMs = msg.durationMs > 0;
         }
-        if (const auto uIt = doc.find("usage"); uIt != doc.end()) {
+        if (const auto uIt = doc.find("usage"); uIt != nullptr) {
             populateUsage(*uIt, msg.tokenUsage);
         }
         populateModelContextWindow(doc, {}, msg.tokenUsage);
@@ -575,10 +568,10 @@ IncomingMessage parseIncomingLine(std::string_view line)
         msg.bucket = ClaudeEventBucket::StatusChrome;
         msg.kind = IncomingKind::ControlRequest;
         msg.requestId = jsonStringField(doc, "request_id");
-        if (const auto reqIt = doc.find("request"); reqIt != doc.end() && reqIt->is_object()) {
+        if (const auto reqIt = doc.find("request"); reqIt != nullptr && reqIt->isObject()) {
             msg.requestSubtype = jsonStringField(*reqIt, "subtype");
             msg.requestToolName = jsonStringField(*reqIt, "tool_name");
-            if (const auto inIt = reqIt->find("input"); inIt != reqIt->end()) {
+            if (const auto inIt = reqIt->find("input"); inIt != nullptr) {
                 msg.requestInputJson = inIt->dump();
             } else {
                 msg.requestInputJson = "{}";
@@ -642,13 +635,13 @@ std::vector<std::string> buildLaunchArgs(const LaunchOptions &options)
 
 std::string encodeUserMessage(std::string_view text)
 {
-    Json doc = {
+    Json doc = Json::object({
         {"type", "user"},
-        {"message", {
+        {"message", Json::object({
             {"role", "user"},
-            {"content", Json::array({{{"type", "text"}, {"text", std::string(text)}}})},
-        }},
-    };
+            {"content", Json::array({Json::object({{"type", "text"}, {"text", std::string(text)}})})},
+        })},
+    });
     return doc.dump() + "\n";
 }
 
@@ -661,31 +654,31 @@ std::string encodeControlResponse(std::string_view requestId,
     if (allow) {
         Json parsedInput = Json::object();
         if (!updatedInputJson.empty()) {
-            Json candidate = Json::parse(updatedInputJson, nullptr, false);
-            if (!candidate.is_discarded()) {
-                parsedInput = std::move(candidate);
+            castor::json::JsonParseResult candidate = castor::json::parseJson(updatedInputJson);
+            if (candidate.ok) {
+                parsedInput = std::move(candidate.value);
             }
         }
-        decision = {
+        decision = Json::object({
             {"behavior", "allow"},
             {"updatedInput", std::move(parsedInput)},
-        };
+        });
     } else {
-        decision = {
+        decision = Json::object({
             {"behavior", "deny"},
             {"message", denyMessage.empty() ? std::string("Denied by Castor approval policy")
                                             : std::string(denyMessage)},
-        };
+        });
     }
 
-    Json doc = {
+    Json doc = Json::object({
         {"type", "control_response"},
-        {"response", {
+        {"response", Json::object({
             {"subtype", "success"},
             {"request_id", std::string(requestId)},
             {"response", std::move(decision)},
-        }},
-    };
+        })},
+    });
     return doc.dump() + "\n";
 }
 
@@ -705,8 +698,8 @@ ApprovalDecision evaluateToolApproval(std::string_view approvalPolicy,
             return {true, "auto-approved (policy: auto-edit)"};
         }
         if (isShellTool(lowerTool)) {
-            const Json input = Json::parse(inputJson, nullptr, false);
-            const std::string cmd = input.is_object() ? jsonStringField(input, "command") : std::string(inputJson);
+            const Json input = castor::json::parseJson(inputJson).value;
+            const std::string cmd = input.isObject() ? jsonStringField(input, "command") : std::string(inputJson);
             if (isDestructiveShellCommand(cmd)) {
                 return {false, "Blocked potentially destructive command under auto-edit policy"};
             }

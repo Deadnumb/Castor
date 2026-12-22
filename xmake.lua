@@ -48,7 +48,6 @@ add_requires("xmake::md4c", {alias = "md4c"})
 add_requires("xmake::asio 1.36.0", {alias = "asio"})
 add_requires("xmake::cli11 v2.5.0", {alias = "cli11", configs = {cmake = false}})
 add_requires("xmake::spdlog v1.15.3", {alias = "spdlog", configs = {header_only = true}})
-add_requires("xmake::nlohmann_json", {alias = "nlohmann_json"})
 add_requires("xmake::glaze v9.1.0", {alias = "glaze", configs = {ssl = false}})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
 add_requireconfs("protobuf-cpp.abseil", {configs = {cxx_standard = "20"}})
@@ -150,6 +149,7 @@ target("castor_json")
     add_includedirs("src", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/Zc:preprocessor", "/permissive-", {tools = "cl"})
     add_files(
+        "src/core/json/json_value.cpp",
         "src/core/json/storage_codec.cpp",
         "src/core/json/runtime_codec.cpp",
         "src/core/json/agent_wire.cpp",
@@ -161,7 +161,7 @@ target_end()
 target("castor_core")
     set_kind("static")
     add_deps("castor_ts_grammars", "castor_contracts", "castor_json", {public = true})
-    add_packages("asio", "cli11", "spdlog", "nlohmann_json", "tree-sitter", "castor_libgit2", {public = true})
+    add_packages("asio", "cli11", "spdlog", "tree-sitter", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})

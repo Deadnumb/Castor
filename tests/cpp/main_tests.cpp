@@ -1,9 +1,9 @@
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 #include "core/ring_buffer.h"
 
 #include <asio.hpp>
 #include <git2.h>
-#include <nlohmann/json.hpp>
 #include <tree_sitter/api.h>
 
 #include <cstdio>
@@ -44,8 +44,9 @@ int main()
     CASTOR_CHECK(rb.read(reinterpret_cast<std::uint8_t *>(out2.data()), out2.size()) == out2.size());
     CASTOR_CHECK(out2 == payload2);
 
-    // Verify Protocol v2 incremental binary framing + nlohmann_json.
-    const nlohmann::json hello = {{"version", 2}, {"client", "castor_tests"}};
+    // Verify Protocol v2 incremental binary framing with a JSON payload.
+    const castor::json::JsonValue hello =
+        castor::json::JsonValue::object({{"version", 2}, {"client", "castor_tests"}});
     const auto wire = castor::protocol::encodeJsonFrame(
         castor::protocol::FrameType::Hello, hello.dump(), 0);
     castor::protocol::FrameStreamDecoder dec;
@@ -55,8 +56,9 @@ int main()
     const auto frame = dec.popFrame();
     CASTOR_CHECK(frame.has_value());
     CASTOR_CHECK(frame->type == castor::protocol::FrameType::Hello);
-    const auto parsed = nlohmann::json::parse(frame->payloadAsString());
-    CASTOR_CHECK(parsed["version"] == 2);
+    const auto parsed = castor::json::parseJson(frame->payloadAsString());
+    CASTOR_CHECK(parsed.ok);
+    CASTOR_CHECK(parsed.value["version"] == 2);
 
     // Verify standalone Asio + C++20 coroutine linkage.
     asio::io_context io;

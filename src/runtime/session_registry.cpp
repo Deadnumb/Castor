@@ -6,6 +6,8 @@
 
 namespace castor::runtime {
 
+using castor::json::JsonValue;
+
 namespace {
 
 std::string kindToString(SessionKind k)
@@ -60,9 +62,9 @@ void deactivateOwnerSinks(std::vector<SinkPtr> &vec, std::uint64_t ownerTag)
 
 } // namespace
 
-nlohmann::json SessionRecord::toJson() const
+JsonValue SessionRecord::toJson() const
 {
-    return {
+    return JsonValue::object({
         {"id", id},
         {"kind", kindToString(kind)},
         {"title", title},
@@ -76,18 +78,18 @@ nlohmann::json SessionRecord::toJson() const
         {"updatedAtMs", updatedAtMs},
         {"cols", cols},
         {"rows", rows},
-    };
+    });
 }
 
-nlohmann::json SessionEvent::toJson() const
+JsonValue SessionEvent::toJson() const
 {
-    return {
+    return JsonValue::object({
         {"sessionId", sessionId},
         {"seq", seq},
         {"type", type},
         {"payload", payload},
         {"timestampMs", timestampMs},
-    };
+    });
 }
 
 SessionRegistry::SessionRegistry(castor::core::RuntimeStore *store,
@@ -119,9 +121,9 @@ std::string SessionRegistry::generateSessionId(SessionKind kind)
 void SessionRegistry::persistSessionsLocked()
 {
     if (!m_store) return;
-    nlohmann::json arr = nlohmann::json::array();
+    JsonValue arr = JsonValue::array();
     for (const auto &kv : m_sessions) {
-        arr.push_back(kv.second->record.toJson());
+        arr.append(kv.second->record.toJson());
     }
     m_store->saveSessions(arr);
 }
@@ -129,9 +131,9 @@ void SessionRegistry::persistSessionsLocked()
 void SessionRegistry::persistEventsLocked(const SessionEntry &entry)
 {
     if (!m_store) return;
-    nlohmann::json arr = nlohmann::json::array();
+    JsonValue arr = JsonValue::array();
     for (const auto &ev : entry.events) {
-        arr.push_back(ev.toJson());
+        arr.append(ev.toJson());
     }
     m_store->saveSessionEvents(entry.record.id, arr);
 }
@@ -139,29 +141,29 @@ void SessionRegistry::persistEventsLocked(const SessionEntry &entry)
 void SessionRegistry::loadFromStore()
 {
     if (!m_store) return;
-    const nlohmann::json arr = m_store->loadSessions();
-    if (!arr.is_array()) return;
+    const JsonValue arr = m_store->loadSessions();
+    if (!arr.isArray()) return;
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    for (const auto &item : arr) {
-        if (!item.is_object()) continue;
-        const std::string id = item.value("id", std::string());
+    for (const auto &item : arr.asArray()) {
+        if (!item.isObject()) continue;
+        const std::string id = item.getString("id");
         if (id.empty() || m_sessions.count(id) > 0) continue;
 
         auto entry = std::make_unique<SessionEntry>();
         entry->record.id = id;
-        entry->record.kind = stringToKind(item.value("kind", std::string("chat")));
-        entry->record.title = item.value("title", id);
-        entry->record.projectPath = item.value("projectPath", std::string());
-        entry->record.cwd = item.value("cwd", std::string());
-        entry->record.vendor = item.value("vendor", std::string("openai"));
-        entry->record.status = item.value("status", std::string("idle"));
-        entry->record.streamId = item.value("streamId", 0u);
-        entry->record.lastSeq = item.value("lastSeq", static_cast<std::uint64_t>(0));
-        entry->record.createdAtMs = item.value("createdAtMs", static_cast<std::int64_t>(0));
-        entry->record.updatedAtMs = item.value("updatedAtMs", static_cast<std::int64_t>(0));
-        entry->record.cols = item.value("cols", 120);
-        entry->record.rows = item.value("rows", 30);
+        entry->record.kind = stringToKind(item.getString("kind", "chat"));
+        entry->record.title = item.getString("title", id);
+        entry->record.projectPath = item.getString("projectPath");
+        entry->record.cwd = item.getString("cwd");
+        entry->record.vendor = item.getString("vendor", "openai");
+        entry->record.status = item.getString("status", "idle");
+        entry->record.streamId = static_cast<std::uint32_t>(item.getUInt64("streamId", 0));
+        entry->record.lastSeq = item.getUInt64("lastSeq", 0);
+        entry->record.createdAtMs = item.getInt64("createdAtMs", 0);
+        entry->record.updatedAtMs = item.getInt64("updatedAtMs", 0);
+        entry->record.cols = item.getInt("cols", 120);
+        entry->record.rows = item.getInt("rows", 30);
 
         if (entry->record.streamId >= m_nextStreamId) {
             m_nextStreamId = entry->record.streamId + 1;
@@ -170,16 +172,16 @@ void SessionRegistry::loadFromStore()
             m_streamToSession[entry->record.streamId] = id;
         }
 
-        const nlohmann::json eventsJson = m_store->loadSessionEvents(id);
-        if (eventsJson.is_array()) {
-            for (const auto &evj : eventsJson) {
-                if (!evj.is_object()) continue;
+        const JsonValue eventsJson = m_store->loadSessionEvents(id);
+        if (eventsJson.isArray()) {
+            for (const auto &evj : eventsJson.asArray()) {
+                if (!evj.isObject()) continue;
                 SessionEvent ev;
                 ev.sessionId = id;
-                ev.seq = evj.value("seq", static_cast<std::uint64_t>(0));
-                ev.type = evj.value("type", std::string("event"));
-                ev.payload = evj.contains("payload") ? evj["payload"] : nlohmann::json::object();
-                ev.timestampMs = evj.value("timestampMs", static_cast<std::int64_t>(0));
+                ev.seq = evj.getUInt64("seq", 0);
+                ev.type = evj.getString("type", "event");
+                ev.payload = evj.contains("payload") ? evj["payload"] : JsonValue::object();
+                ev.timestampMs = evj.getInt64("timestampMs", 0);
                 if (ev.seq > entry->record.lastSeq) {
                     entry->record.lastSeq = ev.seq;
                 }
@@ -323,7 +325,7 @@ SessionRecord SessionRegistry::createTerminalSession(std::string title,
         },
         [this, id](int exitCode) {
             updateStatus(id, exitCode == 0 ? "completed" : "failed");
-            appendEvent(id, "terminal.exit", {{"exitCode", exitCode}});
+            appendEvent(id, "terminal.exit", castor::json::JsonValue::object({{"exitCode", exitCode}}));
         },
         errorOut);
 
@@ -426,7 +428,7 @@ bool SessionRegistry::terminateSession(const std::string &sessionId, const char 
         ptyToStop->stop();
         if (m_journal && pid != 0) m_journal->remove(pid);
     }
-    appendEvent(sessionId, "session.status", {{"status", finalStatus}});
+    appendEvent(sessionId, "session.status", castor::json::JsonValue::object({{"status", finalStatus}}));
     return true;
 }
 
@@ -442,7 +444,7 @@ bool SessionRegistry::killSession(const std::string &sessionId)
 
 std::uint64_t SessionRegistry::appendEvent(const std::string &sessionId,
                                            std::string type,
-                                           nlohmann::json payload)
+                                           JsonValue payload)
 {
     SessionEvent ev;
     std::vector<std::shared_ptr<Subscription>> liveTargets;

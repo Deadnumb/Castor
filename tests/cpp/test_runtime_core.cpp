@@ -2,6 +2,7 @@
 #include "runtime/scheduler.h"
 #include "runtime/session_registry.h"
 #include "core/git/libgit2_service.h"
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 #include "core/storage/async_writer.h"
 #include "core/storage/runtime_store.h"
@@ -11,7 +12,6 @@
 #include "runtime/orchestration/orchestrator.h"
 
 #include <git2.h>
-#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -23,6 +23,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+using castor::json::JsonValue;
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -290,7 +292,7 @@ bool testSessionRegistryAndPersistence()
         RT_CHECK(!sessionId.empty());
 
         for (int i = 1; i <= 5; ++i) {
-            const auto seq = reg.appendEvent(sessionId, "msg", {{"index", i}});
+            const auto seq = reg.appendEvent(sessionId, "msg", JsonValue::object({{"index", i}}));
             RT_CHECK(seq == static_cast<std::uint64_t>(i));
         }
 
@@ -299,9 +301,9 @@ bool testSessionRegistryAndPersistence()
             seenSeqs.push_back(ev.seq);
         });
         RT_CHECK(subId != 0);
-        RT_CHECK(reg.appendEvent(sessionId, "msg", {{"index", 6}}) == 6);
+        RT_CHECK(reg.appendEvent(sessionId, "msg", JsonValue::object({{"index", 6}})) == 6);
         reg.unsubscribe(subId);
-        RT_CHECK(reg.appendEvent(sessionId, "msg", {{"index", 7}}) == 7);
+        RT_CHECK(reg.appendEvent(sessionId, "msg", JsonValue::object({{"index", 7}})) == 7);
 
         RT_CHECK((seenSeqs == std::vector<std::uint64_t>{3, 4, 5, 6}));
 
@@ -417,8 +419,8 @@ bool testIpcServerLivePipe()
     cfg.instanceName = "ipc-test";
 
     castor::runtime::IpcServer server(sched, sessions, git, cfg);
-    server.registerRpcHandler("test.echo", [](const nlohmann::json &params, const std::string &callerToken) {
-        return nlohmann::json{{"echo", params}, {"tokenSeen", callerToken}};
+    server.registerRpcHandler("test.echo", [](const JsonValue &params, const std::string &callerToken) {
+        return JsonValue::object({{"echo", params}, {"tokenSeen", callerToken}});
     });
     server.setStopHandler([&]() {
         server.stop();
@@ -439,7 +441,7 @@ bool testIpcServerLivePipe()
                 std::string badErr;
                 bool timedOut = false;
                 RT_CHECK(bad.connect(badErr));
-                const nlohmann::json badHello = {{"version", 2}, {"token", "wrong-token"}};
+                const JsonValue badHello = JsonValue::object({{"version", 2}, {"token", "wrong-token"}});
                 RT_CHECK(bad.sendFrame(
                     makeProtocolFrame(castor::protocol::FrameType::Hello, badHello.dump()),
                     badErr));
@@ -458,12 +460,12 @@ bool testIpcServerLivePipe()
             std::string cliErr;
             bool timedOut = false;
             RT_CHECK(cli.connect(cliErr));
-            const nlohmann::json hello = {{"version", 2}, {"token", token}};
+            const JsonValue hello = JsonValue::object({{"version", 2}, {"token", token}});
             RT_CHECK(cli.sendFrame(
                 makeProtocolFrame(castor::protocol::FrameType::Hello, hello.dump()), cliErr));
             const auto ack = cli.recvFrame(5000, timedOut, cliErr);
             RT_CHECK(ack.has_value() && ack->type == castor::protocol::FrameType::HelloAck);
-            const auto ackJson = nlohmann::json::parse(ack->payloadAsString());
+            const JsonValue ackJson = castor::json::parseJson(ack->payloadAsString()).value;
             RT_CHECK(ackJson["version"] == 2);
 
             // Ping / Pong
@@ -474,9 +476,9 @@ bool testIpcServerLivePipe()
             RT_CHECK(pong.has_value() && pong->type == castor::protocol::FrameType::Pong);
             RT_CHECK(pong->payloadAsString() == pingPayload);
 
-            auto rpcCall = [&](int id, const std::string &method, const nlohmann::json &params,
-                               const std::string &overrideToken = {}) -> std::optional<nlohmann::json> {
-                nlohmann::json req = {{"id", id}, {"method", method}, {"params", params}};
+            auto rpcCall = [&](int id, const std::string &method, const JsonValue &params,
+                               const std::string &overrideToken = {}) -> std::optional<JsonValue> {
+                JsonValue req = JsonValue::object({{"id", id}, {"method", method}, {"params", params}});
                 if (!overrideToken.empty()) req["token"] = overrideToken;
                 if (!cli.sendFrame(
                         makeProtocolFrame(castor::protocol::FrameType::RpcRequest, req.dump()),
@@ -487,51 +489,51 @@ bool testIpcServerLivePipe()
                 if (!f.has_value() || f->type != castor::protocol::FrameType::RpcResponse) {
                     return std::nullopt;
                 }
-                return nlohmann::json::parse(f->payloadAsString());
+                return castor::json::parseJson(f->payloadAsString()).value;
             };
 
-            const auto pingResp = rpcCall(1, "runtime.ping", nlohmann::json::object());
+            const auto pingResp = rpcCall(1, "runtime.ping", JsonValue::object());
             RT_CHECK(pingResp.has_value() && (*pingResp)["result"]["ok"] == true);
 
-            const auto echoResp = rpcCall(2, "test.echo", {{"msg", "hi"}}, "scoped-child-tok");
+            const auto echoResp = rpcCall(2, "test.echo", JsonValue::object({{"msg", "hi"}}), "scoped-child-tok");
             RT_CHECK(echoResp.has_value());
             RT_CHECK((*echoResp)["result"]["echo"]["msg"] == "hi");
             RT_CHECK((*echoResp)["result"]["tokenSeen"] == "scoped-child-tok");
 
-            const auto sessResp = rpcCall(3, "session.create", {{"title", "IPC Chat"}});
+            const auto sessResp = rpcCall(3, "session.create", JsonValue::object({{"title", "IPC Chat"}}));
             RT_CHECK(sessResp.has_value());
-            const std::string sessionId = (*sessResp)["result"]["id"].get<std::string>();
+            const std::string sessionId = (*sessResp)["result"]["id"].asString();
             RT_CHECK(!sessionId.empty());
 
-            const auto gitResp = rpcCall(4, "git.status", {{"repoPath", repoDir.string()}});
+            const auto gitResp = rpcCall(4, "git.status", JsonValue::object({{"repoPath", repoDir.string()}}));
             RT_CHECK(gitResp.has_value());
             RT_CHECK((*gitResp)["result"]["entries"].size() == 1);
             RT_CHECK((*gitResp)["result"]["entries"][0]["path"] == "untracked.txt");
 
             // Create non-PTY terminal stream so raw binary TerminalOutput framing can be verified deterministically.
-            const auto termResp = rpcCall(5, "terminal.create", {
+            const auto termResp = rpcCall(5, "terminal.create", JsonValue::object({
                 {"title", "RawTerm"},
                 {"spawnPty", false},
-            });
+            }));
             RT_CHECK(termResp.has_value());
-            const std::uint32_t streamId = (*termResp)["result"]["streamId"].get<std::uint32_t>();
+            const auto streamId = static_cast<std::uint32_t>((*termResp)["result"]["streamId"].asUInt64());
             RT_CHECK(streamId > 0);
 
-            const nlohmann::json subPayload = {
+            const JsonValue subPayload = JsonValue::object({
                 {"sessionId", sessionId},
                 {"afterSeq", 0},
                 {"streamId", streamId},
                 {"subscribeTerminal", true},
-            };
+            });
             RT_CHECK(cli.sendFrame(
                 makeProtocolFrame(castor::protocol::FrameType::Subscribe, subPayload.dump()),
                 cliErr));
 
             // Round-trip sync ensures Subscribe has been processed on the server before pushing.
-            const auto syncResp = rpcCall(6, "runtime.status", nlohmann::json::object());
+            const auto syncResp = rpcCall(6, "runtime.status", JsonValue::object());
             RT_CHECK(syncResp.has_value() && (*syncResp)["result"]["ok"] == true);
 
-            sessions.appendEvent(sessionId, "chat.delta", {{"text", "hello stream"}});
+            sessions.appendEvent(sessionId, "chat.delta", JsonValue::object({{"text", "hello stream"}}));
             const std::vector<std::uint8_t> rawBytes = {0x1B, '[', '3', '2', 'm', 0x00, 0xFF, 'O', 'K'};
             sessions.pushTerminalOutput(streamId, rawBytes.data(), rawBytes.size());
 
@@ -541,7 +543,7 @@ bool testIpcServerLivePipe()
                 const auto pushed = cli.recvFrame(5000, timedOut, cliErr);
                 RT_CHECK(pushed.has_value());
                 if (pushed->type == castor::protocol::FrameType::EventPush) {
-                    const auto ev = nlohmann::json::parse(pushed->payloadAsString());
+                    const JsonValue ev = castor::json::parseJson(pushed->payloadAsString()).value;
                     RT_CHECK(ev["sessionId"] == sessionId && ev["seq"] == 1);
                     RT_CHECK(ev["payload"]["text"] == "hello stream");
                     gotEvent = true;
@@ -554,7 +556,7 @@ bool testIpcServerLivePipe()
             }
             RT_CHECK(gotEvent && gotTerminal);
 
-            const auto stopResp = rpcCall(7, "runtime.stop", nlohmann::json::object());
+            const auto stopResp = rpcCall(7, "runtime.stop", JsonValue::object());
             RT_CHECK(stopResp.has_value() && (*stopResp)["result"]["stopping"] == true);
             return true;
         };
@@ -803,33 +805,35 @@ int runRuntimeCoreTests()
         server.setConnectionClosedHook([&orch](std::uint64_t cid) { orch.cancelWaitsForOwner(cid); });
         for (const char *m : {"orch.spawn", "orch.status", "orch.stop"}) {
             const std::string method(m);
-            server.registerRpcHandler(method, [&orch, method](const nlohmann::json &params, const std::string &tok) {
+            server.registerRpcHandler(method, [&orch, method](const JsonValue &params, const std::string &tok) {
                 return orch.handleRpc(method, params, tok);
             });
         }
         server.registerAsyncRpcHandler(
             "orch.wait",
-            [&orch](const nlohmann::json &params,
+            [&orch](const JsonValue &params,
                     const std::string &tok,
                     std::uint64_t cid,
                     castor::runtime::IpcServer::AsyncRpcCallback done) {
                 std::vector<std::string> ids;
-                if (params.contains("taskIds") && params["taskIds"].is_array()) {
-                    for (const auto &v : params["taskIds"]) {
-                        if (v.is_string()) ids.push_back(v.get<std::string>());
+                if (params.contains("taskIds") && params["taskIds"].isArray()) {
+                    for (const auto &v : params["taskIds"].asArray()) {
+                        if (v.isString()) ids.push_back(v.asString());
                     }
                 }
-                const std::uint32_t timeoutMs = params.value("timeoutMs", 0u);
+                const auto timeoutMs = static_cast<std::uint32_t>(params.getUInt64("timeoutMs", 0));
                 orch.waitAsync(
                     tok, ids, timeoutMs, true,
                     [done](const castor::orchestration::WaitResult &r) {
                         if (!r.ok) {
-                            done({{"error", {{"code", r.rpcCode}, {"message", r.errorMessage}, {"data", {{"errorCode", r.errorCode}}}}}});
+                            done(JsonValue::object({{"error", JsonValue::object({{"code", r.rpcCode},
+                                                                                 {"message", r.errorMessage},
+                                                                                 {"data", JsonValue::object({{"errorCode", r.errorCode}})}})}}));
                             return;
                         }
-                        nlohmann::json tasks = nlohmann::json::array();
-                        for (const auto &t : r.tasks) tasks.push_back(t.toJson(false));
-                        done({{"timedOut", r.timedOut}, {"wakeReason", r.wakeReason}, {"tasks", std::move(tasks)}});
+                        JsonValue tasks = JsonValue::array();
+                        for (const auto &t : r.tasks) tasks.append(t.toJson(false));
+                        done(JsonValue::object({{"timedOut", r.timedOut}, {"wakeReason", r.wakeReason}, {"tasks", std::move(tasks)}}));
                     },
                     cid);
             });
@@ -889,7 +893,7 @@ int runRuntimeCoreTests()
                 std::string connErr;
                 RT_CHECK(rootCli.connect(connErr));
                 RT_CHECK(rootCli.hello("root-check", connErr));
-                const auto pingRes = rootCli.rpcCall("runtime.ping", nlohmann::json::object());
+                const auto pingRes = rootCli.rpcCall("runtime.ping", JsonValue::object());
                 RT_CHECK(pingRes.ok && pingRes.result["ok"] == true);
 
                 // P0-2 + P0-3: Scoped child token authenticates, denied on built-ins & streams & orch.spawn.
@@ -901,17 +905,17 @@ int runRuntimeCoreTests()
                 RT_CHECK(childCli.hello("scoped-child", connErr));
 
                 for (const char *deniedMethod : {"runtime.stop", "runtime.status", "session.create", "terminal.create", "git.status"}) {
-                    const auto denied = childCli.rpcCall(deniedMethod, nlohmann::json::object());
+                    const auto denied = childCli.rpcCall(deniedMethod, JsonValue::object());
                     RT_CHECK(!denied.ok);
                     RT_CHECK(denied.errorCodeStr == "ERR_UNAUTHORIZED");
                 }
-                const auto childPing = childCli.rpcCall("runtime.ping", nlohmann::json::object());
+                const auto childPing = childCli.rpcCall("runtime.ping", JsonValue::object());
                 RT_CHECK(childPing.ok);
 
                 // Scoped token attempting grandchild spawn (even with spoofed callerToken) is rejected.
                 const auto spawnDenied = childCli.rpcCall(
                     "orch.spawn",
-                    {{"prompt", "Grandchild"}, {"callerToken", rootToken}});
+                    JsonValue::object({{"prompt", "Grandchild"}, {"callerToken", rootToken}}));
                 RT_CHECK(!spawnDenied.ok);
                 RT_CHECK(spawnDenied.errorCodeStr == "ERR_MAX_DEPTH_EXCEEDED");
 
@@ -934,8 +938,11 @@ int runRuntimeCoreTests()
                         castor::ipc::WinPipeClient w(rootCfg);
                         std::string e;
                         if (!w.connect(e) || !w.hello("waiter", e)) return;
-                        const auto wr = w.rpcCall("orch.wait", {{"taskIds", {childTask.task.taskId}}, {"timeoutMs", 10000}}, 15000);
-                        if (wr.ok && !wr.result.value("timedOut", true)) {
+                        const auto wr = w.rpcCall(
+                            "orch.wait",
+                            JsonValue::object({{"taskIds", JsonValue::array({childTask.task.taskId})}, {"timeoutMs", 10000}}),
+                            15000);
+                        if (wr.ok && !wr.result.getBool("timedOut", true)) {
                             waitsCompleted.fetch_add(1, std::memory_order_release);
                         }
                     });
@@ -943,19 +950,19 @@ int runRuntimeCoreTests()
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
                 const auto stStart = std::chrono::steady_clock::now();
-                const auto stRes = rootCli.rpcCall("orch.status", {{"taskId", childTask.task.taskId}}, 3000);
+                const auto stRes = rootCli.rpcCall("orch.status", JsonValue::object({{"taskId", childTask.task.taskId}}), 3000);
                 const auto stMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                                       std::chrono::steady_clock::now() - stStart)
                                       .count();
                 RT_CHECK(stRes.ok && stMs < 2000);
 
-                const auto stopTaskRes = rootCli.rpcCall("orch.stop", {{"taskId", childTask.task.taskId}}, 3000);
+                const auto stopTaskRes = rootCli.rpcCall("orch.stop", JsonValue::object({{"taskId", childTask.task.taskId}}), 3000);
                 RT_CHECK(stopTaskRes.ok && stopTaskRes.result["task"]["state"] == "stopped");
 
                 for (auto &t : waiters) t.join();
                 RT_CHECK(waitsCompleted.load(std::memory_order_acquire) == 8);
 
-                const auto stopRuntime = rootCli.rpcCall("runtime.stop", nlohmann::json::object(), 3000);
+                const auto stopRuntime = rootCli.rpcCall("runtime.stop", JsonValue::object(), 3000);
                 RT_CHECK(stopRuntime.ok);
                 return true;
             };

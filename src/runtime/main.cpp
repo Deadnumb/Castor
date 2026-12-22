@@ -1,4 +1,5 @@
 #include "core/git/libgit2_service.h"
+#include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
 #include "core/storage/async_writer.h"
 #include "core/storage/runtime_store.h"
@@ -13,7 +14,6 @@
 #include "runtime/session_registry.h"
 
 #include <CLI/CLI.hpp>
-#include <nlohmann/json.hpp>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
@@ -130,13 +130,13 @@ int main(int argc, char *argv[])
     journal.cleanupStaleProcesses();
     sessions.loadFromStore();
     const std::uint32_t pid = castor::platform::currentPid();
-    store.saveManifest(instance, {
+    store.saveManifest(instance, castor::json::JsonValue::object({
         {"version", castor::protocol::kProtocolVersion},
         {"instance", instance},
         {"pid", pid},
         {"pipe", pipeEndpoint},
         {"token", token},
-    });
+    }));
     store.flush();
 
     castor::platform::installTerminationHandler(requestGracefulStop);

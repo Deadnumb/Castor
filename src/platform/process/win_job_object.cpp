@@ -1,10 +1,9 @@
 #include "platform/process/win_job_object.h"
 
+#include "core/json/json_value.h"
 #include "core/storage/runtime_store.h"
 #include "platform/fs/atomic_file.h"
 #include "platform/win_utf8.h"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -316,16 +315,16 @@ std::vector<ProcessIdentity> OwnershipJournal::loadUnlocked() const
     if (!in.is_open()) return out;
     std::ostringstream ss;
     ss << in.rdbuf();
-    const nlohmann::json doc = nlohmann::json::parse(ss.str(), nullptr, false);
-    if (doc.is_discarded() || !doc.is_array()) {
+    const auto parsed = castor::json::parseJson(ss.str());
+    if (!parsed.ok || !parsed.value.isArray()) {
         return out;
     }
-    for (const auto &item : doc) {
-        if (!item.is_object()) continue;
+    for (const auto &item : parsed.value.asArray()) {
+        if (!item.isObject()) continue;
         ProcessIdentity id;
-        id.pid = item.value("pid", 0u);
-        id.creationTime = item.value("creationTime", static_cast<std::uint64_t>(0));
-        id.label = item.value("label", std::string());
+        id.pid = static_cast<std::uint32_t>(item.getUInt64("pid", 0));
+        id.creationTime = item.getUInt64("creationTime", 0);
+        id.label = item.getString("label");
         if (id.pid != 0 && id.creationTime != 0) {
             out.push_back(std::move(id));
         }
@@ -335,15 +334,15 @@ std::vector<ProcessIdentity> OwnershipJournal::loadUnlocked() const
 
 bool OwnershipJournal::saveUnlocked(const std::vector<ProcessIdentity> &list) const
 {
-    nlohmann::json doc = nlohmann::json::array();
+    auto doc = castor::json::JsonValue::array();
     for (const auto &id : list) {
-        doc.push_back({
+        doc.append(castor::json::JsonValue::object({
             {"pid", id.pid},
             {"creationTime", id.creationTime},
             {"label", id.label},
-        });
+        }));
     }
-    const std::string bytes = doc.dump(2);
+    const std::string bytes = doc.dump(true);
     std::string err;
     return castor::platform::writeFileAtomic(
         m_path,

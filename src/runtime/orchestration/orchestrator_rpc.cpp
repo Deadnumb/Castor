@@ -12,6 +12,8 @@
 
 namespace castor::orchestration {
 
+using castor::json::JsonValue;
+
 namespace {
 
 constexpr std::array<std::pair<TaskState, const char *>, 7> kTaskStateNames = {{
@@ -30,57 +32,51 @@ struct WaitRpcParams {
     bool wakeOnWaitingInput = true;
 };
 
-nlohmann::json makeRpcError(int rpcCode, std::string_view errorCode, std::string_view message)
+JsonValue makeRpcError(int rpcCode, std::string_view errorCode, std::string_view message)
 {
-    return {
+    return JsonValue::object({
         {"error",
-         {
+         JsonValue::object({
              {"code", rpcCode},
              {"message", std::string(message)},
-             {"data", {{"errorCode", std::string(errorCode)}}},
-         }},
-    };
+             {"data", JsonValue::object({{"errorCode", std::string(errorCode)}})},
+         })},
+    });
 }
 
-bool parseWaitRpcParams(const nlohmann::json &obj, WaitRpcParams &out, nlohmann::json &errorOut)
+bool parseWaitRpcParams(const JsonValue &obj, WaitRpcParams &out, JsonValue &errorOut)
 {
-    if (!obj.is_object() || !obj.contains("taskIds") || !obj["taskIds"].is_array()) {
+    if (!obj.isObject() || !obj.contains("taskIds") || !obj["taskIds"].isArray()) {
         errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                 "Missing array field 'taskIds'");
         return false;
     }
     out.taskIds.clear();
     out.taskIds.reserve(obj["taskIds"].size());
-    for (const auto &entry : obj["taskIds"]) {
-        if (!entry.is_string() || entry.get<std::string>().empty()) {
+    for (const auto &entry : obj["taskIds"].asArray()) {
+        if (!entry.isString() || entry.stringView().empty()) {
             errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Each entry in 'taskIds' must be a non-empty string");
             return false;
         }
-        out.taskIds.push_back(entry.get<std::string>());
+        out.taskIds.push_back(entry.asString());
     }
 
     out.timeoutMs = 0;
     if (obj.contains("timeoutMs")) {
         const auto &tVal = obj["timeoutMs"];
-        if (tVal.is_number_unsigned()) {
-            const auto u = tVal.get<std::uint64_t>();
+        if (tVal.isInt() && tVal.asInt64() >= 0) {
+            const auto u = tVal.asUInt64();
             if (u > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
                 errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                         "Field 'timeoutMs' is out of range");
                 return false;
             }
             out.timeoutMs = static_cast<std::uint32_t>(u);
-        } else if (tVal.is_number_integer()) {
-            const auto s = tVal.get<std::int64_t>();
-            if (s < 0 ||
-                static_cast<std::uint64_t>(s) >
-                    static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
-                errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
-                                        "Field 'timeoutMs' must be a non-negative uint32");
-                return false;
-            }
-            out.timeoutMs = static_cast<std::uint32_t>(s);
+        } else if (tVal.isInt()) {
+            errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
+                                    "Field 'timeoutMs' must be a non-negative uint32");
+            return false;
         } else {
             errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'timeoutMs' must be a non-negative integer");
@@ -90,40 +86,40 @@ bool parseWaitRpcParams(const nlohmann::json &obj, WaitRpcParams &out, nlohmann:
 
     out.wakeOnWaitingInput = true;
     if (obj.contains("wakeOnWaitingInput")) {
-        if (!obj["wakeOnWaitingInput"].is_boolean()) {
+        if (!obj["wakeOnWaitingInput"].isBool()) {
             errorOut = makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'wakeOnWaitingInput' must be a boolean");
             return false;
         }
-        out.wakeOnWaitingInput = obj["wakeOnWaitingInput"].get<bool>();
+        out.wakeOnWaitingInput = obj["wakeOnWaitingInput"].asBool();
     }
     return true;
 }
 
-nlohmann::json formatWaitRpcResult(const WaitResult &res)
+JsonValue formatWaitRpcResult(const WaitResult &res)
 {
     if (!res.ok) {
         return makeRpcError(res.rpcCode, res.errorCode, res.errorMessage);
     }
-    nlohmann::json tasks = nlohmann::json::array();
+    JsonValue tasks = JsonValue::array();
     for (const auto &t : res.tasks) {
-        tasks.push_back(t.toJson(false));
+        tasks.append(t.toJson(false));
     }
-    return {
+    return JsonValue::object({
         {"timedOut", res.timedOut},
         {"wakeReason", res.wakeReason},
         {"tasks", std::move(tasks)},
-    };
+    });
 }
 
-nlohmann::json formatTaskOpResult(const OpResult &res)
+JsonValue formatTaskOpResult(const OpResult &res)
 {
     if (!res.ok) {
         return makeRpcError(res.rpcCode, res.errorCode, res.errorMessage);
     }
-    return {
-        {"task", res.task.has_value() ? res.task->toJson(false) : nlohmann::json(nullptr)},
-    };
+    return JsonValue::object({
+        {"task", res.task.has_value() ? res.task->toJson(false) : JsonValue(nullptr)},
+    });
 }
 
 } // namespace
@@ -156,9 +152,9 @@ std::optional<TaskState> parseTaskState(std::string_view value)
     return std::nullopt;
 }
 
-nlohmann::json TaskRecord::toJson(bool includeToken) const
+JsonValue TaskRecord::toJson(bool includeToken) const
 {
-    nlohmann::json obj = {
+    JsonValue obj = JsonValue::object({
         {"taskId", taskId},
         {"sessionId", sessionId},
         {"parentTaskId", parentTaskId},
@@ -172,35 +168,35 @@ nlohmann::json TaskRecord::toJson(bool includeToken) const
         {"errorMessage", errorMessage},
         {"createdAtMs", createdAtMs},
         {"updatedAtMs", updatedAtMs},
-    };
+    });
     if (includeToken && !scopedToken.empty()) {
         obj["scopedToken"] = scopedToken;
     }
     return obj;
 }
 
-nlohmann::json Orchestrator::handleRpc(std::string_view method,
-                                       const nlohmann::json &params,
-                                       std::string_view callerToken)
+JsonValue Orchestrator::handleRpc(std::string_view method,
+                                  const JsonValue &params,
+                                  std::string_view callerToken)
 {
-    if (!params.is_object() && !params.is_null()) {
+    if (!params.isObject() && !params.isNull()) {
         return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams, "params must be a JSON object");
     }
-    const nlohmann::json obj = params.is_object() ? params : nlohmann::json::object();
+    const JsonValue obj = params.isObject() ? params : JsonValue::object();
 
     if (method == "orch.spawn") {
-        if (!obj.contains("prompt") || !obj["prompt"].is_string()) {
+        if (!obj.contains("prompt") || !obj["prompt"].isString()) {
             return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                 "Missing string field 'prompt'");
         }
         SpawnRequest req;
-        req.prompt = obj["prompt"].get<std::string>();
+        req.prompt = obj["prompt"].asString();
         if (obj.contains("mode")) {
-            if (!obj["mode"].is_string()) {
+            if (!obj["mode"].isString()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'mode' must be a string");
             }
-            const auto modeOpt = parseOrchestrationMode(obj["mode"].get<std::string>());
+            const auto modeOpt = parseOrchestrationMode(obj["mode"].asString());
             if (!modeOpt.has_value()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Invalid mode; expected 'attached' or 'standalone'");
@@ -208,25 +204,25 @@ nlohmann::json Orchestrator::handleRpc(std::string_view method,
             req.mode = *modeOpt;
         }
         if (obj.contains("agentType")) {
-            if (!obj["agentType"].is_string()) {
+            if (!obj["agentType"].isString()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'agentType' must be a string");
             }
-            req.agentType = obj["agentType"].get<std::string>();
+            req.agentType = obj["agentType"].asString();
         }
         if (obj.contains("cwd")) {
-            if (!obj["cwd"].is_string()) {
+            if (!obj["cwd"].isString()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'cwd' must be a string");
             }
-            req.cwd = obj["cwd"].get<std::string>();
+            req.cwd = obj["cwd"].asString();
         }
         const SpawnResult res = spawn(callerToken, req);
         if (!res.ok) {
             return makeRpcError(res.rpcCode, res.errorCode, res.errorMessage);
         }
         // Return scopedToken strictly at top level of the root spawn response, never on taskRecord.
-        nlohmann::json out = {{"task", res.task.toJson(false)}};
+        JsonValue out = JsonValue::object({{"task", res.task.toJson(false)}});
         if (!res.task.scopedToken.empty()) {
             out["scopedToken"] = res.task.scopedToken;
         }
@@ -234,18 +230,18 @@ nlohmann::json Orchestrator::handleRpc(std::string_view method,
     }
 
     if (method == "orch.send") {
-        if (!obj.contains("taskId") || !obj["taskId"].is_string() ||
-            !obj.contains("message") || !obj["message"].is_string()) {
+        if (!obj.contains("taskId") || !obj["taskId"].isString() ||
+            !obj.contains("message") || !obj["message"].isString()) {
             return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                 "Missing string fields 'taskId' and 'message'");
         }
         return formatTaskOpResult(
-            send(callerToken, obj["taskId"].get<std::string>(), obj["message"].get<std::string>()));
+            send(callerToken, obj["taskId"].asString(), obj["message"].asString()));
     }
 
     if (method == "orch.wait") {
         WaitRpcParams parsed;
-        nlohmann::json parseErr;
+        JsonValue parseErr;
         if (!parseWaitRpcParams(obj, parsed, parseErr)) {
             return parseErr;
         }
@@ -255,38 +251,38 @@ nlohmann::json Orchestrator::handleRpc(std::string_view method,
 
     if (method == "orch.status") {
         std::string taskId;
-        if (obj.contains("taskId") && !obj["taskId"].is_null()) {
-            if (!obj["taskId"].is_string()) {
+        if (obj.contains("taskId") && !obj["taskId"].isNull()) {
+            if (!obj["taskId"].isString()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Field 'taskId' must be a string");
             }
-            taskId = obj["taskId"].get<std::string>();
+            taskId = obj["taskId"].asString();
         }
         const StatusResult res = status(callerToken, taskId);
         if (!res.ok) {
             return makeRpcError(res.rpcCode, res.errorCode, res.errorMessage);
         }
-        nlohmann::json tasks = nlohmann::json::array();
+        JsonValue tasks = JsonValue::array();
         for (const auto &t : res.tasks) {
-            tasks.push_back(t.toJson(false));
+            tasks.append(t.toJson(false));
         }
-        return {{"tasks", std::move(tasks)}};
+        return JsonValue::object({{"tasks", std::move(tasks)}});
     }
 
     if (method == "orch.stop") {
-        if (!obj.contains("taskId") || !obj["taskId"].is_string()) {
+        if (!obj.contains("taskId") || !obj["taskId"].isString()) {
             return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                 "Missing string field 'taskId'");
         }
-        return formatTaskOpResult(stop(callerToken, obj["taskId"].get<std::string>()));
+        return formatTaskOpResult(stop(callerToken, obj["taskId"].asString()));
     }
 
     if (method == "orch.kill") {
-        if (!obj.contains("taskId") || !obj["taskId"].is_string()) {
+        if (!obj.contains("taskId") || !obj["taskId"].isString()) {
             return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                 "Missing string field 'taskId'");
         }
-        return formatTaskOpResult(kill(callerToken, obj["taskId"].get<std::string>()));
+        return formatTaskOpResult(kill(callerToken, obj["taskId"].asString()));
     }
 
     return makeRpcError(kRpcErrMethodNotFound, kErrInvalidParams,
@@ -305,12 +301,12 @@ TaskBackend makeRuntimeTaskBackend(castor::runtime::SessionRegistry &sessions,
         sessions.createChatSession(title.empty() ? task.taskId : title, task.cwd, task.cwd, vendor,
                                    task.sessionId);
         sessions.updateStatus(task.sessionId, "running");
-        sessions.appendEvent(task.sessionId, "orch.spawn", {
+        sessions.appendEvent(task.sessionId, "orch.spawn", JsonValue::object({
             {"taskId", task.taskId},
             {"mode", toString(task.mode)},
             {"agentType", task.agentType},
             {"prompt", task.prompt},
-        });
+        }));
         const std::string workerCmd = castor::platform::getEnvUtf8("CASTOR_ORCH_WORKER_CMD");
         if (!workerCmd.empty()) {
             if (!childWorkers.spawnWorker(pipeEndpoint, task, workerCmd, errorOut)) {
@@ -321,10 +317,10 @@ TaskBackend makeRuntimeTaskBackend(castor::runtime::SessionRegistry &sessions,
     };
     backend.onSend = [&sessions](const TaskRecord &task, std::string_view message,
                                  std::string & /*errorOut*/) {
-        sessions.appendEvent(task.sessionId, "orch.message", {
+        sessions.appendEvent(task.sessionId, "orch.message", JsonValue::object({
             {"taskId", task.taskId},
             {"message", std::string(message)},
-        });
+        }));
         return true;
     };
     backend.onStop = [&sessions, &childWorkers](const TaskRecord &task,
@@ -341,12 +337,12 @@ TaskBackend makeRuntimeTaskBackend(castor::runtime::SessionRegistry &sessions,
     };
     backend.onStateChanged = [&sessions](const TaskRecord &task) {
         sessions.updateStatus(task.sessionId, toString(task.state));
-        sessions.appendEvent(task.sessionId, "orch.state", {
+        sessions.appendEvent(task.sessionId, "orch.state", JsonValue::object({
             {"taskId", task.taskId},
             {"state", toString(task.state)},
             {"resultSummary", task.resultSummary},
             {"errorMessage", task.errorMessage},
-        });
+        }));
     };
     return backend;
 }
@@ -365,19 +361,19 @@ void registerOrchestratorRpc(castor::runtime::IpcServer &server,
     for (const char *method : {"orch.spawn", "orch.send", "orch.status", "orch.stop", "orch.kill"}) {
         const std::string m(method);
         server.registerRpcHandler(
-            m, [&orchestrator, m](const nlohmann::json &params, const std::string &callerToken) {
+            m, [&orchestrator, m](const JsonValue &params, const std::string &callerToken) {
                 return orchestrator.handleRpc(m, params, callerToken);
             });
     }
 
     server.registerAsyncRpcHandler(
         "orch.wait",
-        [&orchestrator](const nlohmann::json &params,
+        [&orchestrator](const JsonValue &params,
                         const std::string &callerToken,
                         std::uint64_t connectionId,
                         castor::runtime::IpcServer::AsyncRpcCallback done) {
             WaitRpcParams parsed;
-            nlohmann::json parseErr;
+            JsonValue parseErr;
             if (!parseWaitRpcParams(params, parsed, parseErr)) {
                 done(std::move(parseErr));
                 return;
@@ -389,20 +385,20 @@ void registerOrchestratorRpc(castor::runtime::IpcServer &server,
 
     server.registerRpcHandler(
         "orch.complete",
-        [&orchestrator, rootToken](const nlohmann::json &params, const std::string &callerToken) {
+        [&orchestrator, rootToken](const JsonValue &params, const std::string &callerToken) {
             if (callerToken.empty() ||
                 !castor::protocol::constantTimeEquals(callerToken, rootToken)) {
                 return makeRpcError(kRpcErrUnauthorized, kErrUnauthorized,
                                     "Only root callers may complete orchestration tasks");
             }
-            if (!params.is_object() || !params.contains("taskId") || !params["taskId"].is_string()) {
+            if (!params.isObject() || !params.contains("taskId") || !params["taskId"].isString()) {
                 return makeRpcError(kRpcErrInvalidParams, kErrInvalidParams,
                                     "Missing string field 'taskId'");
             }
-            const std::string taskId = params["taskId"].get<std::string>();
+            const std::string taskId = params["taskId"].asString();
             const std::string summary =
-                (params.contains("summary") && params["summary"].is_string())
-                    ? params["summary"].get<std::string>()
+                (params.contains("summary") && params["summary"].isString())
+                    ? params["summary"].asString()
                     : std::string();
             return formatTaskOpResult(orchestrator.completeTask(taskId, summary));
         });

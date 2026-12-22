@@ -193,9 +193,9 @@ std::mutex &libgit2InitMutex()
 
 } // namespace
 
-nlohmann::json GitStatusEntry::toJson() const
+castor::json::JsonValue GitStatusEntry::toJson() const
 {
-    return {
+    return castor::json::JsonValue::object({
         {"path", path},
         {"indexStatus", indexStatus},
         {"worktreeStatus", worktreeStatus},
@@ -203,41 +203,41 @@ nlohmann::json GitStatusEntry::toJson() const
         {"unstaged", unstaged},
         {"untracked", untracked},
         {"conflicted", conflicted},
-    };
+    });
 }
 
-nlohmann::json GitCommitInfo::toJson() const
+castor::json::JsonValue GitCommitInfo::toJson() const
 {
-    return {
+    return castor::json::JsonValue::object({
         {"oid", oid},
         {"shortOid", shortOid},
         {"author", author},
         {"email", email},
         {"timestamp", timestamp},
         {"summary", summary},
-        {"parents", parents},
-    };
+        {"parents", castor::json::JsonValue::arrayFrom(parents)},
+    });
 }
 
-nlohmann::json GitBranchInfo::toJson() const
+castor::json::JsonValue GitBranchInfo::toJson() const
 {
-    return {
+    return castor::json::JsonValue::object({
         {"name", name},
         {"isRemote", isRemote},
         {"isHead", isHead},
         {"targetOid", targetOid},
-    };
+    });
 }
 
-nlohmann::json GitWorktreeInfo::toJson() const
+castor::json::JsonValue GitWorktreeInfo::toJson() const
 {
-    return {
+    return castor::json::JsonValue::object({
         {"name", name},
         {"path", path},
         {"branch", branch},
         {"isMain", isMain},
         {"isLocked", isLocked},
-    };
+    });
 }
 
 Libgit2Service::Libgit2Service()

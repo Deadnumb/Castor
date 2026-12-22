@@ -1,10 +1,9 @@
 #include "core/contracts/proto_wire.h"
 
 #include "core/git/libgit2_service.h"
+#include "core/json/json_value.h"
 #include "runtime/orchestration/orchestrator.h"
 #include "runtime/session_registry.h"
-
-#include <nlohmann/json.hpp>
 
 #include <cstring>
 #include <limits>
@@ -247,10 +246,10 @@ castor::runtime::SessionEvent fromProto(const castor::v1::SessionEvent &src)
     ev.seq = src.seq();
     ev.type = src.type();
     if (!src.payload_json().empty()) {
-        auto parsed = nlohmann::json::parse(src.payload_json(), nullptr, false);
-        ev.payload = parsed.is_discarded() ? nlohmann::json::object() : std::move(parsed);
+        auto parsed = castor::json::parseJson(src.payload_json());
+        ev.payload = parsed.ok ? std::move(parsed.value) : castor::json::JsonValue::object();
     } else {
-        ev.payload = nlohmann::json::object();
+        ev.payload = castor::json::JsonValue::object();
     }
     ev.timestampMs = src.timestamp_ms();
     return ev;

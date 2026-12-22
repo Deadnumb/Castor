@@ -24,7 +24,7 @@ struct SerializationBenchReport {
     int batchesPerSample = 0;
     int recordsPerBatch = 0;
     bool checksumMatched = false;
-    CodecMetrics nlohmannDom;
+    CodecMetrics jsonValueDom;
     CodecMetrics glazeReflected;
     CodecMetrics protobufHeap;
     CodecMetrics protobufArena;

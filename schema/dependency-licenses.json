@@ -66,12 +66,6 @@
       "source": "xmake::spdlog"
     },
     {
-      "name": "nlohmann_json",
-      "spdx": "MIT",
-      "linking": "header-only",
-      "source": "xmake::nlohmann_json"
-    },
-    {
       "name": "glaze",
       "spdx": "MIT",
       "linking": "header-only",

@@ -34,8 +34,8 @@ std::string RuntimeStore::sanitizeKey(std::string_view raw, std::string_view fal
     return out;
 }
 
-nlohmann::json RuntimeStore::loadJson(const std::filesystem::path &relativePath,
-                                      const nlohmann::json &fallback) const
+castor::json::JsonValue RuntimeStore::loadJson(const std::filesystem::path &relativePath,
+                                               const castor::json::JsonValue &fallback) const
 {
     const std::filesystem::path fullPath = relativePath.is_absolute() ? relativePath : (m_dataDir / relativePath);
     std::error_code ec;
@@ -52,36 +52,36 @@ nlohmann::json RuntimeStore::loadJson(const std::filesystem::path &relativePath,
     if (text.empty()) {
         return fallback;
     }
-    const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
-    if (parsed.is_discarded()) {
+    auto parsed = castor::json::parseJson(text);
+    if (!parsed.ok) {
         return fallback;
     }
-    return parsed;
+    return std::move(parsed.value);
 }
 
-void RuntimeStore::saveJson(const std::filesystem::path &relativePath, const nlohmann::json &value)
+void RuntimeStore::saveJson(const std::filesystem::path &relativePath, const castor::json::JsonValue &value)
 {
     const std::filesystem::path fullPath = relativePath.is_absolute() ? relativePath : (m_dataDir / relativePath);
-    m_writer.enqueue(fullPath, value.dump(2));
+    m_writer.enqueue(fullPath, value.dump(true));
 }
 
-nlohmann::json RuntimeStore::loadSessions() const
+castor::json::JsonValue RuntimeStore::loadSessions() const
 {
-    return loadJson("runtime-sessions.json", nlohmann::json::array());
+    return loadJson("runtime-sessions.json", castor::json::JsonValue::array());
 }
 
-void RuntimeStore::saveSessions(const nlohmann::json &sessions)
+void RuntimeStore::saveSessions(const castor::json::JsonValue &sessions)
 {
     saveJson("runtime-sessions.json", sessions);
 }
 
-nlohmann::json RuntimeStore::loadSessionEvents(std::string_view sessionId) const
+castor::json::JsonValue RuntimeStore::loadSessionEvents(std::string_view sessionId) const
 {
     const std::string key = sanitizeKey(sessionId, "session");
-    return loadJson(std::filesystem::path("events") / (key + ".json"), nlohmann::json::array());
+    return loadJson(std::filesystem::path("events") / (key + ".json"), castor::json::JsonValue::array());
 }
 
-void RuntimeStore::saveSessionEvents(std::string_view sessionId, const nlohmann::json &events)
+void RuntimeStore::saveSessionEvents(std::string_view sessionId, const castor::json::JsonValue &events)
 {
     const std::string key = sanitizeKey(sessionId, "session");
     saveJson(std::filesystem::path("events") / (key + ".json"), events);
@@ -93,7 +93,7 @@ std::filesystem::path RuntimeStore::manifestPath(std::string_view instanceName) 
     return m_dataDir / ("runtime-" + key + ".json");
 }
 
-void RuntimeStore::saveManifest(std::string_view instanceName, const nlohmann::json &manifest)
+void RuntimeStore::saveManifest(std::string_view instanceName, const castor::json::JsonValue &manifest)
 {
     saveJson(manifestPath(instanceName), manifest);
 }

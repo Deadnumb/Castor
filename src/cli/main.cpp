@@ -2,7 +2,6 @@
 #include "platform/ipc/local_ipc.h"
 
 #include <CLI/CLI.hpp>
-#include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 
 #include <cstdint>
@@ -27,7 +26,7 @@ struct GlobalOptions {
 struct RpcPlan {
     std::string command;
     std::string method;
-    nlohmann::json params = nlohmann::json::object();
+    castor::json::JsonValue params = castor::json::JsonValue::object();
     bool isWait = false;
     std::uint32_t rpcTimeoutMs = 30000;
 };
@@ -60,7 +59,7 @@ int main(int argc, char *argv[])
     subSpawn->callback([&]() {
         plan.command = "spawn";
         plan.method = "orch.spawn";
-        plan.params = {{"prompt", spawnPrompt}, {"mode", spawnMode}, {"agentType", spawnAgent}};
+        plan.params = castor::json::JsonValue::object({{"prompt", spawnPrompt}, {"mode", spawnMode}, {"agentType", spawnAgent}});
         if (!spawnCwd.empty()) plan.params["cwd"] = spawnCwd;
     });
 
@@ -71,7 +70,7 @@ int main(int argc, char *argv[])
     subSend->callback([&]() {
         plan.command = "send";
         plan.method = "orch.send";
-        plan.params = {{"taskId", sendTaskId}, {"message", sendMessage}};
+        plan.params = castor::json::JsonValue::object({{"taskId", sendTaskId}, {"message", sendMessage}});
     });
 
     constexpr std::uint32_t kMaxWaitSec = std::numeric_limits<std::uint32_t>::max() / 1000u - 10u;
@@ -85,7 +84,8 @@ int main(int argc, char *argv[])
         const std::uint32_t waitMs = (timeoutOpt->count() > 0 && waitTimeoutSec > 0) ? waitTimeoutSec * 1000u : 0u;
         plan.command = "wait";
         plan.method = "orch.wait";
-        plan.params = {{"taskIds", waitTaskIds}, {"timeoutMs", waitMs}};
+        plan.params = castor::json::JsonValue::object(
+            {{"taskIds", castor::json::JsonValue::arrayFrom(waitTaskIds)}, {"timeoutMs", waitMs}});
         plan.isWait = true;
         plan.rpcTimeoutMs = (waitMs > 0) ? (waitMs + 5000u) : 0u;
     });
@@ -102,11 +102,11 @@ int main(int argc, char *argv[])
     std::string stopTaskId, killTaskId;
     auto *subStop = app.add_subcommand("stop", "Gracefully stop a task")->fallthrough();
     subStop->add_option("task-id", stopTaskId, "Target task ID")->required()->check(nonEmpty);
-    subStop->callback([&]() { plan.command = "stop"; plan.method = "orch.stop"; plan.params = {{"taskId", stopTaskId}}; });
+    subStop->callback([&]() { plan.command = "stop"; plan.method = "orch.stop"; plan.params = castor::json::JsonValue::object({{"taskId", stopTaskId}}); });
 
     auto *subKill = app.add_subcommand("kill", "Forcefully terminate a task")->fallthrough();
     subKill->add_option("task-id", killTaskId, "Target task ID")->required()->check(nonEmpty);
-    subKill->callback([&]() { plan.command = "kill"; plan.method = "orch.kill"; plan.params = {{"taskId", killTaskId}}; });
+    subKill->callback([&]() { plan.command = "kill"; plan.method = "orch.kill"; plan.params = castor::json::JsonValue::object({{"taskId", killTaskId}}); });
 
     app.add_subcommand("runtime-status", "Query background runtime status")->fallthrough()
         ->callback([&]() { plan.command = "runtime-status"; plan.method = "runtime.status"; });
@@ -140,8 +140,8 @@ int main(int argc, char *argv[])
     if (!reply.ok) {
         if (plan.isWait && reply.timedOut) {
             if (opts.jsonOutput) {
-                fmt::print(stdout, "{}\n", nlohmann::json{
-                    {"timedOut", true}, {"wakeReason", "timeout"}, {"tasks", nlohmann::json::array()}}.dump());
+                fmt::print(stdout, "{}\n", castor::json::JsonValue::object({
+                    {"timedOut", true}, {"wakeReason", "timeout"}, {"tasks", castor::json::JsonValue::array()}}).dump());
             } else {
                 fmt::print(stderr, "wait timed out\n");
             }
@@ -152,5 +152,5 @@ int main(int argc, char *argv[])
     }
 
     castor::cli::printSuccessOutput(plan.command, opts.jsonOutput, reply.result);
-    return (plan.isWait && reply.result.value("timedOut", false)) ? kExitTimeout : kExitOk;
+    return (plan.isWait && reply.result.getBool("timedOut", false)) ? kExitTimeout : kExitOk;
 }
