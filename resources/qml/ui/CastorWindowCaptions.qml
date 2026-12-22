@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import Castor 1.0
 
-// Reusable top-right LayoutControls and WindowControls cluster:
-// single symmetric secondary-sidebar toggle and native Win11 captions.
+// Persistent top-right layout toggle and native Win11 caption controls.
+// Mirrors the left sidebar's menuOpen / menu glyphs for symmetric collapse affordances.
 RowLayout {
     id: captionsRoot
     spacing: 2
@@ -14,17 +14,17 @@ RowLayout {
         accessibleName: "Toggle Right Sidebar"
         tooltipText: layoutStore.rightSidebarOpen ? "收起右侧栏" : "展开右侧栏"
         tooltipShortcut: "Ctrl+Shift+E"
-        iconName: "panelRight"
-        iconSize: Math.round(15 * Theme.uiScale)
+        iconName: layoutStore.rightSidebarOpen ? "menuOpenRight" : "menu"
+        iconSize: Math.round(17 * Theme.uiScale)
         implicitWidth: Math.round(28 * Theme.uiScale)
         implicitHeight: Math.round(28 * Theme.uiScale)
         visible: !captionsRoot.hideSidebarToggle
-        active: layoutStore.rightSidebarOpen
         onClicked: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen
     }
 
     CastorDivider {
         vertical: true
+        soft: true
         visible: !captionsRoot.hideSidebarToggle
         Layout.preferredHeight: Math.round(16 * Theme.uiScale)
         Layout.alignment: Qt.AlignVCenter

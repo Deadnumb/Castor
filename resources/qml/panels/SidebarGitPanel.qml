@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Castor 1.0
 import "../ui"
 
-// Reusable Git Source Control panel (Changes + Commit Graph) mountable in either sidebar.
+// Reusable Git Source Control panel (Changes + multi-lane Commit Graph) mountable in either sidebar.
 ColumnLayout {
     id: panel
     objectName: "right_git_view"
@@ -14,6 +14,16 @@ ColumnLayout {
     property bool graphExpanded: true
     property string gitFeedback: ""
 
+    readonly property int laneWidthPx: Math.round(13 * Theme.uiScale)
+    readonly property int graphRowHeightPx: Math.round(29 * Theme.uiScale)
+    readonly property int graphCanvasWidthPx: Math.max(
+        Math.round(24 * Theme.uiScale),
+        Math.min(Math.round(78 * Theme.uiScale), (gitGraphModel.maxColumns + 1) * laneWidthPx + Math.round(10 * Theme.uiScale))
+    )
+    readonly property var lanePalette: [
+        Theme.gitLane0, Theme.gitLane1, Theme.gitLane2, Theme.gitLane3
+    ]
+
     signal fileActivated(string title, string filePath)
     signal fileDoubleClicked(string title, string filePath)
     signal openGitGraphRequested()
@@ -21,11 +31,21 @@ ColumnLayout {
 
     spacing: 0
 
+    function laneColor(idx) {
+        return lanePalette[Math.abs(Number(idx || 0)) % lanePalette.length]
+    }
+
     function statusColorFor(code) {
         if (code === "A" || code === "?") return Theme.statusGreen
         if (code === "D") return Theme.statusFailed
         if (code === "R") return Theme.textSecondary
         return Theme.statusAmber
+    }
+
+    function syncGraphRepo() {
+        if (agentBridge.workspacePath.length > 0 && gitGraphModel.repoPath !== agentBridge.workspacePath) {
+            gitGraphModel.repoPath = agentBridge.workspacePath
+        }
     }
 
     function submitGitCommit() {
@@ -40,7 +60,16 @@ ColumnLayout {
         } else {
             gitCommitInput.text = ""
             panel.gitFeedback = ""
+            gitGraphModel.refresh()
         }
+    }
+
+    Component.onCompleted: syncGraphRepo()
+
+    Connections {
+        target: agentBridge
+        ignoreUnknownSignals: true
+        function onWorkspacePathChanged() { panel.syncGraphRepo() }
     }
 
     CastorSectionHeader {
@@ -60,8 +89,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: !panel.graphExpanded
         Layout.preferredHeight: panel.graphExpanded
-            ? Math.min(Math.round(panel.height * 0.44),
-                       Math.round((118 + Math.max(1, gitChangesList.count) * 27) * Theme.uiScale))
+            ? Math.min(Math.round(panel.height * 0.36),
+                       Math.round((112 + Math.max(1, gitChangesList.count) * 26) * Theme.uiScale))
             : 100
         spacing: Math.round(6 * Theme.uiScale)
 
@@ -70,7 +99,7 @@ ColumnLayout {
             Layout.leftMargin: Math.round(10 * Theme.uiScale)
             Layout.rightMargin: Math.round(10 * Theme.uiScale)
             Layout.topMargin: Math.round(4 * Theme.uiScale)
-            Layout.preferredHeight: Math.round(56 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(52 * Theme.uiScale)
             radius: Theme.radiusControl
             color: Theme.inputBg
             border.width: 1
@@ -224,7 +253,7 @@ ColumnLayout {
                                     { id: "git_open_file", label: "打开文件", icon: "code", enabled: canOpen, action: function() { panel.fileDoubleClicked(modelData.name, abs) } },
                                     { id: "git_copy_rel", label: "复制相对路径", icon: "copy", enabled: rel.length > 0, action: function() { agentBridge.copyToClipboard(rel) } },
                                     { separator: true },
-                                    { id: "git_refresh_ctx", label: "刷新 Git 状态", icon: "refresh", action: function() { agentBridge.refreshGitStatus() } }
+                                    { id: "git_refresh_ctx", label: "刷新 Git 状态", icon: "refresh", action: function() { agentBridge.refreshGitStatus(); gitGraphModel.refresh() } }
                                 ])
                                 return
                             }
@@ -259,14 +288,15 @@ ColumnLayout {
         }
     }
 
-    CastorDivider { Layout.fillWidth: true }
+    CastorDivider { Layout.fillWidth: true; soft: true }
 
     CastorSectionHeader {
         toggleObjectName: "btn_git_graph_toggle"
         accessibleName: "Toggle Commit Graph Section"
         Layout.fillWidth: true
         expanded: panel.graphExpanded
-        title: "提交图"
+        title: "提交图谱"
+        trailingMeta: gitGraphModel.headBranch
         onToggled: panel.graphExpanded = !panel.graphExpanded
 
         CastorIconButton {
@@ -283,6 +313,7 @@ ColumnLayout {
         CastorIconButton {
             objectName: "btn_git_refresh"
             accessibleName: "Refresh Git"
+            tooltipText: "刷新"
             iconName: "refresh"
             iconSize: Math.round(12 * Theme.uiScale)
             implicitWidth: Math.round(24 * Theme.uiScale)
@@ -290,151 +321,241 @@ ColumnLayout {
             onClicked: {
                 panel.gitFeedback = ""
                 agentBridge.refreshGitStatus()
+                gitGraphModel.refresh()
             }
         }
     }
 
-    Item {
+    ColumnLayout {
         visible: panel.graphExpanded
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.preferredHeight: panel.changesExpanded ? 54 : 100
+        Layout.preferredHeight: panel.changesExpanded ? 84 : 140
+        spacing: Math.round(6 * Theme.uiScale)
 
-        ListView {
-            id: gitGraphList
-            objectName: "git_graph_list"
-            anchors.fill: parent
-            clip: true
-            topMargin: Math.round(2 * Theme.uiScale)
-            bottomMargin: Math.round(8 * Theme.uiScale)
-            spacing: 0
-            boundsBehavior: Flickable.StopAtBounds
-            model: agentBridge.gitCommits
+        CastorTextField {
+            id: graphFilterField
+            objectName: "sidebar_git_graph_filter"
+            inputObjectName: "sidebar_git_graph_filter_input"
+            accessibleName: "Filter Sidebar Git Commits"
+            leadingIcon: "search"
+            placeholderText: "搜索提交信息 / SHA..."
+            Layout.fillWidth: true
+            Layout.leftMargin: Math.round(10 * Theme.uiScale)
+            Layout.rightMargin: Math.round(10 * Theme.uiScale)
+            Layout.topMargin: Math.round(2 * Theme.uiScale)
+            implicitHeight: Math.round(28 * Theme.uiScale)
+            onTextChanged: gitGraphModel.filterText = text
+        }
 
-            ScrollBar.vertical: CastorScrollBar {}
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
 
-            delegate: Item {
-                id: commitRow
-                required property var modelData
-                required property int index
-                objectName: "git_commit_" + index
-                width: gitGraphList.width
-                height: Math.round(28 * Theme.uiScale)
+            ListView {
+                id: gitGraphList
+                objectName: "git_graph_list"
+                anchors.fill: parent
+                clip: true
+                topMargin: Math.round(2 * Theme.uiScale)
+                bottomMargin: Math.round(10 * Theme.uiScale)
+                spacing: 0
+                boundsBehavior: Flickable.StopAtBounds
+                model: gitGraphModel
 
-                TapHandler {
-                    acceptedButtons: Qt.RightButton
-                    onTapped: function(eventPoint) {
-                        if (!panel.contextMenuHost) return
-                        const sha = commitRow.modelData.hash || commitRow.modelData.shortHash || ""
-                        const subj = commitRow.modelData.subject || ""
-                        panel.contextMenuHost.openContextMenu(commitRow, eventPoint.position.x, eventPoint.position.y, [
-                            { id: "commit_copy_sha", label: "复制提交哈希", icon: "copy", enabled: sha.length > 0, action: function() { agentBridge.copyToClipboard(sha) } },
-                            { id: "commit_copy_msg", label: "复制提交说明", icon: "doc", enabled: subj.length > 0, action: function() { agentBridge.copyToClipboard(subj) } },
-                            { separator: true },
-                            { id: "commit_refresh", label: "刷新提交图", icon: "refresh", action: function() { agentBridge.refreshGitStatus() } }
-                        ])
-                    }
-                }
+                ScrollBar.vertical: CastorScrollBar {}
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                    spacing: Math.round(6 * Theme.uiScale)
+                delegate: Rectangle {
+                    id: commitRow
+                    required property int index
+                    required property string commitHash
+                    required property string shortHash
+                    required property string subject
+                    required property var refs
+                    required property int column
+                    required property int colorIndex
+                    required property bool isHead
+                    required property bool isMerge
+                    required property var segments
 
-                    Item {
-                        Layout.preferredWidth: Math.round(20 * Theme.uiScale)
-                        Layout.fillHeight: true
+                    readonly property bool isSelected: gitGraphModel.selectedCommitHash === commitHash
 
-                        Rectangle {
-                            visible: index > 0
-                            width: 2
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            anchors.bottom: commitDot.verticalCenter
-                            color: Theme.gitRailLine
+                    objectName: "git_commit_" + index
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: shortHash + " " + subject
+                    width: gitGraphList.width
+                    height: panel.graphRowHeightPx
+                    color: isSelected ? Theme.sidebarActiveBg : (commitMa.containsMouse ? Theme.sidebarHover : "transparent")
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.rightMargin: Math.round(8 * Theme.uiScale)
+                        spacing: Math.round(4 * Theme.uiScale)
+
+                        // Multi-lane colored vertical rails, Bezier merge curves, and commit nodes.
+                        Canvas {
+                            id: laneCanvas
+                            Layout.preferredWidth: panel.graphCanvasWidthPx
+                            Layout.fillHeight: true
+                            antialiasing: true
+                            renderTarget: Canvas.FramebufferObject
+                            property color _themeAnchor: Theme.textPrimary
+
+                            on_ThemeAnchorChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            Component.onCompleted: requestPaint()
+
+                            Connections {
+                                target: commitRow
+                                function onSegmentsChanged() { laneCanvas.requestPaint() }
+                                function onColumnChanged() { laneCanvas.requestPaint() }
+                                function onColorIndexChanged() { laneCanvas.requestPaint() }
+                                function onIsHeadChanged() { laneCanvas.requestPaint() }
+                                function onIsMergeChanged() { laneCanvas.requestPaint() }
+                            }
+
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                if (!ctx) return
+                                ctx.clearRect(0, 0, width, height)
+
+                                const lw = panel.laneWidthPx
+                                const xOffset = Math.round(lw * 0.5) + Math.round(5 * Theme.uiScale)
+                                const midY = height * 0.5
+                                const segs = commitRow.segments || []
+
+                                ctx.lineWidth = Math.max(1.4, 1.6 * Theme.uiScale)
+                                ctx.lineCap = "round"
+
+                                for (let i = 0; i < segs.length; ++i) {
+                                    const s = segs[i]
+                                    const x1 = xOffset + s.fromCol * lw
+                                    const x2 = xOffset + s.toCol * lw
+                                    ctx.strokeStyle = panel.laneColor(s.colorIndex).toString()
+                                    ctx.beginPath()
+                                    if (s.kind === "pass") {
+                                        ctx.moveTo(x1, 0)
+                                        ctx.lineTo(x1, height)
+                                    } else if (s.kind === "in") {
+                                        ctx.moveTo(x1, 0)
+                                        if (s.fromCol === s.toCol) ctx.lineTo(x2, midY)
+                                        else ctx.bezierCurveTo(x1, midY * 0.55, x2, midY * 0.45, x2, midY)
+                                    } else if (s.kind === "out") {
+                                        ctx.moveTo(x1, midY)
+                                        if (s.fromCol === s.toCol) ctx.lineTo(x2, height)
+                                        else ctx.bezierCurveTo(x1, midY + (height - midY) * 0.45, x2, midY + (height - midY) * 0.55, x2, height)
+                                    }
+                                    ctx.stroke()
+                                }
+
+                                const cx = xOffset + commitRow.column * lw
+                                const dotColor = panel.laneColor(commitRow.colorIndex).toString()
+                                const r = commitRow.isHead
+                                    ? Math.round(4.2 * Theme.uiScale)
+                                    : (commitRow.isMerge ? Math.round(4.0 * Theme.uiScale) : Math.round(3.3 * Theme.uiScale))
+
+                                ctx.beginPath()
+                                ctx.arc(cx, midY, r, 0, Math.PI * 2, false)
+                                if (commitRow.isHead) {
+                                    ctx.fillStyle = Theme.rightSidebarBg.toString()
+                                    ctx.fill()
+                                    ctx.lineWidth = Math.max(1.6, 1.8 * Theme.uiScale)
+                                    ctx.strokeStyle = dotColor
+                                    ctx.stroke()
+                                } else {
+                                    ctx.fillStyle = dotColor
+                                    ctx.fill()
+                                    if (commitRow.isMerge) {
+                                        ctx.lineWidth = 1.2
+                                        ctx.strokeStyle = Theme.rightSidebarBg.toString()
+                                        ctx.stroke()
+                                    }
+                                }
+                            }
                         }
-
-                        Rectangle {
-                            visible: index < gitGraphList.count - 1
-                            width: 2
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: commitDot.verticalCenter
-                            anchors.bottom: parent.bottom
-                            color: Theme.gitRailLine
-                        }
-
-                        Rectangle {
-                            id: commitDot
-                            anchors.centerIn: parent
-                            width: modelData.isHead ? Math.round(10 * Theme.uiScale) : Math.round(8 * Theme.uiScale)
-                            height: width
-                            radius: width / 2
-                            color: modelData.isHead
-                                   ? Theme.rightSidebarBg
-                                   : (modelData.lane === 1 ? Theme.gitLaneBranch : Theme.gitLaneMain)
-                            border.width: modelData.isHead ? 2 : 0
-                            border.color: Theme.gitLaneMain
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: modelData.subject
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontSm
-                        font.weight: modelData.isHead ? Font.Medium : Font.Normal
-                        color: modelData.isHead ? Theme.textPrimary : Theme.textSecondary
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        renderType: Text.NativeRendering
-                    }
-
-                    Rectangle {
-                        visible: modelData.refName && modelData.refName.length > 0
-                        readonly property int pillH: Math.round(17 * Theme.uiScale)
-                        Layout.preferredHeight: pillH
-                        Layout.preferredWidth: Math.min(Math.round(82 * Theme.uiScale), refPillText.implicitWidth + Math.round(10 * Theme.uiScale))
-                        radius: pillH / 2
-                        color: modelData.isHead ? Theme.accent : Theme.sidebarActiveBg
 
                         Text {
-                            id: refPillText
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(5 * Theme.uiScale)
-                            anchors.rightMargin: Math.round(5 * Theme.uiScale)
-                            verticalAlignment: Text.AlignVCenter
-                            horizontalAlignment: Text.AlignHCenter
-                            text: modelData.refName || ""
+                            Layout.fillWidth: true
+                            text: commitRow.subject
                             font.family: Theme.uiFont
-                            font.pixelSize: Math.max(9, Math.round(10 * Theme.uiScale))
-                            font.weight: Font.Medium
-                            color: modelData.isHead ? Theme.accentForeground : Theme.textSecondary
+                            font.pixelSize: Theme.fontXs
+                            font.weight: commitRow.isHead ? Font.Medium : Font.Normal
+                            color: commitRow.isHead ? Theme.textPrimary : Theme.textSecondary
                             elide: Text.ElideRight
+                            maximumLineCount: 1
                             renderType: Text.NativeRendering
+                        }
+
+                        Rectangle {
+                            id: refPill
+                            visible: commitRow.refs && commitRow.refs.length > 0
+                            readonly property var primaryRef: (commitRow.refs && commitRow.refs.length > 0) ? commitRow.refs[0] : null
+                            readonly property bool isHeadRef: Boolean(primaryRef && primaryRef.kind === "head")
+                            readonly property int pillH: Math.round(16 * Theme.uiScale)
+                            Layout.preferredHeight: pillH
+                            Layout.preferredWidth: Math.min(Math.round(74 * Theme.uiScale), refPillText.implicitWidth + Math.round(10 * Theme.uiScale))
+                            radius: Theme.radiusSm
+                            color: isHeadRef ? Theme.m3PrimarySoft : Theme.sidebarActiveBg
+                            border.width: 1
+                            border.color: isHeadRef ? Theme.m3Primary : Theme.borderSoft
+
+                            Text {
+                                id: refPillText
+                                anchors.fill: parent
+                                anchors.leftMargin: Math.round(4 * Theme.uiScale)
+                                anchors.rightMargin: Math.round(4 * Theme.uiScale)
+                                verticalAlignment: Text.AlignVCenter
+                                horizontalAlignment: Text.AlignHCenter
+                                text: refPill.primaryRef ? String(refPill.primaryRef.name || "") : ""
+                                font.family: Theme.monoFont
+                                font.pixelSize: Math.max(9, Math.round(10 * Theme.uiScale))
+                                font.weight: refPill.isHeadRef ? Font.DemiBold : Font.Medium
+                                color: refPill.isHeadRef ? Theme.m3Primary : Theme.textSecondary
+                                elide: Text.ElideRight
+                                renderType: Text.NativeRendering
+                            }
                         }
                     }
 
-                    Text {
-                        visible: !(modelData.refName && modelData.refName.length > 0)
-                        text: modelData.hash
-                        font.family: Theme.monoFont
-                        font.pixelSize: Theme.fontXs
-                        color: Theme.textMuted
-                        renderType: Text.NativeRendering
+                    MouseArea {
+                        id: commitMa
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: function(mouse) {
+                            if (mouse.button === Qt.RightButton) {
+                                if (!panel.contextMenuHost) return
+                                const fullSha = commitRow.commitHash || ""
+                                const shortSha = commitRow.shortHash || ""
+                                const subj = commitRow.subject || ""
+                                panel.contextMenuHost.openContextMenu(commitMa, mouse.x, mouse.y, [
+                                    { id: "commit_open_diff", label: "打开提交图 Diff", icon: "gitBrand", action: function() { gitGraphModel.selectCommit(fullSha); panel.openGitGraphRequested() } },
+                                    { id: "commit_copy_short", label: "复制短 SHA (" + shortSha + ")", icon: "copy", enabled: shortSha.length > 0, action: function() { gitGraphModel.copyToClipboard(shortSha) } },
+                                    { id: "commit_copy_sha", label: "复制完整 SHA", icon: "copy", enabled: fullSha.length > 0, action: function() { gitGraphModel.copyToClipboard(fullSha) } },
+                                    { id: "commit_copy_msg", label: "复制提交说明", icon: "doc", enabled: subj.length > 0, action: function() { gitGraphModel.copyToClipboard(subj) } },
+                                    { separator: true },
+                                    { id: "commit_refresh", label: "刷新提交图", icon: "refresh", action: function() { gitGraphModel.refresh() } }
+                                ])
+                                return
+                            }
+                            gitGraphModel.selectCommit(commitRow.commitHash)
+                            panel.openGitGraphRequested()
+                        }
                     }
                 }
             }
-        }
 
-        Text {
-            visible: gitGraphList.count === 0
-            anchors.centerIn: parent
-            text: "暂无提交记录"
-            font.family: Theme.uiFont
-            font.pixelSize: Theme.fontXs
-            color: Theme.textMuted
-            renderType: Text.NativeRendering
+            Text {
+                visible: gitGraphList.count === 0 && !gitGraphModel.loading
+                anchors.centerIn: parent
+                text: "暂无提交记录"
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontXs
+                color: Theme.textMuted
+                renderType: Text.NativeRendering
+            }
         }
     }
 }

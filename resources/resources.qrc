@@ -71,9 +71,11 @@
         <file>icons/vendors/cursor.svg</file>
         <file>icons/ui/arrowUp.svg</file>
         <file>icons/ui/back.svg</file>
+        <file>icons/ui/beaverMark.svg</file>
         <file>icons/ui/box.svg</file>
         <file>icons/ui/brain.svg</file>
         <file>icons/ui/branch.svg</file>
+        <file>icons/ui/castorLockup.svg</file>
         <file>icons/ui/check.svg</file>
         <file>icons/ui/chevronDown.svg</file>
         <file>icons/ui/chevronRight.svg</file>
@@ -88,6 +90,9 @@
         <file>icons/ui/layers.svg</file>
         <file>icons/ui/loader.svg</file>
         <file>icons/ui/maximize.svg</file>
+        <file>icons/ui/menu.svg</file>
+        <file>icons/ui/menuOpen.svg</file>
+        <file>icons/ui/menuOpenRight.svg</file>
         <file>icons/ui/messageSquare.svg</file>
         <file>icons/ui/minimize.svg</file>
         <file>icons/ui/monitor.svg</file>
@@ -96,6 +101,7 @@
         <file>icons/ui/panelLeftClose.svg</file>
         <file>icons/ui/panelLeftOpen.svg</file>
         <file>icons/ui/panelRight.svg</file>
+        <file>icons/ui/play.svg</file>
         <file>icons/ui/plus.svg</file>
         <file>icons/ui/powershell.svg</file>
         <file>icons/ui/projects.svg</file>
@@ -112,6 +118,7 @@
         <file>icons/ui/sun.svg</file>
         <file>icons/ui/terminal.svg</file>
         <file>icons/ui/tools.svg</file>
+        <file>icons/ui/workspaces.svg</file>
         <file>icons/ui/zap.svg</file>
         <file alias="shaders/glyph.vert.qsb">../build/shaders/glyph.vert.qsb</file>
         <file alias="shaders/glyph.frag.qsb">../build/shaders/glyph.frag.qsb</file>

@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Layouts
 import Castor 1.0
+import "../components"
 import "../ui"
 
-// Collapsible Secondary Right Sidebar shell hosting ActivityPanelStrip and atomic movable panels.
-// Inner content keeps targetWidth fixed during width transitions so labels never wrap or jitter.
+// Collapsible Secondary Right Sidebar shell mirroring Sidebar.qml horizontally:
+// 44px workspace context header (reserving trailing space for window captions) + 36px ActivityPanelStrip.
 Rectangle {
     id: rightBar
     objectName: "right_sidebar"
@@ -19,6 +20,7 @@ Rectangle {
     property string _fallbackActivePanel: "files"
     property bool _syncingActiveView: false
     property bool _ready: false
+    property int workspacesRevision: 0
 
     readonly property var panelIds: (layoutStore && layoutStore.rightPanels !== undefined)
         ? layoutStore.rightPanels
@@ -34,6 +36,45 @@ Rectangle {
     }
     readonly property real openProgress: targetWidth > 0 ? Math.max(0.0, Math.min(1.0, width / targetWidth)) : 0.0
 
+    readonly property var activeContext: {
+        void rightBar.workspacesRevision
+        const projs = agentBridge.projects || []
+        const activeProjId = agentBridge.activeProjectId || ""
+        const activeWsId = agentBridge.activeWorkspaceId || ""
+        let proj = projs.length > 0 ? projs[0] : null
+        for (let i = 0; i < projs.length; ++i) {
+            if (projs[i] && projs[i].id === activeProjId) {
+                proj = projs[i]
+                break
+            }
+        }
+        let wsName = "Main"
+        let wsIcon = "workspaces"
+        if (proj) {
+            const wsList = (typeof agentBridge.projectWorkspaces === "function")
+                ? agentBridge.projectWorkspaces(proj.id)
+                : (proj.workspaces || [])
+            if (wsList && wsList.length > 0) {
+                let ws = wsList[0]
+                for (let j = 0; j < wsList.length; ++j) {
+                    if (wsList[j] && wsList[j].id === activeWsId) {
+                        ws = wsList[j]
+                        break
+                    }
+                }
+                if (ws) {
+                    wsName = ws.name || ws.id || wsName
+                    wsIcon = ws.iconName || wsIcon
+                }
+            }
+        }
+        return {
+            projectName: proj ? (proj.name || "Castor") : "Castor",
+            workspaceName: wsName,
+            iconName: wsIcon
+        }
+    }
+
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
     signal requestCreateWorkspace()
@@ -46,6 +87,12 @@ Rectangle {
     signal fileActivated(string title, string filePath)
     signal fileDoubleClicked(string title, string filePath)
     signal openGitGraphRequested()
+
+    Connections {
+        target: agentBridge
+        ignoreUnknownSignals: true
+        function onWorkspacesChanged() { rightBar.workspacesRevision += 1 }
+    }
 
     Component.onCompleted: {
         _syncingActiveView = true
@@ -113,33 +160,56 @@ Rectangle {
         opacity: Math.max(0.0, Math.min(1.0, rightBar.openProgress * 1.35 - 0.15))
         spacing: 0
 
-        // Row 1: Right TitleBar drag surface aligned at y = 40px with center TabBar.
-        Rectangle {
+        // Row 1: 44px mirror header showing active workspace context (no bottom divider).
+        Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
-            color: Theme.topBarBg
 
             MouseArea {
                 anchors.fill: parent
+                z: -1
                 onPressed: windowHost.startSystemMove()
                 onDoubleClicked: windowHost.toggleMaximizeWindow()
             }
 
-            CastorDivider {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                // Reserve clean trailing clearance for pinned CastorWindowCaptions (toggle + Win11 controls).
+                anchors.rightMargin: Math.round(156 * Theme.uiScale)
+                spacing: Math.round(6 * Theme.uiScale)
+
+                VectorIcon {
+                    Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+                    Layout.preferredHeight: Math.round(14 * Theme.uiScale)
+                    Layout.alignment: Qt.AlignVCenter
+                    name: rightBar.activeContext.iconName
+                    color: Theme.textSecondary
+                }
+
+                Text {
+                    objectName: "right_sidebar_workspace_label"
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    text: rightBar.activeContext.projectName + " / " + rightBar.activeContext.workspaceName
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.fontSm
+                    font.weight: Font.Medium
+                    color: Theme.textSecondary
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    renderType: Text.NativeRendering
+                }
             }
         }
 
-        // Row 2: Shared ActivityBar strip matching Left ActivityBar height with draggable atomic icons.
+        // Row 2: 36px M3 fixed icon strip (bottom hairline aligned pixel-for-pixel at y = 80px).
         ActivityPanelStrip {
             objectName: "right_activity_bar"
             Layout.fillWidth: true
             side: "right"
             panelIds: rightBar.panelIds
             activePanelId: rightBar.activePanelId
-            showPlaceholders: false
             panelDragHost: rightBar.panelDragHost
             contextMenuHost: rightBar.contextMenuHost
             onPanelActivated: function(panelId) { rightBar.activatePanel(panelId) }
