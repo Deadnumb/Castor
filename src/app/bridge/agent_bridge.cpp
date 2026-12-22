@@ -67,9 +67,12 @@ constexpr int kBaselineSystemOverheadTokens = 1600;
 QString normalizeApprovalPolicyValue(const QString &raw)
 {
     const QString s = raw.trimmed().toLower();
-    if (s == QLatin1String("on-request")
-        || s == QLatin1String("auto-edit")
-        || s == QLatin1String("never")) {
+    // Exactly two policies exist (passthrough and full-auto); a detected "auto-edit"
+    // from an agent's own configuration maps onto the passthrough mode.
+    if (s == QLatin1String("auto-edit")) {
+        return QLatin1String("on-request");
+    }
+    if (s == QLatin1String("on-request") || s == QLatin1String("never")) {
         return s;
     }
     return QString();
@@ -175,6 +178,8 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         recalculateContextUsage();
         emit sessionChanged();
     });
+    connect(m_runtime.get(), &DesktopSessionAdapter::draftSessionMaterialized,
+            this, &AgentBridge::draftSessionMaterialized);
     connect(m_runtime.get(), &DesktopSessionAdapter::streamingChanged, this, [this]() {
         const bool nowStreaming = m_runtime->streaming();
         if (nowStreaming) {
@@ -321,7 +326,13 @@ void AgentBridge::setProjectAppearance(const QString &projectId, const QString &
     m_projectStore->setProjectAppearance(projectId, iconName, colorIndex);
 }
 void AgentBridge::selectProject(const QString &projectId) { m_projectStore->selectProject(projectId); }
-void AgentBridge::selectSession(const QString &sessionId) { m_runtime->selectSession(sessionId); }
+void AgentBridge::selectSession(const QString &sessionId)
+{
+    m_runtime->selectSession(sessionId);
+    // A session restored without a concrete model adopts the discovered default
+    // of its provider instead of a placeholder label.
+    applyDefaultDiscoveredModelIfUnset();
+}
 
 QVariantList AgentBridge::projectWorkspaces(const QString &projectId) const
 {
@@ -451,7 +462,14 @@ QString AgentBridge::startNewTask(const QString &projectId,
             : (!m_runtime->activeProvider().isEmpty() ? m_runtime->activeProvider() : m_runtime->activeModel());
         m_projectStore->setSessionVendor(sid, hint);
     }
+    applyDefaultDiscoveredModelIfUnset();
     return sid;
+}
+
+void AgentBridge::prepareDraftChat(const QString &projectId, const QString &provider)
+{
+    m_runtime->prepareDraftChat(projectId, provider);
+    applyDefaultDiscoveredModelIfUnset();
 }
 
 void AgentBridge::refreshAgentCatalog()
@@ -530,7 +548,10 @@ void AgentBridge::applyDefaultDiscoveredModelIfUnset()
         || curModel == QLatin1String("claude code")
         || curModel == QLatin1String("antigravity")
         || curModel == QLatin1String("opencode")
-        || curModel == QLatin1String("cursor");
+        || curModel == QLatin1String("cursor")
+        || curModel == QLatin1String("OpenAI Codex")
+        || curModel == QLatin1String("Claude Code")
+        || curModel == QLatin1String("Cursor CLI");
     if (!isGenericDefault) {
         return;
     }

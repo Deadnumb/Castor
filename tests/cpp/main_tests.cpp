@@ -18,6 +18,8 @@ int runViewerTreeSitterTests();
 int runGlazeStorageTests();
 int runGitGraphTests();
 int runTranscriptSelectionTests();
+void runSessionDbTests();
+void runAcpAndScannerTests();
 
 #define CASTOR_CHECK(cond)                                                     \
     do {                                                                       \
@@ -89,7 +91,9 @@ int main()
     CASTOR_CHECK(runGlazeStorageTests() == 0);
     CASTOR_CHECK(runGitGraphTests() == 0);
     CASTOR_CHECK(runTranscriptSelectionTests() == 0);
+    runSessionDbTests();
+    runAcpAndScannerTests();
 
-    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + codex_driver + claude_driver + runtime_core + orchestration + viewer_treesitter + glaze_storage + git_graph + transcript_selection)\n");
+    std::fprintf(stdout, "PASS castor_tests full suite (baseline + contracts_arena + codex_driver + claude_driver + runtime_core + orchestration + viewer_treesitter + glaze_storage + git_graph + transcript_selection + session_db + acp_scanner)\n");
     return 0;
 }

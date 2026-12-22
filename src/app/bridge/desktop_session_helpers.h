@@ -23,13 +23,12 @@ inline QString normalizeProviderName(const QString &raw)
     return QStringLiteral("codex");
 }
 
-inline QString defaultModelForProvider(const QString &provider)
+// No concrete model has been selected or discovered yet, so the default is the
+// empty string; the UI then shows providerDisplayName(provider) until the
+// discovery catalog (or a driver handshake) supplies a real model id.
+inline QString defaultModelForProvider(const QString &)
 {
-    if (provider == QLatin1String("claude")) return QStringLiteral("claude code");
-    if (provider == QLatin1String("antigravity")) return QStringLiteral("antigravity");
-    if (provider == QLatin1String("opencode")) return QStringLiteral("opencode");
-    if (provider == QLatin1String("cursor")) return QStringLiteral("cursor");
-    return QStringLiteral("codex app-server");
+    return QString();
 }
 
 inline QString providerDisplayName(const QString &provider)

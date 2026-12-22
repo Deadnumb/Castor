@@ -6,8 +6,8 @@ import "../components"
 import "../ui"
 
 // Dual-mode launcher dialog with an always-expanded AgentModelMatrix:
-//   "workspace" — create a named workspace in any project, optionally pre-loaded with an
-//                 agent chat or terminal tab ("blank" keeps it as a pure-layout workspace)
+//   "workspace" — create a named workspace in any project, pre-loaded with an
+//                 agent chat or terminal tab
 //   "session"   — start a new agent session bound to a specific project and workspace
 CastorPopup {
     id: dialog
@@ -25,7 +25,7 @@ CastorPopup {
     property string selectedModelId: ""
     property string selectedModel: ""
     property string selectedEffort: ""
-    property string openMode: "chat" // "chat" | "terminal" | "blank"
+    property string openMode: "chat" // "chat" | "terminal"
     property bool projectDropdownOpen: false
     property bool _awaitingNewFolder: false
     property bool _userPickedAgent: false
@@ -83,7 +83,6 @@ CastorPopup {
         return null
     }
 
-    readonly property bool blankMode: dialogMode === "workspace" && openMode === "blank"
     readonly property string trimmedWorkspaceName: workspaceNameField.text.trim()
 
     signal openFolderRequested()
@@ -242,6 +241,41 @@ CastorPopup {
                 }
             }
 
+            // Flat read-only pill naming the workspace that will own this session (session mode only).
+            Rectangle {
+                visible: dialog.dialogMode === "session"
+                objectName: "session_target_workspace_pill"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: dialog.activeWorkspaceObj ? dialog.activeWorkspaceObj.name : "默认工作区"
+                implicitHeight: Math.round(22 * Theme.uiScale)
+                implicitWidth: boundWsRow.implicitWidth + Math.round(12 * Theme.uiScale)
+                radius: Theme.radiusSm
+                color: Theme.centerSubtleBg
+                border.width: 0
+
+                RowLayout {
+                    id: boundWsRow
+                    anchors.centerIn: parent
+                    spacing: Math.round(5 * Theme.uiScale)
+                    VectorIcon {
+                        Layout.preferredWidth: Math.round(11 * Theme.uiScale)
+                        Layout.preferredHeight: Math.round(11 * Theme.uiScale)
+                        name: dialog.activeWorkspaceObj ? (dialog.activeWorkspaceObj.iconName || "layers") : "layers"
+                        color: Theme.textMuted
+                    }
+                    Text {
+                        Layout.maximumWidth: Math.round(180 * Theme.uiScale)
+                        text: dialog.activeWorkspaceObj ? dialog.activeWorkspaceObj.name : "默认工作区"
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.fontXs
+                        font.weight: Font.Medium
+                        color: Theme.textSecondary
+                        elide: Text.ElideRight
+                        renderType: Text.NativeRendering
+                    }
+                }
+            }
+
             Item { Layout.fillWidth: true }
 
             CastorIconButton {
@@ -356,98 +390,9 @@ CastorPopup {
                 Text { text: "工作区名称"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
                 CastorTextField {
                     id: workspaceNameField; Layout.fillWidth: true
-                    inputObjectName: "workspace_name_input"; leadingText: "Aa"
+                    inputObjectName: "workspace_name_input"
                     placeholderText: "工作区名称"; accessibleName: "Workspace Name"
                     onAccepted: dialog.submitDialog()
-                }
-            }
-        }
-
-        // Session mode: the active workspace owns every session started here.
-        ColumnLayout {
-            visible: dialog.dialogMode === "session"
-            Layout.fillWidth: true
-            spacing: Math.round(5 * Theme.uiScale)
-
-            Text { text: "工作区"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
-
-            Rectangle {
-                objectName: "session_bound_workspace_badge"
-                Layout.fillWidth: true
-                implicitHeight: Math.round(34 * Theme.uiScale)
-                radius: Theme.radiusControl
-                color: Theme.inputBg
-                border.width: 1
-                border.color: Theme.border
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                    spacing: Math.round(8 * Theme.uiScale)
-
-                    VectorIcon {
-                        Layout.preferredWidth: Math.round(14 * Theme.uiScale)
-                        Layout.preferredHeight: Math.round(14 * Theme.uiScale)
-                        name: dialog.activeWorkspaceObj ? (dialog.activeWorkspaceObj.iconName || "layers") : "layers"
-                        color: Theme.textSecondary
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: dialog.activeWorkspaceObj ? dialog.activeWorkspaceObj.name : "默认工作区"
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontSm
-                        font.weight: Font.Medium
-                        color: Theme.textPrimary
-                        elide: Text.ElideRight
-                        renderType: Text.NativeRendering
-                    }
-
-                    Rectangle {
-                        visible: !dialog.activeWorkspaceObj
-                        readonly property int pillH: Math.round(18 * Theme.uiScale)
-                        Layout.preferredHeight: pillH
-                        Layout.preferredWidth: defaultPillText.implicitWidth + Math.round(10 * Theme.uiScale)
-                        radius: pillH / 2
-                        color: Theme.sidebarActiveBg
-
-                        Text {
-                            id: defaultPillText
-                            anchors.centerIn: parent
-                            text: "默认"
-                            font.family: Theme.uiFont
-                            font.pixelSize: Math.max(10, Theme.fontXs - 1)
-                            font.weight: Font.Medium
-                            color: Theme.textSecondary
-                            renderType: Text.NativeRendering
-                        }
-                    }
-                }
-            }
-        }
-
-        // Agent Summary Header (read-only; model matrix stays permanently expanded)
-        ColumnLayout {
-            Layout.fillWidth: true; spacing: Math.round(5 * Theme.uiScale)
-            opacity: dialog.blankMode ? 0.45 : 1.0
-
-            Text { text: "代理"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
-
-            Rectangle {
-                objectName: "btn_dialog_agent_summary"
-                Accessible.role: Accessible.StaticText
-                Accessible.name: "Selected Agent " + dialog.activeAgentEntry.name
-                Layout.fillWidth: true; implicitHeight: Math.round(36 * Theme.uiScale)
-                radius: Theme.radiusControl; color: Theme.inputBg
-                border.width: 1; border.color: Theme.border
-
-                RowLayout {
-                    anchors.fill: parent; anchors.leftMargin: Math.round(10 * Theme.uiScale); anchors.rightMargin: Math.round(10 * Theme.uiScale); spacing: Math.round(8 * Theme.uiScale)
-                    VectorIcon { Layout.preferredWidth: Math.round(16 * Theme.uiScale); Layout.preferredHeight: Math.round(16 * Theme.uiScale); name: dialog.activeAgentEntry.icon; color: dialog.activeAgentEntry.preserveColor ? Theme.textPrimary : Theme.vendorMeta(dialog.activeAgentEntry.id).color }
-                    Text { text: dialog.activeAgentEntry.name; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; font.weight: Font.DemiBold; color: Theme.textPrimary; renderType: Text.NativeRendering }
-                    Text { Layout.fillWidth: true; text: dialog.selectedModel.length > 0 ? ("· " + dialog.selectedModel) : ""; font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.textMuted; elide: Text.ElideRight; renderType: Text.NativeRendering }
-                    VectorIcon { Layout.preferredWidth: Math.round(13 * Theme.uiScale); Layout.preferredHeight: Math.round(13 * Theme.uiScale); name: dialog.openMode === "terminal" ? "terminal" : "messageSquare"; color: Theme.textSecondary }
                 }
             }
         }
@@ -456,8 +401,6 @@ CastorPopup {
         AgentModelMatrix {
             id: agentMatrix
             Layout.fillWidth: true
-            opacity: dialog.blankMode ? 0.45 : 1.0
-            enabled: !dialog.blankMode
             agentCatalog: dialog.effectiveCatalog
             selectedAgentId: dialog.selectedAgentId
             selectedModel: dialog.selectedModelId.length > 0 ? dialog.selectedModelId : dialog.selectedModel
@@ -478,9 +421,7 @@ CastorPopup {
             Text { text: "Open in"; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; font.weight: Font.Medium; color: Theme.textSecondary; renderType: Text.NativeRendering }
             CastorSegmentedControl {
                 objectName: "seg_open_mode"; currentId: dialog.openMode
-                options: dialog.dialogMode === "workspace"
-                    ? [ { id: "chat", label: "Chat", icon: "messageSquare" }, { id: "terminal", label: "Terminal", icon: "terminal" }, { id: "blank", label: "空白工作区", icon: "plus" } ]
-                    : [ { id: "chat", label: "Chat", icon: "messageSquare" }, { id: "terminal", label: "Terminal", icon: "terminal" } ]
+                options: [ { id: "chat", label: "Chat", icon: "messageSquare" }, { id: "terminal", label: "Terminal", icon: "terminal" } ]
                 onSelected: function(optionId) { dialog.openMode = optionId }
             }
             Item { Layout.fillWidth: true }

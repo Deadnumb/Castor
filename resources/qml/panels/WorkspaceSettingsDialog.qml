@@ -5,8 +5,8 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Workspace configuration modal: rename, monochrome icon, layout reset, and a guarded
-// two-step deletion flow. Hosted by Main.qml and driven by the sidebar tree.
+// Workspace configuration modal: rename, monochrome icon, and a
+// deletion confirmation. Hosted by Main.qml and driven by the sidebar tree.
 CastorPopup {
     id: dialog
     objectName: "workspace_settings_popup"
@@ -21,8 +21,6 @@ CastorPopup {
     property int sessionCount: 0
     property string mode: "settings" // "settings" | "confirmDelete"
     property string selectedIcon: "layers"
-    property bool deleteSessions: false
-    property bool layoutResetDone: false
 
     readonly property string wsId: wsObj ? String(wsObj.id || "") : ""
     readonly property string wsName: wsObj ? String(wsObj.name || "") : ""
@@ -36,8 +34,6 @@ CastorPopup {
         mode = "settings"
         nameField.text = wsName
         selectedIcon = (wsObj && wsObj.iconName && String(wsObj.iconName).length > 0) ? String(wsObj.iconName) : "layers"
-        deleteSessions = false
-        layoutResetDone = false
         open()
         Qt.callLater(function() { if (mode === "settings") nameField.focusInput() })
     }
@@ -47,15 +43,15 @@ CastorPopup {
         wsObj = workspace
         sessionCount = sessions || 0
         mode = "confirmDelete"
-        deleteSessions = false
         open()
     }
 
-    // Removal always succeeds: layout state and session tabs are cleaned up alongside the workspace.
+    // Removal always deletes the workspace together with its owned sessions;
+    // layout state and their session tabs are cleaned up alongside it.
     function confirmDelete() {
         const oldId = wsId
         close()
-        agentBridge.removeWorkspace(oldId, deleteSessions)
+        agentBridge.removeWorkspace(oldId, true)
         layoutStore.removeWorkspaceLayout(oldId)
         if (agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
     }
@@ -126,70 +122,6 @@ CastorPopup {
         }
     }
 
-    component DeleteChoiceRow: Rectangle {
-        id: choiceRow
-        objectName: "ws_delete_choice"
-        property string label: ""
-        property bool checked: false
-        signal chosen()
-
-        implicitHeight: Math.round(34 * Theme.uiScale)
-        radius: Theme.radiusControl
-        color: checked ? Theme.sidebarActiveBg : (choiceMa.containsMouse ? Theme.sidebarHover : Theme.inputBg)
-        border.width: checked ? 1 : 0
-        border.color: Theme.borderStrong
-
-        Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-
-        Accessible.role: Accessible.RadioButton
-        Accessible.name: label
-
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: Math.round(10 * Theme.uiScale)
-            anchors.rightMargin: Math.round(10 * Theme.uiScale)
-            spacing: Math.round(8 * Theme.uiScale)
-
-            Rectangle {
-                readonly property int dotSz: Math.round(12 * Theme.uiScale)
-                Layout.preferredWidth: dotSz
-                Layout.preferredHeight: dotSz
-                radius: dotSz / 2
-                color: Theme.inputBg
-                border.width: 1
-                border.color: choiceRow.checked ? Theme.accent : Theme.borderStrong
-
-                Rectangle {
-                    visible: choiceRow.checked
-                    anchors.centerIn: parent
-                    width: Math.round(6 * Theme.uiScale)
-                    height: width
-                    radius: width / 2
-                    color: Theme.accent
-                }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: choiceRow.label
-                font.family: Theme.uiFont
-                font.pixelSize: Theme.fontSm
-                font.weight: choiceRow.checked ? Font.DemiBold : Font.Medium
-                color: choiceRow.checked ? Theme.textPrimary : Theme.textSecondary
-                elide: Text.ElideRight
-                renderType: Text.NativeRendering
-            }
-        }
-
-        MouseArea {
-            id: choiceMa
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: choiceRow.chosen()
-        }
-    }
-
     contentItem: ColumnLayout {
         spacing: Math.round(12 * Theme.uiScale)
 
@@ -253,7 +185,6 @@ CastorPopup {
                     objectName: "ws_settings_name_box"
                     Layout.fillWidth: true
                     inputObjectName: "ws_settings_name_input"
-                    leadingText: "Aa"
                     placeholderText: "工作区名称"
                     accessibleName: "Workspace Name"
                     onAccepted: dialog.saveSettings()
@@ -321,17 +252,6 @@ CastorPopup {
                 Layout.fillWidth: true
                 spacing: Math.round(8 * Theme.uiScale)
 
-                CastorButton {
-                    objectName: "btn_ws_reset_layout"
-                    accessibleName: "Reset Workspace Layout"
-                    text: dialog.layoutResetDone ? "已重置" : "重置布局"
-                    iconName: dialog.layoutResetDone ? "check" : "refresh"
-                    variant: "surface"
-                    onClicked: {
-                        if (layoutStore.resetWorkspaceLayout(dialog.wsId)) dialog.layoutResetDone = true
-                    }
-                }
-
                 Item { Layout.fillWidth: true }
 
                 DangerButton {
@@ -387,33 +307,11 @@ CastorPopup {
             Text {
                 Layout.fillWidth: true
                 visible: dialog.sessionCount > 0
-                text: dialog.sessionCount > 0 ? ("该工作区包含 " + dialog.sessionCount + " 个会话") : "该工作区没有任何会话。"
+                text: "将同时删除其中的 " + dialog.sessionCount + " 个会话"
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.fontSm
                 color: Theme.textSecondary
                 renderType: Text.NativeRendering
-            }
-
-            ColumnLayout {
-                visible: dialog.sessionCount > 0
-                Layout.fillWidth: true
-                spacing: Math.round(6 * Theme.uiScale)
-
-                DeleteChoiceRow {
-                    objectName: "opt_ws_keep_sessions"
-                    Layout.fillWidth: true
-                    label: "保留会话并移至其他工作区"
-                    checked: !dialog.deleteSessions
-                    onChosen: dialog.deleteSessions = false
-                }
-
-                DeleteChoiceRow {
-                    objectName: "opt_ws_delete_sessions"
-                    Layout.fillWidth: true
-                    label: "同时删除其中的会话"
-                    checked: dialog.deleteSessions
-                    onChosen: dialog.deleteSessions = true
-                }
             }
 
             RowLayout {

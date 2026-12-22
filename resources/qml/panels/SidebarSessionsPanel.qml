@@ -7,7 +7,7 @@ import "../ui"
 
 // Reusable Project -> Workspace -> Agent Session navigation tree mountable in either sidebar.
 // Every workspace owns an expandable session subtree and exposes inline rename, settings,
-// layout reset, and deletion through its context menu.
+// and deletion through its context menu.
 Item {
     id: panel
     objectName: "panel_sessions_view"
@@ -555,7 +555,6 @@ Item {
                                                         { id: "ws_open_term", label: "在此目录打开终端", icon: "terminal", enabled: wpath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", wpath) } }
                                                     ]
                                                     items.push({ separator: true })
-                                                    items.push({ id: "ws_reset_layout", label: "重置工作区布局", icon: "refresh", action: function() { layoutStore.resetWorkspaceLayout(wid) } })
                                                     items.push({ id: "ws_delete", label: "删除工作区", icon: "close", danger: true, action: function() {
                                                         panel.requestDeleteWorkspace(projObj, wsObj, sessCount)
                                                     } })

@@ -65,9 +65,8 @@ Rectangle {
     }
 
     readonly property var approvalPolicies: [
-        { id: "on-request", label: "询问审批", desc: "执行命令与修改前询问确认" },
-        { id: "auto-edit", label: "自动编辑", desc: "自动写入文件，危险操作前确认" },
-        { id: "never", label: "完全自动", desc: "全程免确认自动执行" }
+        { id: "on-request", label: "跟随 Agent", icon: "shield", desc: "按 Agent 自身设置原样透传权限询问" },
+        { id: "never", label: "完全自动", icon: "zap", desc: "自动批准全部权限请求，零阻塞执行" }
     ]
 
     function approvalMeta(policyId) {
@@ -80,7 +79,6 @@ Rectangle {
 
     function approvalColor(policyId) {
         const target = String(policyId || "on-request")
-        if (target === "auto-edit") return Theme.statusAmber
         if (target === "never") return Theme.statusGreen
         return Theme.textSecondary
     }
@@ -313,7 +311,7 @@ Rectangle {
                                 VectorIcon {
                                     Layout.preferredWidth: Math.round(13 * Theme.uiScale)
                                     Layout.preferredHeight: Math.round(13 * Theme.uiScale)
-                                    name: "shield"
+                                    name: composerBottomBar.policyInfo.icon
                                     color: chatPane.approvalColor(agentBridge.approvalPolicy)
                                 }
 
@@ -363,14 +361,12 @@ Rectangle {
                             implicitWidth: composerBottomBar.compactModelBtn ? Math.round(28 * Theme.uiScale) : Math.min(maxTriggerW, modelTriggerRow.implicitWidth + Math.round(14 * Theme.uiScale))
                             implicitHeight: Math.round(28 * Theme.uiScale)
                             radius: Theme.radiusControl
-                            color: modelPickerPopover.opened ? Theme.sidebarActiveBg : (modelTriggerMa.containsMouse ? Theme.sidebarHover : Theme.centerSubtleBg)
-                            border.width: 1
-                            border.color: modelPickerPopover.opened ? Theme.borderStrong : Theme.borderSoft
+                            color: modelPickerPopover.opened ? Theme.sidebarActiveBg : (modelTriggerMa.containsMouse ? Theme.sidebarHover : "transparent")
+                            border.width: 0
                             scale: modelTriggerMa.pressed ? 0.95 : 1.0
                             clip: true
 
                             Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-                            Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
                             Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
 
                             RowLayout {
@@ -612,7 +608,7 @@ Rectangle {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: Math.round(9 * Theme.uiScale); anchors.rightMargin: Math.round(9 * Theme.uiScale)
                         spacing: Math.round(8 * Theme.uiScale)
-                        VectorIcon { Layout.preferredWidth: Math.round(14 * Theme.uiScale); Layout.preferredHeight: Math.round(14 * Theme.uiScale); name: "shield"; color: chatPane.approvalColor(modelData.id) }
+                        VectorIcon { Layout.preferredWidth: Math.round(14 * Theme.uiScale); Layout.preferredHeight: Math.round(14 * Theme.uiScale); name: modelData.icon; color: chatPane.approvalColor(modelData.id) }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 1
                             Text { text: modelData.label; font.family: Theme.uiFont; font.pixelSize: Theme.fontSm; font.weight: isActive ? Font.Bold : Font.Normal; color: Theme.textPrimary; renderType: Text.NativeRendering }

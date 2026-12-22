@@ -190,24 +190,16 @@ Window {
             layoutStore.openTab("terminal", title, "", "", agentBridge.workspacePath, gid || "")
             return
         }
-        if (agentBridge.projects.length === 0) {
-            openFolderAction()
-            if (agentBridge.projects.length === 0) return
-        }
+        if (agentBridge.projects.length === 0) { openFolderAction(); if (agentBridge.projects.length === 0) return }
         const chosenProvider = agentId || agentBridge.activeProvider || "codex"
-        const sid = agentBridge.startNewTask(pid || "", chosenProvider)
-        if (modelId && modelId.length > 0) {
-            agentBridge.selectModelConfig(chosenProvider, modelId, modelLabel || "", effort || "")
-        } else if (effort && effort.length > 0) {
-            agentBridge.activeEffort = effort
-        }
-        if (sid && sid.length > 0) {
-            const tabTitle = (wsTitle && wsTitle.length > 0) ? wsTitle : (agentBridge.activeSessionTitle || chosenProvider || "chat")
-            layoutStore.openTab("chat", tabTitle, "", sid, agentBridge.workspacePath, gid || "")
-        }
+        // Draft chat: no sidebar session until the first prompt materializes it.
+        agentBridge.prepareDraftChat(pid || "", chosenProvider)
+        if (modelId && modelId.length > 0) agentBridge.selectModelConfig(chosenProvider, modelId, modelLabel || "", effort || "")
+        else if (effort && effort.length > 0) agentBridge.activeEffort = effort
+        layoutStore.openTab("chat", (wsTitle && wsTitle.length > 0) ? wsTitle : "新对话", "", "", agentBridge.workspacePath, gid || "")
     }
 
-    // New workspaces activate and switch immediately, then optionally mount their initial tab.
+    // New workspaces activate and switch immediately, then mount their initial tab.
     function confirmCreateWorkspace(pid, wsName, gid, agentId, modelId, modelLabel, effort, openMode) {
         const name = (wsName || "").trim()
         if (!pid || pid.length === 0 || name.length === 0) return
@@ -215,7 +207,7 @@ Window {
         if (!wsId || wsId.length === 0) return
         agentBridge.setActiveWorkspace(wsId)
         layoutStore.switchWorkspace(wsId)
-        if (openMode !== "blank") confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, name)
+        confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, name)
     }
 
     function collectDirtyTabs() {
@@ -352,7 +344,7 @@ Window {
                 const obj = comp.createObject(paneStage, props)
                 if (obj) {
                     if (meta.kind === "terminal") obj.titleUpdated.connect(function(t) { layoutStore.updateTabTitle(tid, t) })
-                    if (obj.paneActivated !== undefined) obj.paneActivated.connect(function() { mainWindow.activateTabGroup(tid) })
+                    if (obj.paneActivated !== undefined) obj.paneActivated.connect(function() { mainWindow.activateTabGroup(tid); if (meta.kind === "chat" && obj.sessionId && obj.sessionId.length > 0 && obj.sessionId !== agentBridge.activeSessionId) agentBridge.selectSession(obj.sessionId) })
                     if (obj.isDirtyChanged !== undefined) obj.isDirtyChanged.connect(function() { if (obj.isDirty === true) layoutStore.promotePreviewTab(tid) })
                     if (obj.activeFocusChanged !== undefined) obj.activeFocusChanged.connect(function() { if (obj.activeFocus) mainWindow.activateTabGroup(tid) })
                     livePanes[tid] = obj; livePaneWs[tid] = curWs
@@ -461,6 +453,15 @@ Window {
         ignoreUnknownSignals: true
         function onActiveWorkspaceChanged() {
             if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
+        }
+        // A draft chat's first prompt created its session: bind the tab and adopt the prompt title.
+        function onDraftSessionMaterialized(sid, title) {
+            const isDraft = (m) => m && m.kind === "chat" && (!m.sessionId || m.sessionId.length === 0)
+            const activeId = layoutStore.activeTabId
+            let tabId = (activeId.length > 0 && isDraft(layoutStore.tabInfo(activeId))) ? activeId : ""
+            for (let i = 0; tabId.length === 0 && i < layoutStore.allTabs.length; ++i) { if (isDraft(layoutStore.allTabs[i])) tabId = layoutStore.allTabs[i].id }
+            if (tabId.length === 0) return
+            if (title && title.length > 0) layoutStore.updateTabTitle(tabId, title); if (livePanes[tabId]) livePanes[tabId].sessionId = sid
         }
     }
 
@@ -645,26 +646,16 @@ Window {
                 onLoaded: if (item) { item.themeRevealHost = mainWindow; item.backRequested.connect(function() { mainWindow.settingsOpen = false }) }
             }
 
-            // Pinned top-left cluster: [Logo] tucks away on collapse, leaving [PanelLeft] pinned cleanly.
+            // Pinned top-left cluster: logo and toggle hold fixed geometry on both sidebar states.
             CastorBrandChrome {
                 id: leftPinnedCluster
                 z: Theme.zPinnedChrome
                 visible: !mainWindow.settingsOpen
-                x: layoutStore.sidebarCollapsed ? Math.round(6 * Theme.uiScale) : Math.round(12 * Theme.uiScale)
+                x: Math.round(12 * Theme.uiScale)
                 y: 0
                 collapsed: layoutStore.sidebarCollapsed
                 showTrailingDivider: mainWindow.topLeftTabInset > 4
-                animate: !castorHeadlessCheck && !castorVerifyOffscreen
                 onToggleRequested: layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed
-
-                Behavior on x {
-                    enabled: !castorHeadlessCheck && !castorVerifyOffscreen
-                    NumberAnimation {
-                        duration: layoutStore.sidebarCollapsed ? Theme.motionSidebarCloseMs : Theme.motionSidebarOpenMs
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: layoutStore.sidebarCollapsed ? Theme.easeSnappyCloseCurve : Theme.easeOutExpoCurve
-                    }
-                }
             }
 
             // Single persistent top-right cluster (single symmetric PanelRight toggle + native Win11 captions).

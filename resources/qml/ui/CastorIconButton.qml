@@ -3,6 +3,7 @@ import Castor 1.0
 import "../components"
 
 // Standard accessible icon button with spring tactile feedback and built-in keycap Tooltip.
+// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
 Rectangle {
     id: root
     property string iconName: ""
@@ -11,6 +12,7 @@ Rectangle {
     property string tooltipShortcut: ""
     property int iconSize: Math.round(14 * Theme.uiScale)
     property real strokeWidth: 1.6
+    property real iconRotation: 0.0
     property bool active: false
     property bool darkSurface: false
     property bool danger: false
@@ -30,7 +32,6 @@ Rectangle {
         return "transparent"
     }
 
-    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
     Behavior on scale {
         NumberAnimation {
             duration: Theme.motionFastMs
@@ -48,6 +49,7 @@ Rectangle {
         height: root.iconSize
         name: root.iconName
         strokeWidth: root.strokeWidth
+        rotation: root.iconRotation
         color: {
             if (root.preserveIconColor) return Theme.textPrimary
             if (root.danger && ma.containsMouse) return Theme.dangerHoverFg

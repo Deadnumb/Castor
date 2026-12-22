@@ -50,6 +50,7 @@ add_requires("xmake::cli11 v2.5.0", {alias = "cli11", configs = {cmake = false}}
 add_requires("xmake::spdlog v1.15.3", {alias = "spdlog", configs = {header_only = true}})
 add_requires("xmake::glaze v9.1.0", {alias = "glaze", configs = {ssl = false}})
 add_requires("xmake::tree-sitter", {alias = "tree-sitter"})
+add_requires("xmake::sqlite3", {alias = "sqlite3"})
 add_requireconfs("protobuf-cpp.abseil", {configs = {cxx_standard = "20"}})
 add_requires("xmake::abseil 20260107.1", {alias = "abseil", configs = {cxx_standard = "20"}})
 add_requires("xmake::protobuf-cpp 36.2", {alias = "protobuf-cpp"})
@@ -151,6 +152,7 @@ target("castor_json")
     add_files(
         "src/core/json/json_value.cpp",
         "src/core/json/storage_codec.cpp",
+        "src/core/json/session_domain_codec.cpp",
         "src/core/json/runtime_codec.cpp",
         "src/core/json/agent_wire.cpp",
         "src/runtime/drivers/codex_protocol.cpp"
@@ -161,7 +163,7 @@ target_end()
 target("castor_core")
     set_kind("static")
     add_deps("castor_ts_grammars", "castor_contracts", "castor_json", {public = true})
-    add_packages("asio", "cli11", "spdlog", "tree-sitter", "castor_libgit2", {public = true})
+    add_packages("asio", "cli11", "spdlog", "tree-sitter", "sqlite3", "castor_libgit2", {public = true})
     add_includedirs("src", {public = true})
     add_defines("ASIO_STANDALONE", "ASIO_NO_DEPRECATED", {public = true})
     add_cxxflags("/utf-8", "/EHsc", "/Zc:__cplusplus", "/permissive-", {tools = "cl"})
@@ -171,6 +173,7 @@ target("castor_core")
         "src/core/protocol/protocol_v2.cpp",
         "src/core/storage/async_writer.cpp",
         "src/core/storage/runtime_store.cpp",
+        "src/core/storage/session_db.cpp",
         "src/core/git/libgit2_service.cpp",
         "src/core/git/git_graph_layout.cpp",
         "src/core/text/treesitter_highlighter.cpp",
@@ -188,6 +191,8 @@ target("castor_core")
         "src/runtime/drivers/codex_driver.cpp",
         "src/runtime/drivers/claude_protocol.cpp",
         "src/runtime/drivers/claude_driver.cpp",
+        "src/runtime/drivers/acp_driver.cpp",
+        "src/runtime/drivers/session_scanner.cpp",
         "src/runtime/orchestration/child_worker_registry.cpp",
         "src/runtime/orchestration/orchestrator.cpp",
         "src/runtime/orchestration/orchestrator_rpc.cpp"
@@ -246,7 +251,9 @@ target("castor_tests")
         "tests/cpp/test_viewer_treesitter.cpp",
         "tests/cpp/test_glaze_storage.cpp",
         "tests/cpp/test_git_graph.cpp",
-        "tests/cpp/test_transcript_selection.cpp"
+        "tests/cpp/test_transcript_selection.cpp",
+        "tests/cpp/test_session_db.cpp",
+        "tests/cpp/test_acp_and_scanner.cpp"
     )
 target_end()
 

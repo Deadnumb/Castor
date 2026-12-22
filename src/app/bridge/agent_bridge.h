@@ -135,6 +135,10 @@ public:
     Q_INVOKABLE QString startNewTask(const QString &projectId = QString(),
                                      const QString &provider = QString(),
                                      const QString &worktreeName = QString());
+    // Opens a chat draft without creating a session row; the first prompt
+    // materializes the session and emits draftSessionMaterialized.
+    Q_INVOKABLE void prepareDraftChat(const QString &projectId = QString(),
+                                      const QString &provider = QString());
     Q_INVOKABLE void setSessionStatus(const QString &sessionId, const QString &status);
     Q_INVOKABLE void setSessionVendor(const QString &sessionId, const QString &vendor);
     Q_INVOKABLE void refreshAgentCatalog();
@@ -179,6 +183,7 @@ signals:
     void darkModeChanged();
     void streamingChanged();
     void messagesChanged();
+    void draftSessionMaterialized(const QString &sessionId, const QString &title);
     void runtimeStateChanged();
     void runtimeStopFinished(bool stopped);
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/bridge/chat_message_model.h"
+#include "app/bridge/desktop_session_helpers.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -35,7 +36,8 @@ public:
     ~DesktopSessionAdapter() override;
 
     QString activeModel() const { return m_activeModel; }
-    QString activeModelDisplayName() const { return m_activeModelDisplayName.isEmpty() ? m_activeModel : m_activeModelDisplayName; }
+    // Generic placeholders never surface: an unset model shows the provider display name.
+    QString activeModelDisplayName() const;
     QString activeEffort() const { return m_activeEffort; }
     QStringList activeModelEfforts() const { return m_activeModelEfforts; }
     int activeContextLimitTokens() const { return m_activeContextLimitTokens; }
@@ -74,6 +76,10 @@ public:
                          const QString &provider = QString(),
                          const QString &worktreeName = QString(),
                          const QString &worktreePath = QString());
+    // Arms an unsaved draft chat: clears the active session without creating a
+    // registry entry; the session is materialized by the first sendUserMessage.
+    Q_INVOKABLE void prepareDraftChat(const QString &projectId = QString(),
+                                      const QString &provider = QString());
     void sendUserMessage(const QString &prompt);
     void stopStreaming();
 
@@ -86,6 +92,8 @@ signals:
     void streamingChanged();
     void messagesChanged();
     void streamMetricsChanged();
+    // Emitted when a draft chat's first prompt materializes its registry session.
+    void draftSessionMaterialized(const QString &sessionId, const QString &title);
     void tokenUsageUpdated(qint64 inputTokens,
                            qint64 outputTokens,
                            qint64 cachedInputTokens,
@@ -141,7 +149,7 @@ private:
     std::unique_ptr<ClaudeDriver> m_claude;
     ChatMessageModel m_messageModel;
 
-    QString m_activeModel = QStringLiteral("codex app-server");
+    QString m_activeModel;
     QString m_activeModelDisplayName;
     QString m_activeEffort = QStringLiteral("high");
     QStringList m_activeModelEfforts{QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
@@ -159,6 +167,7 @@ private:
     QString m_activeSessionTitle;
     QString m_activeThreadId;
     QString m_activeWorktreePath;
+    QString m_draftProjectId;
     QString m_streamingSessionId;
     quint64 m_turnGeneration = 0;
     quint64 m_streamingGeneration = 0;

@@ -117,6 +117,34 @@ C4_TAG_RE = re.compile(r"^\s*#([A-Za-z_][A-Za-z0-9_-]*)\b")
 
 QML_SHAPES_RE = re.compile(r"^\s*import\s+QtQuick\.Shapes\b")
 
+# Frozen UI manifest: the exact set of panels/modals approved by the operator.
+# A new .qml file under resources/qml/panels/ fails lint until it is approved and
+# added here explicitly.
+APPROVED_QML_PANELS = frozenset({
+    "ActivityPanelStrip.qml",
+    "AgentChatPane.qml",
+    "AgentModelMatrix.qml",
+    "ChatTranscriptView.qml",
+    "CodeViewerPane.qml",
+    "CreateWorkspaceDialog.qml",
+    "GitGraphPane.qml",
+    "MarkdownPane.qml",
+    "ModelPickerPopover.qml",
+    "NewTabPopover.qml",
+    "RightSidebar.qml",
+    "SettingsView.qml",
+    "Sidebar.qml",
+    "SidebarFilesPanel.qml",
+    "SidebarGitPanel.qml",
+    "SidebarSessionsPanel.qml",
+    "SplitNodeView.qml",
+    "TabDragOverlay.qml",
+    "TabGroupView.qml",
+    "TerminalPane.qml",
+    "UnsavedChangesDialog.qml",
+    "WorkspaceSettingsDialog.qml",
+})
+
 # Unicode emoji ranges (symbols, pictographs, dingbats, variation selector-16)
 EMOJI_RE = re.compile(
     "["
@@ -139,6 +167,14 @@ QML_RAW_POPUP_RE = re.compile(r"(?<![A-Za-z0-9_])Popup\s*\{")
 QML_RAW_TOOLTIP_RE = re.compile(r"(?<![A-Za-z0-9_])ToolTip\s*\{")
 QML_RAW_MENU_RE = re.compile(r"(?<![A-Za-z0-9_])Menu\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
+
+# Fake editable-input chrome: read-only display blocks must never mimic editable fields.
+FAKE_INPUT_COLOR_RE = re.compile(r"^\s*color\s*:[^;]*\bTheme\.inputBg\b")
+FAKE_INPUT_BORDER_RE = re.compile(r"\bborder\.width\s*:\s*1\b")
+FAKE_INPUT_RECT_HEADER_RE = re.compile(r"(?:^|[\s:,])Rectangle\s*$")
+FAKE_INPUT_INTERACTIVE_RE = re.compile(
+    r"\b(?:TextInput|TextEdit|TextArea|MouseArea|TapHandler|CastorTextField)\s*\{"
+)
 
 # Unsolicited UI helper fluff, onboarding tutorials, and keyboard hint bars in QML
 QML_UI_FLUFF_RE = re.compile(
@@ -718,6 +754,98 @@ def check_skill_ref_drift(root: Path) -> list[str]:
     return violations
 
 
+def check_qml_panel_manifest(root: Path) -> list[str]:
+    """Enforce the frozen resources/qml/panels/ manifest of operator-approved panels.
+
+    Gate on the repository's qmllint marker (same as check_qmllint) so minimal
+    synthetic test fixtures stay exempt from repository-level UI governance.
+    """
+    if not (root / ".qmllint.ini").is_file():
+        return []
+    panels_dir = root / "resources" / "qml" / "panels"
+    if not panels_dir.is_dir():
+        return []
+    return [
+        f"resources/qml/panels/{panel.name}:1 [qml-panel-manifest] Panel file is not on the "
+        f"approved panel manifest; obtain explicit operator UI approval before registering a "
+        f"new panel or modal, then add the exact filename to APPROVED_QML_PANELS in tests/lint_repo.py."
+        for panel in sorted(panels_dir.glob("*.qml"))
+        if panel.name not in APPROVED_QML_PANELS
+    ]
+
+
+def _find_enclosing_brace(lines: list[str], start_line: int, start_col: int | None) -> tuple[int, int]:
+    """Locate the '{' opening the block enclosing the given position."""
+    depth = 0
+    for i in range(start_line, -1, -1):
+        code = strip_line_comment(lines[i])
+        if i == start_line and start_col is not None:
+            code = code[:start_col]
+        for col in range(len(code) - 1, -1, -1):
+            ch = code[col]
+            if ch == "}":
+                depth += 1
+            elif ch == "{":
+                if depth == 0:
+                    return i, col
+                depth -= 1
+    return 0, 0
+
+
+def _qml_block_text(lines: list[str], open_line: int, open_col: int) -> str:
+    """Return comment-stripped text spanning the block opened at (open_line, open_col)."""
+    parts: list[str] = []
+    depth = 0
+    for i in range(open_line, len(lines)):
+        code = strip_line_comment(lines[i])
+        buf: list[str] = []
+        for j in range(open_col if i == open_line else 0, len(code)):
+            ch = code[j]
+            buf.append(ch)
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return "".join(parts) + "".join(buf)
+        parts.append("".join(buf))
+        parts.append("\n")
+    return "".join(parts)
+
+
+def check_no_fake_input_chrome(rel: str, text: str) -> list[str]:
+    """Ban read-only display blocks styled as editable inputs in panels/.
+
+    A Rectangle using the editable-field styling (color: Theme.inputBg with a 1px border)
+    must contain an interactive child (TextInput/TextEdit/TextArea/MouseArea/TapHandler/
+    CastorTextField); otherwise it is a fake input box around a static value.
+    """
+    if not rel.startswith("resources/qml/panels/"):
+        return []
+    violations: list[str] = []
+    lines = text.splitlines()
+    for idx, raw in enumerate(lines):
+        code = strip_line_comment(raw)
+        if not FAKE_INPUT_COLOR_RE.match(code):
+            continue
+        open_line, open_col = _find_enclosing_brace(lines, idx, None)
+        header = strip_line_comment(lines[open_line])[:open_col].strip()
+        if not FAKE_INPUT_RECT_HEADER_RE.search(header):
+            continue
+        block = _qml_block_text(lines, open_line, open_col)
+        if not FAKE_INPUT_BORDER_RE.search(block):
+            continue
+        if FAKE_INPUT_INTERACTIVE_RE.search(block):
+            continue
+        violations.append(
+            f"{rel}:{idx + 1} [no-fake-input-chrome] Rectangle styled as an editable input "
+            f"(color: Theme.inputBg with border.width: 1) without an interactive child; render "
+            f"read-only values as flat badges (Theme.centerSubtleBg, border.width: 0) or host a "
+            f"TextInput/CastorTextField inside the box."
+        )
+    return violations
+
+
 def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]:
     """Ensure interactive QML blocks expose objectName + accessible naming."""
     violations: list[str] = []
@@ -725,29 +853,13 @@ def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]
     if in_ui_kit:
         return violations
 
-    def find_enclosing_brace(start_line: int, start_col: int | None) -> tuple[int, int]:
-        depth = 0
-        for i in range(start_line, -1, -1):
-            code = strip_line_comment(lines[i])
-            if i == start_line and start_col is not None:
-                code = code[:start_col]
-            for col in range(len(code) - 1, -1, -1):
-                ch = code[col]
-                if ch == "}":
-                    depth += 1
-                elif ch == "{":
-                    if depth == 0:
-                        return i, col
-                    depth -= 1
-        return 0, 0
-
     for idx, raw in enumerate(lines):
         code = strip_line_comment(raw)
         m = MOUSE_AREA_CLICK_RE.search(code)
         if not m:
             continue
 
-        open_line, open_col = find_enclosing_brace(idx, m.start())
+        open_line, open_col = _find_enclosing_brace(lines, idx, m.start())
         header = strip_line_comment(lines[open_line])[:open_col].strip()
         is_castor_control = any(header.endswith(ctrl) for ctrl in CASTOR_UI_CONTROLS)
 
@@ -756,7 +868,7 @@ def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]
             has_obj = bool(re.search(r"\bobjectName\s*:", block))
             has_acc = bool(re.search(r"\b(accessibleName|Accessible\.name|text|label)\s*:", block))
         else:
-            parent_line, _ = find_enclosing_brace(open_line, open_col)
+            parent_line, _ = _find_enclosing_brace(lines, open_line, open_col)
             block = "\n".join(strip_line_comment(l) for l in lines[parent_line : idx + 3])
             has_obj = bool(re.search(r"\bobjectName\s*:", block))
             has_acc = bool(re.search(r"\bAccessible\.name\s*:", block))
@@ -1886,6 +1998,7 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_qml_accessibility(path, rel, lines))
             violations.extend(check_qml_idle_gpu_burn(rel, text))
             violations.extend(check_qml_timer_animation(rel, text))
+            violations.extend(check_no_fake_input_chrome(rel, text))
             violations.extend(check_qml_shader_registered(root, rel, text, registered_shaders))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))
@@ -1909,6 +2022,7 @@ def lint_repo(root: Path) -> list[str]:
     violations.extend(check_dependency_licenses(root, xmake_text))
     violations.extend(check_architecture_drift(root, xmake_text))
     violations.extend(check_skill_ref_drift(root))
+    violations.extend(check_qml_panel_manifest(root))
     violations.extend(check_theme_codegen(root))
     violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))

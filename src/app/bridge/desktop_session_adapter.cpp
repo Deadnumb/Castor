@@ -99,12 +99,22 @@ void DesktopSessionAdapter::restoreActiveSession()
 bool DesktopSessionAdapter::isProviderActive(QLatin1String provider) const { return m_activeProvider == provider; }
 bool DesktopSessionAdapter::isGenericModelName(const QString &model) const
 {
-    return model.isEmpty() || model == QLatin1String("codex app-server") || model == QLatin1String("claude code");
+    const QString s = model.trimmed();
+    if (s.isEmpty()) return true;
+    const QString lower = s.toLower();
+    if (lower == QLatin1String("codex app-server") || lower == QLatin1String("claude code")) return true;
+    return s == providerDisplayName(normalizeProviderName(s));
 }
 void DesktopSessionAdapter::stopInactiveDriver(const QString &nextProvider)
 {
     if (nextProvider != kProviderCodex && m_codex && m_codex->isRunning()) m_codex->stop();
     if (nextProvider != kProviderClaude && m_claude && m_claude->isRunning()) m_claude->stop();
+}
+QString DesktopSessionAdapter::activeModelDisplayName() const
+{
+    return isGenericModelName(m_activeModelDisplayName)
+        ? providerDisplayName(m_activeProvider)
+        : m_activeModelDisplayName;
 }
 void DesktopSessionAdapter::setActiveModel(const QString &model)
 {
@@ -231,6 +241,30 @@ QString DesktopSessionAdapter::startNewTask(const QString &projectId, const QStr
     return info.sessionId;
 }
 
+void DesktopSessionAdapter::prepareDraftChat(const QString &projectId, const QString &provider)
+{
+    stopStreaming();
+    ++m_turnGeneration;
+    m_draftProjectId = projectId.trimmed();
+    m_activeSessionId.clear();
+    m_activeSessionTitle.clear();
+    m_activeThreadId.clear();
+    m_sessionLive = false;
+    resetTokenUsage();
+    m_messageModel.clear();
+
+    const QString normProvider = provider.trimmed().isEmpty() ? m_activeProvider : normalizeProviderName(provider);
+    if (normProvider != m_activeProvider) {
+        stopInactiveDriver(normProvider);
+        m_activeProvider = normProvider;
+        m_activeModel.clear();
+        m_activeModelDisplayName.clear();
+        emit modelChanged();
+        emit sessionChanged();
+    }
+    emit messagesChanged();
+}
+
 void DesktopSessionAdapter::beginAssistantTurn(const QString &prompt, const QString &cwd,
                                                const QString &provider, const QString &traceLabel,
                                                bool persistUser)
@@ -271,8 +305,21 @@ void DesktopSessionAdapter::sendUserMessage(const QString &prompt)
 {
     const QString clean = prompt.trimmed();
     if (clean.isEmpty()) return;
-    if (m_activeSessionId.isEmpty() && m_projectStore && !m_projectStore->projects().isEmpty())
-        startNewTask(m_projectStore->activeProjectId());
+    // A draft chat materializes its registry session lazily on the first prompt,
+    // adopting that prompt (trimmed) as the session title instead of a placeholder.
+    bool materializedDraft = false;
+    if (m_activeSessionId.isEmpty() && m_projectStore && !m_projectStore->projects().isEmpty()) {
+        const QString targetProjectId = m_draftProjectId.isEmpty() ? m_projectStore->activeProjectId() : m_draftProjectId;
+        const ProjectSessionInfo info = m_projectStore->createSession(targetProjectId, m_activeProvider);
+        if (info.found) {
+            m_activeSessionId = info.sessionId;
+            m_activeSessionTitle = info.title;
+            m_activeWorktreePath = info.worktreePath;
+            m_draftProjectId.clear();
+            m_sessionLive = false;
+            materializedDraft = true;
+        }
+    }
     stopStreaming();
 
     m_sessionLive = true;
@@ -280,6 +327,7 @@ void DesktopSessionAdapter::sendUserMessage(const QString &prompt)
         const QString updatedTitle = m_projectStore->updateSessionMetadata(m_activeSessionId, true, clean);
         if (!updatedTitle.isEmpty()) m_activeSessionTitle = updatedTitle;
     }
+    if (materializedDraft) emit draftSessionMaterialized(m_activeSessionId, m_activeSessionTitle);
     emit sessionChanged();
 
     const QString cwd = activeWorkingDir();
@@ -315,8 +363,7 @@ void DesktopSessionAdapter::sendUserMessage(const QString &prompt)
         return;
     }
 
-    beginAssistantTurn(clean, cwd, m_activeProvider,
-                       useClaude ? QStringLiteral("claude code") : QStringLiteral("codex app-server"), true);
+    beginAssistantTurn(clean, cwd, m_activeProvider, activeModelDisplayName(), true);
     if (useClaude) {
         ClaudeDriver::TurnRequest req;
         req.workingDir = toStdUtf8(cwd);
@@ -353,7 +400,7 @@ void DesktopSessionAdapter::injectSyntheticStreamTurnForTesting(const QString &p
     const bool useClaude = (m_activeProvider == kProviderClaude);
     beginAssistantTurn(prompt, cwd,
                        useClaude ? QStringLiteral("claude") : QStringLiteral("codex"),
-                       useClaude ? QStringLiteral("claude code") : QStringLiteral("codex app-server"), false);
+                       activeModelDisplayName(), false);
 
     const std::string utf8 = toStdUtf8(ndjsonLines);
     if (useClaude) {
@@ -475,7 +522,15 @@ void DesktopSessionAdapter::flushPendingStream(bool forceAll)
     }
     if (!isActiveStreamingTurn()) return;
     bool mutated = false;
-    if (hasTrace) { m_messageModel.updateTrace(tIcon, tText, tDur); mutated = true; }
+    if (hasTrace) {
+        // Driver-side labels name the backing process; the trace pill always
+        // shows the user-facing model or provider name instead.
+        const QString lower = tText.toLower();
+        if (lower.startsWith(QLatin1String("codex app-server")) || lower.startsWith(QLatin1String("claude code")))
+            tText = activeModelDisplayName();
+        m_messageModel.updateTrace(tIcon, tText, tDur);
+        mutated = true;
+    }
     if (!reasoning.isEmpty()) { m_messageModel.appendReasoningDelta(reasoning); mutated = true; }
     for (const QVariant &tv : tools) { m_messageModel.upsertToolCall(tv.toMap()); mutated = true; }
     for (const QVariant &nv : notices) { m_messageModel.appendNotice(nv.toMap()); mutated = true; }
@@ -559,7 +614,7 @@ void DesktopSessionAdapter::onDriverThreadReady(QLatin1String provider, const st
         if (!self || !self->isProviderActive(provider) || !self->isActiveStreamingTurn()) return;
         self->m_activeThreadId = qTid;
         if (!qModel.isEmpty() && self->isGenericModelName(self->m_activeModel))
-            self->setActiveModel(QStringLiteral("%1 · %2").arg(provider, qModel));
+            self->setActiveModel(qModel);
         self->persistEvent(self->m_activeSessionId, QVariantMap{
             {QStringLiteral("kind"), QStringLiteral("session.created")}, {QStringLiteral("role"), QStringLiteral("system")},
             {QStringLiteral("text"), QString()}, {QStringLiteral("projectPath"), self->activeWorkingDir()},
@@ -689,7 +744,7 @@ void DesktopSessionAdapter::wireCodexDriver()
         const QString qMsg = fromStdUtf8(msg);
         QMetaObject::invokeMethod(self, [self, qMsg]() {
             if (self && self->isProviderActive(kProviderCodex))
-                self->finishStreamingTurn(qMsg, true, QStringLiteral("zap"), QStringLiteral("codex app-server error"));
+                self->finishStreamingTurn(qMsg, true, QStringLiteral("zap"), self->activeModelDisplayName());
         }, Qt::QueuedConnection);
     };
     m_codex->onProcessStopped = [self]() { if (self) self->onDriverProcessStopped(kProviderCodex); };
@@ -734,7 +789,7 @@ void DesktopSessionAdapter::wireClaudeDriver()
         const QString qMsg = fromStdUtf8(msg);
         QMetaObject::invokeMethod(self, [self, qMsg]() {
             if (self && self->isProviderActive(kProviderClaude))
-                self->finishStreamingTurn(qMsg, true, QStringLiteral("zap"), QStringLiteral("claude code error"));
+                self->finishStreamingTurn(qMsg, true, QStringLiteral("zap"), self->activeModelDisplayName());
         }, Qt::QueuedConnection);
     };
     cbs.onProcessExited = [self]() { if (self) self->onDriverProcessStopped(kProviderClaude); };

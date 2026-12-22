@@ -7,10 +7,13 @@
 #include <thread>
 
 /**
- * Result snapshot produced by local agent and model discovery.
+ * Result snapshot produced by live agent and model discovery.
  *
  * Only non-sensitive metadata (provider labels, model IDs, reasoning efforts,
  * context windows, and normalized approval policy hints) is stored or cached.
+ * Model lists come exclusively from live protocol probes or user-maintained
+ * local configuration: an agent that yields neither reports an honest empty
+ * list.
  */
 struct AgentDiscoverySnapshot {
     QVariantList providers;
@@ -18,11 +21,16 @@ struct AgentDiscoverySnapshot {
 };
 
 /**
- * Asynchronous local agent CLI and model catalog discovery service.
+ * Asynchronous agent CLI and model catalog discovery service.
  *
- * Loads cached results synchronously from `<dataDir>/agent-discovery-cache.json`
- * for instant startup, then refreshes from local filesystem paths and config
- * files on a background thread without spawning external CLI processes.
+ * Loads the last real probed snapshot synchronously from
+ * `<dataDir>/agent-catalog-cache.json` for instant startup, then re-probes
+ * every installed agent through its own protocol on parallel background
+ * threads: Codex via the native `codex app-server` JSON-RPC `model/list`
+ * method, Claude Code via the stream-json `control_request` model listing
+ * (zero API turns, custom gateways honored), and OpenCode / Cursor /
+ * Antigravity via their native `models` subcommands, merged with any real
+ * models configured in user config files.
  */
 class AgentDiscovery : public QObject {
     Q_OBJECT
@@ -38,7 +46,9 @@ public:
     void loadCache();
     void refreshAsync();
 
-    // Pure filesystem scan helper (safe to call from background threads).
+    // Full live probe pass over every installed agent (parallel internally;
+    // safe to call from any thread). All probes are bounded by timeouts, so a
+    // hung CLI never blocks the caller beyond its deadline.
     static AgentDiscoverySnapshot scanLocalHost(const QString &homeDir = QString());
 
 signals:
@@ -58,5 +68,6 @@ private:
 
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_refreshInFlight{false};
+    std::atomic<bool> m_refreshPending{false};
     std::thread m_refreshThread;
 };

@@ -84,6 +84,12 @@
       "source": "xmake::abseil"
     },
     {
+      "name": "sqlite3",
+      "spdx": "Unlicense",
+      "linking": "static",
+      "source": "xmake::sqlite3"
+    },
+    {
       "name": "protobuf-cpp",
       "spdx": "BSD-3-Clause",
       "linking": "static",
@@ -112,6 +118,12 @@
       "spdx": "MIT",
       "linking": "dynamic",
       "source": "scripts/fetch_terminal_deps.py"
+    },
+    {
+      "name": "cef",
+      "spdx": "BSD-3-Clause",
+      "linking": "dynamic",
+      "source": "scripts/fetch_cef.py"
     }
   ]
 }

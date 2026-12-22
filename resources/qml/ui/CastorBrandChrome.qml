@@ -3,59 +3,29 @@ import QtQuick.Layouts
 import Castor 1.0
 
 // Pinned top-left brand mark + primary sidebar toggle cluster.
-// When collapsed, the brand mark smoothly tucks away while the toggle stays pinned.
+// The logo and toggle keep constant geometry regardless of sidebar state so the
+// toggle never shifts horizontally when collapsing or expanding the sidebar.
 RowLayout {
     id: chrome
     property bool collapsed: false
     property bool showTrailingDivider: false
-    property bool animate: true
     signal toggleRequested()
 
     height: Theme.topBarHeight
-    spacing: collapsed ? Math.round(4 * Theme.uiScale) : Math.round(8 * Theme.uiScale)
+    spacing: Math.round(8 * Theme.uiScale)
 
-    Item {
-        Layout.preferredWidth: chrome.collapsed ? 0 : brandRow.implicitWidth
-        Layout.fillHeight: true
-        opacity: chrome.collapsed ? 0.0 : 1.0
-        clip: true
-
-        Behavior on Layout.preferredWidth {
-            enabled: chrome.animate
-            NumberAnimation {
-                duration: chrome.collapsed ? Theme.motionSidebarCloseMs : Theme.motionSidebarOpenMs
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: chrome.collapsed ? Theme.easeSnappyCloseCurve : Theme.easeOutExpoCurve
-            }
-        }
-        Behavior on opacity {
-            enabled: chrome.animate
-            NumberAnimation {
-                duration: Theme.motionFastMs
-                easing.type: Easing.OutCubic
-            }
-        }
-
-        RowLayout {
-            id: brandRow
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Math.round(7 * Theme.uiScale)
-
-            Image {
-                objectName: "brand_logo_icon"
-                Layout.preferredWidth: Math.round(20 * Theme.uiScale)
-                Layout.preferredHeight: Math.round(20 * Theme.uiScale)
-                source: "qrc:/icons/castor.png"
-                sourceSize.width: 64
-                sourceSize.height: 64
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: true
-                Accessible.role: Accessible.Graphic
-                Accessible.name: "Castor Logo"
-            }
-        }
+    Image {
+        objectName: "brand_logo_icon"
+        Layout.preferredWidth: Math.round(20 * Theme.uiScale)
+        Layout.preferredHeight: Math.round(20 * Theme.uiScale)
+        source: "qrc:/icons/castor.png"
+        sourceSize.width: 64
+        sourceSize.height: 64
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        mipmap: true
+        Accessible.role: Accessible.Graphic
+        Accessible.name: "Castor Logo"
     }
 
     CastorIconButton {

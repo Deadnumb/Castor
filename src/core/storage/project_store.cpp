@@ -534,7 +534,8 @@ ProjectSessionInfo ProjectStore::createSession(const QString &projectId,
     if (targetProjId.isEmpty()) return info;
 
     const QString id = QStringLiteral("sess_") + QUuid::createUuid().toString(QUuid::Id128).left(10);
-    const QString title = QStringLiteral("新对话 %1").arg(m_nextSessionNum++);
+    // Counter-free placeholder; the first prompt replaces it via updateSessionMetadata.
+    const QString title = QStringLiteral("新对话");
     const QString vendor = inferVendorFromHint(vendorOrProvider).isEmpty()
         ? QStringLiteral("openai") : inferVendorFromHint(vendorOrProvider);
     const bool switchingProject = (targetProjId != m_activeProjectId);
@@ -624,8 +625,10 @@ QString ProjectStore::updateSessionMetadata(const QString &sessionId, bool live,
     sess.insert(QStringLiteral("status"), live ? QStringLiteral("running")
                 : (curStatus.isEmpty() || curStatus == QLatin1String("running")) ? QStringLiteral("idle") : curStatus);
     QString effectiveTitle = sess.value(QStringLiteral("title")).toString();
-    if (!titleIfDefault.isEmpty() && effectiveTitle.startsWith(QStringLiteral("新对话 "))) {
-        sess.insert(QStringLiteral("title"), effectiveTitle = titleIfDefault.left(28).trimmed());
+    const bool titleIsPlaceholder = effectiveTitle.isEmpty() || effectiveTitle == QStringLiteral("未命名对话")
+        || effectiveTitle == QStringLiteral("新对话") || effectiveTitle.startsWith(QStringLiteral("新对话 "));
+    if (!titleIfDefault.isEmpty() && titleIsPlaceholder) {
+        sess.insert(QStringLiteral("title"), effectiveTitle = titleIfDefault.left(32).trimmed());
     }
     sessions[si] = sess;
     writeBackProjectSessions(pi, sessions);

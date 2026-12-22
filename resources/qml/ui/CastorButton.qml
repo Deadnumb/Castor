@@ -4,6 +4,7 @@ import Castor 1.0
 import "../components"
 
 // Standard accessible Castor button with spring press physics and optional keycap tooltip.
+// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
 Rectangle {
     id: root
     property string text: ""
@@ -28,7 +29,6 @@ Rectangle {
     border.width: variant === "surface" ? 1 : 0
     border.color: Theme.btnBorder
 
-    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
     Behavior on scale {
         NumberAnimation {
             duration: Theme.motionFastMs

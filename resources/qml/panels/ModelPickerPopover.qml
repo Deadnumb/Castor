@@ -19,6 +19,35 @@ CastorPopup {
     property string searchQuery: searchField.text
     property real targetY: 0
 
+    // Refresh spin protocol: every click runs one complete 0->360 turn; while discovery is
+    // still loading the turn chains into the next full revolution, and a discovery that
+    // finishes mid-turn still lets the current revolution complete gracefully. Finite
+    // chained turns only, so a hidden or idle button burns zero GPU frames.
+    readonly property bool minSpinActive: refreshSpin.running
+
+    NumberAnimation {
+        id: refreshSpin
+        target: refreshBtn
+        property: "iconRotation"
+        from: 0
+        to: 360
+        duration: Theme.motionSpinnerRotateMs
+        onStopped: {
+            refreshBtn.iconRotation = 0
+            if (picker.opened && agentBridge.agentCatalogLoading) refreshSpin.restart()
+        }
+    }
+
+    Connections {
+        target: agentBridge
+        ignoreUnknownSignals: true
+        function onAgentCatalogLoadingChanged() {
+            if (agentBridge.agentCatalogLoading && picker.opened && !picker.minSpinActive) {
+                refreshSpin.restart()
+            }
+        }
+    }
+
     readonly property var catalogItems: agentBridge.agentCatalog || []
     readonly property string normalizedQuery: searchQuery.trim().toLowerCase()
 
@@ -151,10 +180,9 @@ CastorPopup {
         return String(efforts[0])
     }
 
-    function setEffortByIndex(idx) {
+    function setEffortById(effortId) {
         if (activeEfforts.length === 0) return
-        const clamped = Math.max(0, Math.min(activeEfforts.length - 1, idx))
-        const nextVal = String(activeEfforts[clamped])
+        const nextVal = String(effortId || "")
         if (agentBridge.activeEffort !== nextVal) {
             agentBridge.activeEffort = nextVal
         }
@@ -262,27 +290,18 @@ CastorPopup {
                 accessibleName: "Search Models"
             }
 
-            Item {
-                Layout.preferredWidth: Math.round(30 * Theme.uiScale)
-                Layout.preferredHeight: Math.round(30 * Theme.uiScale)
-
-                CastorIconButton {
-                    anchors.fill: parent
-                    visible: !agentBridge.agentCatalogLoading
-                    objectName: "btn_model_picker_refresh"
-                    accessibleName: "Refresh Discovered Models"
-                    tooltipText: "刷新本机模型"
-                    iconName: "refresh"
-                    iconSize: Math.round(13 * Theme.uiScale)
-                    onClicked: agentBridge.refreshAgentCatalog()
-                }
-
-                CastorRingSpinner {
-                    anchors.centerIn: parent
-                    visible: agentBridge.agentCatalogLoading
-                    running: picker.opened && agentBridge.agentCatalogLoading
-                    implicitWidth: Math.round(14 * Theme.uiScale)
-                    implicitHeight: Math.round(14 * Theme.uiScale)
+            CastorIconButton {
+                id: refreshBtn
+                objectName: "btn_model_picker_refresh"
+                accessibleName: "Refresh Discovered Models"
+                tooltipText: "刷新本机模型"
+                iconName: "refresh"
+                iconSize: Math.round(13 * Theme.uiScale)
+                implicitWidth: Math.round(30 * Theme.uiScale)
+                implicitHeight: Math.round(30 * Theme.uiScale)
+                onClicked: {
+                    agentBridge.refreshAgentCatalog()
+                    if (!picker.minSpinActive) refreshSpin.restart()
                 }
             }
         }
@@ -470,7 +489,7 @@ CastorPopup {
             soft: true
         }
 
-        // Zone 3: Reasoning effort readout + tick-dot slider
+        // Zone 3: Reasoning effort spring-snapping segmented selector
         ColumnLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Math.round(12 * Theme.uiScale)
@@ -479,62 +498,30 @@ CastorPopup {
             Layout.bottomMargin: Math.round(10 * Theme.uiScale)
             spacing: Math.round(8 * Theme.uiScale)
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Math.round(8 * Theme.uiScale)
-
-                Text {
-                    text: "推理强度"
-                    font.family: Theme.uiFont
-                    font.pixelSize: Theme.fontXs
-                    color: Theme.textSecondary
-                    renderType: Text.NativeRendering
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    readonly property real effortRatio: picker.activeEfforts.length > 1
-                        ? (Math.max(0, picker.selectedEffortIdx) / (picker.activeEfforts.length - 1))
-                        : 0.0
-                    visible: effortValueLabel.text.length > 0
-                    implicitHeight: Math.round(20 * Theme.uiScale)
-                    implicitWidth: effortValueLabel.implicitWidth + Math.round(14 * Theme.uiScale)
-                    radius: implicitHeight * 0.5
-                    color: Theme.effortPillBgAt(effortRatio)
-
-                    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-
-                    Text {
-                        id: effortValueLabel
-                        objectName: "model_picker_effort_value"
-                        anchors.centerIn: parent
-                        text: picker.activeEfforts.length > 1
-                              ? picker.effortLabel(picker.activeEfforts[Math.max(0, picker.selectedEffortIdx)])
-                              : (picker.activeEfforts.length === 1 ? picker.effortLabel(picker.activeEfforts[0]) : "")
-                        font.family: Theme.uiFont
-                        font.pixelSize: Theme.fontXs
-                        font.weight: Font.DemiBold
-                        color: Theme.effortColorAt(parent.effortRatio)
-                        renderType: Text.NativeRendering
-
-                        Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-                    }
-                }
+            Text {
+                text: "推理强度"
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.fontXs
+                color: Theme.textSecondary
+                renderType: Text.NativeRendering
             }
 
-            CastorEffortSlider {
-                id: effortSlider
-                objectName: "model_picker_effort_slider"
-                Accessible.role: Accessible.Slider
-                Accessible.name: "Reasoning Effort"
+            CastorSegmentedControl {
+                objectName: "model_picker_effort_segments"
                 visible: picker.activeEfforts.length > 1
                 Layout.fillWidth: true
-                efforts: picker.activeEfforts
-                selectedIndex: Math.max(0, picker.selectedEffortIdx)
-                onEffortSelected: function(index, effort) {
-                    picker.setEffortByIndex(index)
+                currentId: picker.activeEfforts.length > 0
+                           ? String(picker.activeEfforts[Math.max(0, picker.selectedEffortIdx)] || "")
+                           : ""
+                options: {
+                    const out = []
+                    for (let i = 0; i < picker.activeEfforts.length; ++i) {
+                        const code = String(picker.activeEfforts[i] || "")
+                        out.push({ id: code, label: picker.effortShortLabel(code) })
+                    }
+                    return out
                 }
+                onSelected: function(optionId) { picker.setEffortById(optionId) }
             }
 
             Text {

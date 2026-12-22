@@ -5,6 +5,7 @@ import "../components"
 
 // Accessible tree row scaled with Theme.uiScale, supporting monochrome vendor icons
 // and strict traffic-light session status indicators (neutral ring spinner, green, amber, red, or blank).
+// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
 Rectangle {
     id: root
     property string label: ""
@@ -30,8 +31,6 @@ Rectangle {
     color: active ? Theme.sidebarActiveBg : (ma.containsMouse ? Theme.sidebarHover : "transparent")
     border.width: active ? 1 : 0
     border.color: Theme.sidebarActiveBorder
-
-    Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
 
     Accessible.role: Accessible.ListItem
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
