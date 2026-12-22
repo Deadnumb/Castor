@@ -8,6 +8,7 @@ ColumnLayout {
     property real messageSeq: 0
     property var blocks: []
     property bool compact: false
+    signal runInTerminalRequested(string commandText)
 
     spacing: Math.round((compact ? 6 : 12) * Theme.uiScale)
 
@@ -22,6 +23,7 @@ ColumnLayout {
             compact: root.compact
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
+            onRunInTerminalRequested: function(cmd) { root.runInTerminalRequested(cmd) }
         }
     }
 }

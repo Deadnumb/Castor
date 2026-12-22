@@ -1,13 +1,12 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 import QtQuick.Layouts
 import Castor 1.0
 import "../components"
 import "../ui"
 
-// Agent chat pane with quiet collapsible reasoning section, md4c Markdown rendering,
-// compact floating composer, and wheel-safe auto-scroll with jump-to-bottom pill.
+// Agent chat pane with editorial transcript, bare reasoning/tool disclosures,
+// and single-row outlined Google AI Studio composer.
 Rectangle {
     id: chatPane
     property string paneId: "chat_pane"
@@ -45,13 +44,13 @@ Rectangle {
     readonly property int effectiveSidePad: width < Math.round(160 * Theme.uiScale)
         ? Math.round(14 * Theme.uiScale)
         : sidePad
-    readonly property int maxMeasure: Math.round(736 * Theme.uiScale)
+    readonly property int maxMeasure: Math.round(740 * Theme.uiScale)
     readonly property int contentMeasure: Math.max(40, Math.min(width - effectiveSidePad * 2, maxMeasure))
 
-    // Compact floating composer height: ~54px editor area (~106px total card), grows smoothly to 228px.
-    readonly property real minComposerH: Math.round(106 * Theme.uiScale)
+    // Compact outlined composer height: ~54px editor area (~102px total card), grows smoothly to 228px.
+    readonly property real minComposerH: Math.round(102 * Theme.uiScale)
     readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(228 * Theme.uiScale, height * 0.36)))
-    readonly property real contentComposerH: Math.round(Math.max(52 * Theme.uiScale, promptInput.contentHeight + 10 * Theme.uiScale) + 54 * Theme.uiScale)
+    readonly property real contentComposerH: Math.round(Math.max(50 * Theme.uiScale, promptInput.contentHeight + 10 * Theme.uiScale) + 52 * Theme.uiScale)
     readonly property real composerBoxH: Math.max(minComposerH, Math.min(maxComposerH, contentComposerH))
 
     function sendCurrentPrompt() {
@@ -59,6 +58,21 @@ Rectangle {
         if (trimmed.length === 0 || agentBridge.streaming) return
         msgList.stickToBottom = true
         agentBridge.sendUserMessage(promptInput.text)
+        promptInput.text = ""
+        promptInput.forceActiveFocus()
+        msgList.scrollToBottom()
+    }
+
+    function submitPromptText(text) {
+        const trimmed = String(text || "").trim()
+        if (trimmed.length === 0) return
+        if (agentBridge.streaming) {
+            promptInput.text = trimmed
+            promptInput.forceActiveFocus()
+            return
+        }
+        msgList.stickToBottom = true
+        agentBridge.sendUserMessage(trimmed)
         promptInput.text = ""
         promptInput.forceActiveFocus()
         msgList.scrollToBottom()
@@ -152,23 +166,17 @@ Rectangle {
             onContextMenuRequested: function(anchorItem, localX, localY, msgText) {
                 chatPane.showChatContextMenu(anchorItem, localX, localY, msgText)
             }
+            onRunInTerminalRequested: function(cmd) {
+                if (chatPane.contextMenuHost && chatPane.contextMenuHost.runCommandInTerminal) {
+                    chatPane.contextMenuHost.runCommandInTerminal(cmd)
+                }
+            }
         }
 
-        // Compact floating multi-line composer (Enter sends, Shift+Enter newline)
+        // Single-row outlined Google AI Studio composer (Enter sends, Shift+Enter newline)
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: chatPane.composerBoxH + Math.round(20 * Theme.uiScale)
-
-            MultiEffect {
-                visible: !Theme.pure
-                source: composerCard
-                anchors.fill: composerCard
-                shadowEnabled: true
-                shadowColor: Theme.shadowColor
-                shadowBlur: Theme.shadowBlur
-                shadowVerticalOffset: Theme.shadowOffsetY
-                shadowHorizontalOffset: 0
-            }
 
             Rectangle {
                 id: composerCard
@@ -176,7 +184,7 @@ Rectangle {
                 width: chatPane.contentMeasure
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: parent.top
-                anchors.topMargin: Math.round(6 * Theme.uiScale)
+                anchors.topMargin: Math.round(4 * Theme.uiScale)
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Math.round(16 * Theme.uiScale)
                 radius: Theme.radiusComposer
@@ -191,8 +199,8 @@ Rectangle {
                     anchors.leftMargin: Math.round(14 * Theme.uiScale)
                     anchors.rightMargin: Math.round(12 * Theme.uiScale)
                     anchors.topMargin: Math.round(10 * Theme.uiScale)
-                    anchors.bottomMargin: Math.round(10 * Theme.uiScale)
-                    spacing: Math.round(8 * Theme.uiScale)
+                    anchors.bottomMargin: Math.round(8 * Theme.uiScale)
+                    spacing: Math.round(6 * Theme.uiScale)
 
                     ScrollView {
                         id: inputScroll
@@ -253,8 +261,8 @@ Rectangle {
 
                     RowLayout {
                         id: composerBottomBar
-                        readonly property bool showPolicyLabel: composerCard.width >= Math.round(540 * Theme.uiScale)
-                        readonly property bool compactModelBtn: composerCard.width < Math.round(480 * Theme.uiScale)
+                        readonly property bool showPolicyLabel: composerCard.width >= Math.round(480 * Theme.uiScale)
+                        readonly property bool compactModelBtn: composerCard.width < Math.round(360 * Theme.uiScale)
                         readonly property var vendorInfo: Theme.vendorMeta(agentBridge.activeProvider)
                         readonly property var policyInfo: chatPane.approvalMeta(agentBridge.approvalPolicy)
                         readonly property string modelDisplay: (agentBridge.activeModelDisplayName && agentBridge.activeModelDisplayName.length > 0)
@@ -262,29 +270,102 @@ Rectangle {
                                                                : String(agentBridge.activeModel || "")
                         readonly property string effortShort: chatPane.effortShortLabel(agentBridge.activeEffort)
                         readonly property bool hasPromptText: promptInput.text.trim().length > 0
+                        readonly property bool isAutoPolicy: String(agentBridge.approvalPolicy || "on-request") === "never"
 
                         Layout.fillWidth: true
-                        spacing: Math.round(6 * Theme.uiScale)
+                        spacing: Math.round(4 * Theme.uiScale)
 
-                        // Left group: context reference + approval policy
-                        CastorIconButton {
-                            id: addContextBtn
-                            objectName: "btn_chat_add_context"
-                            accessibleName: "Add Context"
-                            tooltipText: "添加上下文"
-                            iconName: "plus"
-                            iconSize: Math.round(14 * Theme.uiScale)
-                            implicitWidth: Math.round(28 * Theme.uiScale)
+                        // Left group: [ProviderIcon + Model · Effort] + [Policy] + [+]
+                        Rectangle {
+                            id: modelTriggerBtn
+                            objectName: "btn_chat_model_picker"
+                            Accessible.role: Accessible.Button
+                            Accessible.name: composerBottomBar.effortShort.length > 0
+                                             ? (composerBottomBar.modelDisplay + " " + composerBottomBar.effortShort)
+                                             : composerBottomBar.modelDisplay
+                            readonly property int reserveW: Math.round((composerBottomBar.showPolicyLabel ? 240 : 165) * Theme.uiScale)
+                            readonly property int maxTriggerW: Math.max(Math.round(28 * Theme.uiScale), Math.min(Math.round(260 * Theme.uiScale), composerCard.width - reserveW))
+                            Layout.minimumWidth: Math.round(28 * Theme.uiScale)
+                            Layout.maximumWidth: composerBottomBar.compactModelBtn ? Math.round(28 * Theme.uiScale) : maxTriggerW
+                            implicitWidth: composerBottomBar.compactModelBtn ? Math.round(28 * Theme.uiScale) : Math.min(maxTriggerW, modelTriggerRow.implicitWidth + Math.round(14 * Theme.uiScale))
                             implicitHeight: Math.round(28 * Theme.uiScale)
-                            active: contextPopup.opened
-                            suppressTooltip: contextPopup.opened
-                            onClicked: {
-                                if (contextPopup.opened) {
-                                    contextPopup.close()
-                                } else {
-                                    approvalPopup.close()
-                                    modelPickerPopover.close()
-                                    chatPane.openPopupAbove(contextPopup, addContextBtn, false)
+                            radius: Theme.radiusControl
+                            color: modelPickerPopover.opened ? Theme.sidebarActiveBg : (modelTriggerMa.containsMouse ? Theme.sidebarHover : "transparent")
+                            border.width: 0
+                            scale: modelTriggerMa.pressed ? 0.95 : 1.0
+                            clip: true
+
+                            Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+                            Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
+
+                            RowLayout {
+                                id: modelTriggerRow
+                                anchors.fill: parent
+                                anchors.leftMargin: composerBottomBar.compactModelBtn ? 0 : Math.round(7 * Theme.uiScale)
+                                anchors.rightMargin: composerBottomBar.compactModelBtn ? 0 : Math.round(6 * Theme.uiScale)
+                                spacing: Math.round(5 * Theme.uiScale)
+
+                                Item { visible: composerBottomBar.compactModelBtn; Layout.fillWidth: true }
+                                VectorIcon {
+                                    objectName: "chat_provider_icon"
+                                    Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(14 * Theme.uiScale)
+                                    name: composerBottomBar.vendorInfo.icon
+                                    color: composerBottomBar.vendorInfo.color
+                                }
+                                Item { visible: composerBottomBar.compactModelBtn; Layout.fillWidth: true }
+
+                                Text {
+                                    visible: !composerBottomBar.compactModelBtn
+                                    objectName: "chat_provider_label"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: composerBottomBar.modelDisplay
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: Theme.fontXs
+                                    font.weight: Font.Medium
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                    renderType: Text.NativeRendering
+                                }
+
+                                Text {
+                                    visible: !composerBottomBar.compactModelBtn && composerBottomBar.effortShort.length > 0 && composerCard.width >= Math.round(420 * Theme.uiScale)
+                                    text: "· " + composerBottomBar.effortShort
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: Theme.fontXs
+                                    color: Theme.textSecondary
+                                    renderType: Text.NativeRendering
+                                }
+
+                                VectorIcon {
+                                    visible: !composerBottomBar.compactModelBtn
+                                    Layout.preferredWidth: Math.round(11 * Theme.uiScale)
+                                    Layout.preferredHeight: Math.round(11 * Theme.uiScale)
+                                    name: "chevronDown"
+                                    color: Theme.textMuted
+                                    rotation: modelPickerPopover.opened ? 180 : 0
+                                    Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
+                                }
+                            }
+
+                            CastorTooltip {
+                                visible: !modelPickerPopover.opened && composerBottomBar.compactModelBtn && modelTriggerMa.containsMouse && !modelTriggerMa.pressed
+                                text: composerBottomBar.effortShort.length > 0 ? (composerBottomBar.modelDisplay + " · " + composerBottomBar.effortShort) : composerBottomBar.modelDisplay
+                            }
+
+                            MouseArea {
+                                id: modelTriggerMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (modelPickerPopover.opened) { modelPickerPopover.close() }
+                                    else {
+                                        contextPopup.close()
+                                        approvalPopup.close()
+                                        modelPickerPopover.openAbove(modelTriggerBtn)
+                                    }
                                 }
                             }
                         }
@@ -297,7 +378,11 @@ Rectangle {
                             implicitWidth: composerBottomBar.showPolicyLabel ? (policyRow.implicitWidth + Math.round(14 * Theme.uiScale)) : Math.round(28 * Theme.uiScale)
                             implicitHeight: Math.round(28 * Theme.uiScale)
                             radius: Theme.radiusControl
-                            color: approvalPopup.opened ? Theme.sidebarActiveBg : (policyMa.containsMouse ? Theme.sidebarHover : "transparent")
+                            color: approvalPopup.opened
+                                ? Theme.sidebarActiveBg
+                                : (policyMa.containsMouse
+                                   ? Theme.sidebarHover
+                                   : (composerBottomBar.isAutoPolicy ? Theme.calloutBg : "transparent"))
                             scale: policyMa.pressed ? 0.94 : 1.0
 
                             Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
@@ -346,108 +431,31 @@ Rectangle {
                             }
                         }
 
-                        Item { Layout.fillWidth: true }
-
-                        // Right group: model trigger + GPU context ring + solid circular send/stop button
-                        Rectangle {
-                            id: modelTriggerBtn
-                            objectName: "btn_chat_model_picker"
-                            Accessible.role: Accessible.Button
-                            Accessible.name: composerBottomBar.effortShort.length > 0
-                                             ? (composerBottomBar.modelDisplay + " " + composerBottomBar.effortShort)
-                                             : composerBottomBar.modelDisplay
-                            readonly property int maxTriggerW: Math.max(Math.round(28 * Theme.uiScale), Math.min(Math.round(260 * Theme.uiScale), composerCard.width - Math.round(170 * Theme.uiScale)))
-                            Layout.maximumWidth: composerBottomBar.compactModelBtn ? Math.round(28 * Theme.uiScale) : maxTriggerW
-                            implicitWidth: composerBottomBar.compactModelBtn ? Math.round(28 * Theme.uiScale) : Math.min(maxTriggerW, modelTriggerRow.implicitWidth + Math.round(14 * Theme.uiScale))
+                        CastorIconButton {
+                            id: addContextBtn
+                            objectName: "btn_chat_add_context"
+                            accessibleName: "Add Context"
+                            tooltipText: "添加上下文"
+                            iconName: "plus"
+                            iconSize: Math.round(14 * Theme.uiScale)
+                            implicitWidth: Math.round(28 * Theme.uiScale)
                             implicitHeight: Math.round(28 * Theme.uiScale)
-                            radius: Theme.radiusControl
-                            color: modelPickerPopover.opened ? Theme.sidebarActiveBg : (modelTriggerMa.containsMouse ? Theme.sidebarHover : "transparent")
-                            border.width: 0
-                            scale: modelTriggerMa.pressed ? 0.95 : 1.0
-                            clip: true
-
-                            Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
-                            Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
-
-                            RowLayout {
-                                id: modelTriggerRow
-                                anchors.fill: parent
-                                anchors.leftMargin: composerBottomBar.compactModelBtn ? 0 : Math.round(8 * Theme.uiScale)
-                                anchors.rightMargin: composerBottomBar.compactModelBtn ? 0 : Math.round(6 * Theme.uiScale)
-                                spacing: Math.round(5 * Theme.uiScale)
-
-                                Item { visible: composerBottomBar.compactModelBtn; Layout.fillWidth: true }
-                                VectorIcon {
-                                    objectName: "chat_provider_icon"
-                                    Layout.preferredWidth: Math.round(14 * Theme.uiScale)
-                                    Layout.preferredHeight: Math.round(14 * Theme.uiScale)
-                                    name: composerBottomBar.vendorInfo.icon
-                                    color: composerBottomBar.vendorInfo.color
-                                }
-                                Item { visible: composerBottomBar.compactModelBtn; Layout.fillWidth: true }
-
-                                Text {
-                                    visible: !composerBottomBar.compactModelBtn
-                                    objectName: "chat_provider_label"
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: composerBottomBar.modelDisplay
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: Theme.fontXs
-                                    font.weight: Font.Medium
-                                    color: Theme.textPrimary
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Rectangle {
-                                    visible: !composerBottomBar.compactModelBtn && composerBottomBar.effortShort.length > 0
-                                    readonly property int sepSz: Math.max(2, Math.round(3 * Theme.uiScale))
-                                    Layout.preferredWidth: sepSz; Layout.preferredHeight: sepSz; radius: sepSz / 2
-                                    color: Theme.textMuted
-                                }
-
-                                Text {
-                                    visible: !composerBottomBar.compactModelBtn && composerBottomBar.effortShort.length > 0
-                                    text: composerBottomBar.effortShort
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: Theme.fontXs
-                                    color: Theme.textSecondary
-                                    renderType: Text.NativeRendering
-                                }
-
-                                VectorIcon {
-                                    visible: !composerBottomBar.compactModelBtn
-                                    Layout.preferredWidth: Math.round(11 * Theme.uiScale)
-                                    Layout.preferredHeight: Math.round(11 * Theme.uiScale)
-                                    name: "chevronDown"
-                                    color: Theme.textMuted
-                                    rotation: modelPickerPopover.opened ? 180 : 0
-                                    Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
-                                }
-                            }
-
-                            CastorTooltip {
-                                visible: !modelPickerPopover.opened && composerBottomBar.compactModelBtn && modelTriggerMa.containsMouse && !modelTriggerMa.pressed
-                                text: composerBottomBar.effortShort.length > 0 ? (composerBottomBar.modelDisplay + " · " + composerBottomBar.effortShort) : composerBottomBar.modelDisplay
-                            }
-
-                            MouseArea {
-                                id: modelTriggerMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (modelPickerPopover.opened) { modelPickerPopover.close() }
-                                    else {
-                                        contextPopup.close()
-                                        approvalPopup.close()
-                                        modelPickerPopover.openAbove(modelTriggerBtn)
-                                    }
+                            active: contextPopup.opened
+                            suppressTooltip: contextPopup.opened
+                            onClicked: {
+                                if (contextPopup.opened) {
+                                    contextPopup.close()
+                                } else {
+                                    approvalPopup.close()
+                                    modelPickerPopover.close()
+                                    chatPane.openPopupAbove(contextPopup, addContextBtn, false)
                                 }
                             }
                         }
 
+                        Item { Layout.fillWidth: true }
+
+                        // Right group: discreet context ring + crisp M3 filled pill send/stop button
                         CastorContextRing {
                             objectName: "chat_context_ring"
                             progress: agentBridge.contextUsageRatio
@@ -461,33 +469,29 @@ Rectangle {
                             Accessible.role: Accessible.Button
                             Accessible.name: agentBridge.streaming ? "Stop Response" : "Send Message"
                             readonly property bool canSend: agentBridge.streaming || composerBottomBar.hasPromptText
-                            implicitWidth: Math.round(32 * Theme.uiScale)
-                            implicitHeight: Math.round(32 * Theme.uiScale)
-                            radius: implicitWidth / 2
+                            implicitWidth: sendBtnLabel.implicitWidth + Math.round(26 * Theme.uiScale)
+                            implicitHeight: Math.round(30 * Theme.uiScale)
+                            radius: Theme.radiusControl
                             color: agentBridge.streaming
                                 ? Theme.statusFailed
                                 : (composerBottomBar.hasPromptText ? Theme.accent : Theme.centerSubtleBg)
-                            border.width: (!agentBridge.streaming && !composerBottomBar.hasPromptText) ? 1 : 0
-                            border.color: Theme.borderSoft
-                            scale: sendBtn.canSend ? (sendMa.pressed ? 0.92 : (sendMa.containsMouse ? 1.04 : 1.0)) : 1.0
+                            border.width: 0
+                            scale: sendBtn.canSend ? (sendMa.pressed ? 0.94 : 1.0) : 1.0
 
                             Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
                             Behavior on scale { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeSpringPopCurve } }
 
-                            VectorIcon {
+                            Text {
+                                id: sendBtnLabel
                                 anchors.centerIn: parent
-                                width: Math.round(14 * Theme.uiScale)
-                                height: Math.round(14 * Theme.uiScale)
-                                name: agentBridge.streaming ? "stop" : "arrowUp"
-                                strokeWidth: 2.0
+                                text: agentBridge.streaming ? "停止" : "发送"
+                                font.family: Theme.uiFont
+                                font.pixelSize: Theme.fontSm
+                                font.weight: Font.Medium
                                 color: agentBridge.streaming
                                     ? Theme.dangerHoverFg
                                     : (composerBottomBar.hasPromptText ? Theme.accentForeground : Theme.textMuted)
-                            }
-
-                            CastorTooltip {
-                                visible: sendBtn.canSend && sendMa.containsMouse && !sendMa.pressed
-                                text: agentBridge.streaming ? "停止生成" : "发送消息"
+                                renderType: Text.NativeRendering
                             }
 
                             MouseArea {

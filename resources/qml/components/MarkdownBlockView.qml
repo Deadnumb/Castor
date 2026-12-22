@@ -11,6 +11,7 @@ Item {
     property int blockIndex: 0
     property real messageSeq: 0
     property bool compact: false
+    signal runInTerminalRequested(string commandText)
     readonly property real categoryScale: compact ? Theme.chatScale : Theme.markdownScale
     readonly property int resolvedUnitId: (block && block.unitId !== undefined && Number(block.unitId) > 0)
         ? Number(block.unitId)
@@ -123,7 +124,7 @@ Item {
         }
     }
 
-    // Restrained heading scale (calm compact hierarchy in chat; subtle bottom rule in long docs).
+    // Restrained editorial heading scale (no harsh underline rules).
     Component {
         id: headingComp
         Item {
@@ -134,8 +135,8 @@ Item {
             readonly property int level: (root.block && root.block.level) ? root.block.level : 2
             readonly property int topGap: {
                 if (root.blockIndex <= 0) return 0
-                if (level === 1) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
-                if (level === 2) return Math.round((root.compact ? 12 : 16) * Theme.uiScale)
+                if (level === 1) return Math.round((root.compact ? 16 : 20) * Theme.uiScale)
+                if (level === 2) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
                 if (level === 3) return Math.round((root.compact ? 10 : 12) * Theme.uiScale)
                 return Math.round((root.compact ? 6 : 8) * Theme.uiScale)
             }
@@ -183,14 +184,6 @@ Item {
                     TranscriptUnit.pieceKind: TranscriptUnit.Prose
                     TranscriptUnit.exportText: root.resolvedPlainText
                     TranscriptUnit.textItem: headingEdit
-                }
-
-                Rectangle {
-                    visible: !root.compact && headingBlock.level <= 2
-                    Layout.fillWidth: true
-                    Layout.topMargin: Math.round(5 * Theme.uiScale)
-                    Layout.preferredHeight: 1
-                    color: Theme.borderSoft
                 }
             }
         }
@@ -355,16 +348,14 @@ Item {
         }
     }
 
-    // Non-italic Blockquote & GitHub Alert Callout
+    // Quiet editorial blockquote & callout (2px left accent rule, transparent background).
     Component {
         id: quoteComp
-        Rectangle {
+        Item {
             id: quoteCard
             objectName: "markdown_callout_card"
             width: root.width
-            implicitHeight: quoteCol.implicitHeight + Math.round((isCallout ? 20 : 8) * Theme.uiScale)
-            radius: isCallout ? Theme.radiusControl : 0
-            color: isCallout ? Theme.calloutBg : "transparent"
+            implicitHeight: quoteCol.implicitHeight + Math.round(8 * Theme.uiScale)
             clip: true
 
             readonly property string calloutType: (root.block && root.block.calloutType) ? String(root.block.calloutType) : ""
@@ -383,16 +374,18 @@ Item {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: quoteCard.isCallout ? 3 : 2
+                anchors.topMargin: Math.round(2 * Theme.uiScale)
+                anchors.bottomMargin: Math.round(2 * Theme.uiScale)
+                width: 2
                 color: quoteCard.accentColor
             }
 
             ColumnLayout {
                 id: quoteCol
                 x: Math.round(14 * Theme.uiScale)
-                y: Math.round((quoteCard.isCallout ? 10 : 4) * Theme.uiScale)
-                width: Math.max(40, quoteCard.width - Math.round(24 * Theme.uiScale))
-                spacing: Math.round(4 * Theme.uiScale)
+                y: Math.round(4 * Theme.uiScale)
+                width: Math.max(40, quoteCard.width - Math.round(18 * Theme.uiScale))
+                spacing: Math.round(3 * Theme.uiScale)
 
                 Text {
                     visible: quoteCard.calloutTitle.length > 0
@@ -400,8 +393,10 @@ Item {
                     text: quoteCard.calloutTitle
                     font.family: Theme.uiFont
                     font.pixelSize: root.sf(Theme.fontSm)
-                    font.weight: Font.Bold
-                    color: quoteCard.accentColor
+                    font.weight: Font.DemiBold
+                    color: (quoteCard.calloutType === "warning" || quoteCard.calloutType === "caution")
+                        ? quoteCard.accentColor
+                        : Theme.textPrimary
                     renderType: Text.NativeRendering
                 }
 
@@ -468,6 +463,7 @@ Item {
             messageSeq: root.messageSeq
             unitId: root.resolvedUnitId
             categoryScale: root.categoryScale
+            onRunInTerminalRequested: function(cmd) { root.runInTerminalRequested(cmd) }
         }
     }
 }

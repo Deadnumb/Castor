@@ -59,6 +59,14 @@ ColumnLayout {
         return "工具调用"
     }
 
+    function statusDotColor(status) {
+        const s = String(status || "running")
+        if (s === "completed" || s === "done" || s === "ok") return Theme.statusGreen
+        if (s === "waiting-approval" || s === "pending" || s === "waiting") return Theme.statusAmber
+        if (s === "failed" || s === "denied" || s === "error") return Theme.statusFailed
+        return Theme.linkColor
+    }
+
     function cleanCommandTitle(rawTitle, kind) {
         let s = String(rawTitle || "").trim()
         if (kind !== "command" || s.length === 0) return s
@@ -200,6 +208,7 @@ ColumnLayout {
             Rectangle {
                 id: headerRow
                 readonly property bool isUnitSelected: TranscriptUnit.selected
+                readonly property bool showMutedTarget: card.detailText.length > 0 && card.detailText !== card.titleText
                 Layout.fillWidth: true
                 implicitHeight: Math.round(26 * Theme.uiScale)
                 radius: Theme.radiusControl
@@ -221,9 +230,17 @@ ColumnLayout {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
-                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                    anchors.leftMargin: Math.round(4 * Theme.uiScale)
+                    anchors.rightMargin: Math.round(4 * Theme.uiScale)
                     spacing: Math.round(7 * Theme.uiScale)
+
+                    Rectangle {
+                        readonly property int dotSz: Math.max(5, Math.round(6 * Theme.uiScale))
+                        Layout.preferredWidth: dotSz
+                        Layout.preferredHeight: dotSz
+                        radius: dotSz / 2
+                        color: toolList.statusDotColor(card.status)
+                    }
 
                     VectorIcon {
                         Layout.preferredWidth: Math.round(13 * Theme.uiScale)
@@ -233,13 +250,26 @@ ColumnLayout {
                     }
 
                     Text {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: !headerRow.showMutedTarget
+                        Layout.maximumWidth: headerRow.showMutedTarget ? Math.round(toolList.width * 0.48) : -1
                         text: card.titleText
                         font.family: card.modelData.kind === "command" ? Theme.monoFont : Theme.uiFont
                         font.pixelSize: Theme.fontXs
-                        font.weight: Font.Normal
-                        color: card.isFailed ? Theme.statusFailed : Theme.textSecondary
+                        font.weight: Font.Medium
+                        color: card.isFailed ? Theme.statusFailed : Theme.textPrimary
                         elide: Text.ElideRight
+                        renderType: Text.NativeRendering
+                    }
+
+                    Text {
+                        visible: headerRow.showMutedTarget
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: card.detailText
+                        font.family: Theme.monoFont
+                        font.pixelSize: Math.max(10, Theme.fontXs - 1)
+                        color: Theme.textMuted
+                        elide: Text.ElideMiddle
                         renderType: Text.NativeRendering
                     }
 
@@ -247,33 +277,18 @@ ColumnLayout {
                         visible: card.durText.length > 0
                         text: card.durText
                         font.family: Theme.monoFont
-                        font.pixelSize: Theme.fontXs
+                        font.pixelSize: Math.max(10, Theme.fontXs - 1)
                         color: Theme.textMuted
                         renderType: Text.NativeRendering
                     }
 
-                    CastorRingSpinner {
-                        visible: card.isRunning
-                        running: visible
-                        Layout.preferredWidth: Math.round(12 * Theme.uiScale)
-                        Layout.preferredHeight: Math.round(12 * Theme.uiScale)
-                    }
-
-                    VectorIcon {
-                        visible: !card.isRunning
-                        Layout.preferredWidth: Math.round(12 * Theme.uiScale)
-                        Layout.preferredHeight: Math.round(12 * Theme.uiScale)
-                        name: card.isFailed ? "close" : "check"
-                        color: card.isFailed ? Theme.statusFailed : Theme.textMuted
-                    }
-
                     VectorIcon {
                         visible: card.canExpand
-                        Layout.preferredWidth: Math.round(11 * Theme.uiScale)
-                        Layout.preferredHeight: Math.round(11 * Theme.uiScale)
-                        name: "chevronRight"
+                        Layout.preferredWidth: Math.round(12 * Theme.uiScale)
+                        Layout.preferredHeight: Math.round(12 * Theme.uiScale)
+                        name: "chevronDown"
                         color: Theme.textMuted
-                        rotation: card.expanded ? 90 : 0
+                        rotation: card.expanded ? 180 : 0
                         Behavior on rotation { NumberAnimation { duration: Theme.motionFastMs; easing.type: Easing.OutCubic } }
                     }
                 }
@@ -294,13 +309,13 @@ ColumnLayout {
             Rectangle {
                 visible: card.rowShown && card.expanded && card.canExpand
                 Layout.fillWidth: true
-                Layout.leftMargin: Math.round(18 * Theme.uiScale)
+                Layout.leftMargin: Math.round(14 * Theme.uiScale)
                 Layout.preferredHeight: Math.min(Math.round(288 * Theme.uiScale),
-                                                 Math.max(Math.round(42 * Theme.uiScale), detailEdit.implicitHeight + Math.round(22 * Theme.uiScale)))
-                radius: Theme.radiusCard
+                                                 Math.max(Math.round(42 * Theme.uiScale), detailEdit.implicitHeight + Math.round(20 * Theme.uiScale)))
+                radius: Theme.radiusControl
                 color: Theme.codeCardBg
-                border.width: 1
-                border.color: card.isFailed ? Theme.calloutDangerAccent : Theme.border
+                border.width: card.isFailed ? 1 : 0
+                border.color: card.isFailed ? Theme.calloutDangerAccent : "transparent"
                 clip: true
 
                 Flickable {
