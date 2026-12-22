@@ -30,28 +30,44 @@ Rectangle {
         root.paneActivated()
     }
 
+    function isErrorLine(line) {
+        const lower = line.toLowerCase()
+        return lower.indexOf("error") >= 0
+            || lower.indexOf("failed") >= 0
+            || lower.indexOf("fail") >= 0
+            || lower.indexOf("exception") >= 0
+            || lower.indexOf("panic") >= 0
+            || lower.indexOf("fatal") >= 0
+            || lower.indexOf("cannot") >= 0
+            || lower.indexOf("not recognized") >= 0
+            || lower.indexOf("undefined reference") >= 0
+            || line.indexOf("报错") >= 0
+            || line.indexOf("失败") >= 0
+    }
+
     function extractErrorContext() {
         const screen = String(term.readScreenText() || "")
         if (screen.trim().length === 0) return ""
-        const lines = screen.split(/\r?\n/).filter(function(l) { return l.trim().length > 0 })
+        const rawLines = screen.split("\n")
+        const lines = []
+        for (let k = 0; k < rawLines.length; ++k) {
+            const clean = rawLines[k].replace("\r", "")
+            if (clean.trim().length > 0) lines.push(clean)
+        }
         if (lines.length === 0) return ""
-        const errRe = /(error|failed|fail|exception|panic|fatal|cannot|not recognized|undefined reference|报错|失败)/i
-        const matched = []
-        for (let i = 0; i < lines.length; ++i) {
-            if (errRe.test(lines[i])) {
-                const from = Math.max(0, i - 1)
-                const to = Math.min(lines.length - 1, i + 2)
-                for (let j = from; j <= to; ++j) {
-                    if (matched.length === 0 || matched[matched.length - 1] !== lines[j]) {
-                        matched.push(lines[j])
-                    }
-                }
+        let lastErr = -1
+        for (let i = lines.length - 1; i >= 0; --i) {
+            if (root.isErrorLine(lines[i])) {
+                lastErr = i
+                break
             }
         }
-        if (matched.length > 0) {
-            return matched.slice(-24).join("\n")
+        if (lastErr >= 0) {
+            const start = Math.max(0, lastErr - 6)
+            const end = Math.min(lines.length, lastErr + 8)
+            return lines.slice(start, end).join("\n")
         }
-        return lines.slice(-20).join("\n")
+        return lines.slice(Math.max(0, lines.length - 20)).join("\n")
     }
 
     function sendRecentErrorToAgent() {

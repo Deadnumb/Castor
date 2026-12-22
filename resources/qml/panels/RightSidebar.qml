@@ -174,9 +174,9 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Math.round(12 * Theme.uiScale)
+                anchors.leftMargin: Math.round(10 * Theme.uiScale)
                 // Reserve clean trailing clearance for pinned CastorWindowCaptions (toggle + Win11 controls).
-                anchors.rightMargin: Math.round(156 * Theme.uiScale)
+                anchors.rightMargin: Math.round(148 * Theme.uiScale)
                 spacing: Math.round(6 * Theme.uiScale)
 
                 VectorIcon {

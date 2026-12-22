@@ -10,7 +10,7 @@ ColumnLayout {
     objectName: "right_git_view"
 
     property var contextMenuHost: null
-    property bool changesExpanded: true
+    property bool changesExpanded: agentBridge.gitDirtyCount > 0
     property bool graphExpanded: true
     property string gitFeedback: ""
 
@@ -142,7 +142,7 @@ ColumnLayout {
         CastorButton {
             objectName: "btn_git_commit"
             accessibleName: "Commit Changes"
-            variant: "accent"
+            variant: gitCommitInput.text.trim().length > 0 ? "accent" : "surface"
             text: "提交"
             iconName: "check"
             Layout.fillWidth: true

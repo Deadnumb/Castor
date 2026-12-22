@@ -219,7 +219,7 @@ private:
     bool m_sidebarCollapsed = false;
     int m_sidebarWidth = 252;
     bool m_rightSidebarOpen = true;
-    int m_rightSidebarWidth = 268;
+    int m_rightSidebarWidth = 284;
     QStringList m_leftPanels{QStringLiteral("sessions")};
     QStringList m_rightPanels{QStringLiteral("git"), QStringLiteral("files")};
     QString m_activeLeftPanel = QStringLiteral("sessions");

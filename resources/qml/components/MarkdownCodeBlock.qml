@@ -106,8 +106,8 @@ Rectangle {
                         VectorIcon {
                             Layout.preferredWidth: Math.round(12 * Theme.uiScale)
                             Layout.preferredHeight: Math.round(12 * Theme.uiScale)
-                            name: "terminal"
-                            color: Theme.linkColor
+                            name: "play"
+                            color: Theme.m3Primary
                         }
 
                         Text {
@@ -115,7 +115,7 @@ Rectangle {
                             font.family: Theme.uiFont
                             font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
                             font.weight: Font.Medium
-                            color: Theme.linkColor
+                            color: Theme.m3Primary
                             renderType: Text.NativeRendering
                         }
                     }

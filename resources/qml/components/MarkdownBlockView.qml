@@ -71,7 +71,7 @@ Item {
             wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
-            color: Theme.textPrimary
+            color: Theme.textBody
             selectionColor: Theme.accentSelection
             selectedTextColor: Theme.textPrimary
             font.family: Theme.uiFont
@@ -202,7 +202,7 @@ Item {
             wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
             textFormat: TextEdit.RichText
             text: (root.block && root.block.html) || ""
-            color: Theme.textPrimary
+            color: Theme.textBody
             selectionColor: Theme.accentSelection
             selectedTextColor: Theme.textPrimary
             font.family: Theme.uiFont

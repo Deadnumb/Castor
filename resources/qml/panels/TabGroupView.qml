@@ -467,8 +467,8 @@ Rectangle {
                             width: groupRoot._indicatorW
                             height: 2
                             radius: 1
-                            color: Theme.linkColor
-                            opacity: 0.85
+                            color: Theme.m3Primary
+                            opacity: 0.88
 
                             Behavior on x {
                                 enabled: groupRoot._indicatorPositioned && !castorHeadlessCheck && Theme.motionScale > 0

@@ -190,7 +190,11 @@ Window {
             layoutStore.openTab("terminal", title, "", "", agentBridge.workspacePath, gid || "")
             return
         }
-        if (agentBridge.projects.length === 0) { openFolderAction(); if (agentBridge.projects.length === 0) return }
+        if (agentBridge.projects.length === 0) {
+            if (agentBridge.workspacePath && agentBridge.workspacePath.length > 0) agentBridge.openProjectFolder(agentBridge.workspacePath)
+            else openFolderAction()
+            if (agentBridge.projects.length === 0) return
+        }
         const chosenProvider = agentId || agentBridge.activeProvider || "codex"
         // Draft chat: no sidebar session until the first prompt materializes it.
         agentBridge.prepareDraftChat(pid || "", chosenProvider)

@@ -235,11 +235,12 @@ Rectangle {
                     tooltipShortcut: "Ctrl+T"
                     iconName: Theme.dark ? "sun" : "moon"
                     onClicked: {
+                        const nextSkin = Theme.dark ? "light" : "dark"
                         if (sidebar.themeRevealHost && sidebar.themeRevealHost.overlayRoot) {
                             const pt = skinToggleBtn.mapToItem(sidebar.themeRevealHost.overlayRoot, skinToggleBtn.width * 0.5, skinToggleBtn.height * 0.5)
-                            sidebar.themeRevealHost.requestCycleSkin(pt.x, pt.y)
+                            sidebar.themeRevealHost.requestSkinChange(nextSkin, pt.x, pt.y)
                         } else {
-                            layoutStore.cycleSkin()
+                            layoutStore.skin = nextSkin
                         }
                     }
                 }

@@ -304,32 +304,32 @@ Item {
             Behavior on normX {
                 enabled: leafSlot.animateBounds
                 SpringAnimation {
-                    spring: Theme.springSnappy
-                    damping: Theme.springDampingSnappy
+                    spring: Theme.springSpatialDefault
+                    damping: Theme.springDampingSpatialDefault
                     epsilon: 0.0005
                 }
             }
             Behavior on normY {
                 enabled: leafSlot.animateBounds
                 SpringAnimation {
-                    spring: Theme.springSnappy
-                    damping: Theme.springDampingSnappy
+                    spring: Theme.springSpatialDefault
+                    damping: Theme.springDampingSpatialDefault
                     epsilon: 0.0005
                 }
             }
             Behavior on normW {
                 enabled: leafSlot.animateBounds
                 SpringAnimation {
-                    spring: Theme.springSnappy
-                    damping: Theme.springDampingSnappy
+                    spring: Theme.springSpatialDefault
+                    damping: Theme.springDampingSpatialDefault
                     epsilon: 0.0005
                 }
             }
             Behavior on normH {
                 enabled: leafSlot.animateBounds
                 SpringAnimation {
-                    spring: Theme.springSnappy
-                    damping: Theme.springDampingSnappy
+                    spring: Theme.springSpatialDefault
+                    damping: Theme.springDampingSpatialDefault
                     epsilon: 0.0005
                 }
             }

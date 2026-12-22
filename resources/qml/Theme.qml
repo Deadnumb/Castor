@@ -74,7 +74,7 @@ QtObject {
     readonly property int paneHeaderHeight: Math.round((pure ? 28 : 30) * uiScale)
     readonly property int rowHeight: Math.round(30 * uiScale)
     readonly property int sidebarWidth: Math.round(252 * uiScale)
-    readonly property int rightSidebarWidth: Math.round(268 * uiScale)
+    readonly property int rightSidebarWidth: Math.round(284 * uiScale)
 
     // Corner radii derived from compiled theme metrics (square-edged in pure acrylic terminal mode)
     readonly property int radiusSm: pure ? 0 : Palette.METRICS.radiusSm

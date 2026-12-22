@@ -70,19 +70,20 @@ Popup {
     }
 
     enter: Transition {
+        enabled: !castorVerifyOffscreen
         ParallelAnimation {
             NumberAnimation {
                 property: "opacity"
                 from: 0.0
                 to: 1.0
-                duration: Theme.motionFastMs
+                duration: Math.round(Theme.motionFastMs * Theme.motionScale)
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 property: "scale"
                 from: 0.94
                 to: 1.0
-                duration: Theme.motionSpringPopMs
+                duration: Math.round(Theme.motionSpringPopMs * Theme.motionScale)
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeSpringPopCurve
             }
@@ -90,19 +91,20 @@ Popup {
     }
 
     exit: Transition {
+        enabled: !castorVerifyOffscreen
         ParallelAnimation {
             NumberAnimation {
                 property: "opacity"
                 from: 1.0
                 to: 0.0
-                duration: Theme.motionInstantMs
+                duration: Math.round(Theme.motionInstantMs * Theme.motionScale)
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 property: "scale"
                 from: 1.0
                 to: 0.96
-                duration: Theme.motionInstantMs
+                duration: Math.round(Theme.motionInstantMs * Theme.motionScale)
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeSnappyCloseCurve
             }
@@ -116,14 +118,14 @@ Popup {
             radius: Theme.radiusComposer
             color: Theme.popoverBg
             border.width: 1
-            border.color: Theme.border
+            border.color: Theme.borderStrong
         }
 
         MultiEffect {
             anchors.fill: surfaceRect
             source: surfaceRect
-            visible: popup.opened
-            shadowEnabled: popup.opened
+            visible: popup.opened && !castorVerifyOffscreen
+            shadowEnabled: visible
             shadowColor: Theme.shadowColor
             shadowBlur: 0.65
             shadowVerticalOffset: Math.max(4, Theme.shadowOffsetY * 2)
