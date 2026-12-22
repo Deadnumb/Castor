@@ -10,9 +10,14 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace castor::runtime {
+
+class AgentSessionPool;
 
 namespace rpc_json {
 
@@ -61,5 +66,43 @@ struct BuiltinRpcContext {
 
 // Registers built-in runtime.*, session.*, terminal.*, and git.* JSON-RPC methods on server.
 void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx);
+
+// Registers the headless agent-driver session methods (session.prompt, session.interrupt,
+// session.history) backed by the pool, keeping chat turns streaming while no UI is mounted.
+void registerAgentSessionRpc(IpcServer &server,
+                             AgentSessionPool &agents,
+                             Scheduler &scheduler,
+                             SessionRegistry &sessions);
+
+// Shared JSON-RPC envelope helpers used by both the generic dispatch loop and
+// the connection-bound terminal attach/detach handling.
+castor::json::JsonValue formatCustomRpcEnvelope(const castor::json::JsonValue &id,
+                                                castor::json::JsonValue res);
+castor::json::JsonValue makeRpcErrorEnvelope(const castor::json::JsonValue &id,
+                                             const std::string &code,
+                                             const std::string &message);
+std::string resolveCallerToken(const castor::json::JsonValue &req,
+                               const castor::json::JsonValue &params,
+                               const std::string &defaultToken,
+                               bool isRootToken);
+
+// Resolves a terminal.attach/detach target from sessionId or streamId params.
+std::optional<std::pair<std::uint32_t, SessionRecord>> resolveTerminalStream(
+    SessionRegistry &sessions, const castor::json::JsonValue &params);
+
+// Builds the terminal.attach result payload (record info only; sink binding is
+// deferred so the RPC reply precedes the replay frames on the wire).
+BuiltinRpcResult attachTerminalInfo(SessionRegistry &sessions,
+                                    const castor::json::JsonValue &params,
+                                    std::uint32_t &streamIdOut);
+
+// Unregisters only the calling connection's sink; the remote PTY stays alive.
+BuiltinRpcResult detachTerminalConnection(std::uint64_t ownerTag,
+                                          SessionRegistry &sessions,
+                                          const castor::json::JsonValue &params);
+
+// Wraps raw TerminalOutput frame encoding for a connection-bound sink callback.
+SessionRegistry::TerminalOutputCallback makeIpcTerminalSinkCallback(
+    std::function<void(std::vector<std::uint8_t>)> enqueueWire);
 
 } // namespace castor::runtime

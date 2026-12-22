@@ -124,7 +124,12 @@ public:
                                         const QString &name,
                                         const QString &worktreePath = QString(),
                                         const QString &branch = QString());
-    Q_INVOKABLE bool removeWorkspace(const QString &workspaceId);
+    Q_INVOKABLE bool removeWorkspace(const QString &workspaceId, bool deleteSessions = false);
+    Q_INVOKABLE bool renameWorkspace(const QString &workspaceId, const QString &newName);
+    Q_INVOKABLE bool updateWorkspaceSettings(const QString &workspaceId, const QString &newName, const QString &iconName);
+    Q_INVOKABLE bool renameSession(const QString &sessionId, const QString &newTitle);
+    Q_INVOKABLE bool moveSessionToWorkspace(const QString &sessionId, const QString &targetWorkspaceId);
+    Q_INVOKABLE bool deleteSession(const QString &sessionId);
     Q_INVOKABLE QVariantList projectWorktrees(const QString &projectId) const;
     Q_INVOKABLE QString resolveProjectWorkDir(const QString &projectId, const QString &worktreeName = QString()) const;
     Q_INVOKABLE QString startNewTask(const QString &projectId = QString(),

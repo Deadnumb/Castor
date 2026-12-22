@@ -151,6 +151,17 @@ public:
     Q_INVOKABLE void activateTab(const QString &groupId, const QString &tabId);
     Q_INVOKABLE void closeTab(const QString &tabId);
     Q_INVOKABLE void moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone);
+    Q_INVOKABLE bool swapGroup(const QString &groupId, const QString &directionOrTarget);
+    Q_INVOKABLE QString ensureSessionTab(const QString &sessionId,
+                                         const QString &title,
+                                         const QString &projectPath,
+                                         const QString &targetGroupId = QString());
+    Q_INVOKABLE QString splitOrMoveSessionTab(const QString &sessionId,
+                                              const QString &title,
+                                              const QString &projectPath,
+                                              const QString &zone = QStringLiteral("right"));
+    Q_INVOKABLE bool resetWorkspaceLayout(const QString &workspaceId = QString());
+    Q_INVOKABLE void closeSessionTabs(const QString &sessionId);
     Q_INVOKABLE QString splitGroupNewTab(const QString &groupId,
                                          const QString &orientation,
                                          const QString &kind,

@@ -133,7 +133,7 @@ Rectangle {
     TapHandler {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
-        onPressedChanged: if (pressed) chatPane.paneActivated()
+        onPressedChanged: if (pressed) { chatPane.paneActivated(); chatPane.forceActiveFocus() }
     }
 
     ColumnLayout {

@@ -136,7 +136,7 @@ TerminalItem::TerminalItem(QQuickItem *parent)
     connect(&m_cursorTimer, &QTimer::timeout, this, &TerminalItem::toggleCursorBlink);
 }
 
-TerminalItem::~TerminalItem() { stopShell(); }
+TerminalItem::~TerminalItem() { detachSession(); stopShell(); }
 
 void TerminalItem::componentComplete()
 {
@@ -300,6 +300,15 @@ void TerminalItem::startShell(const QString &workingDir, const QString &command)
         m_buffer->resize(ptyCols, ptyRows);
     }
 
+    // Runtime-backed panes attach to the alive pool; unreachable runtime falls back to local ConPTY.
+    if (m_useRuntimeBackend && !m_runtimeBackendDown && startRuntimeShell(ptyCols, ptyRows)) {
+        return;
+    }
+    startLocalShell(ptyCols, ptyRows);
+}
+
+void TerminalItem::startLocalShell(int ptyCols, int ptyRows)
+{
     const bool ok = m_pty->start(
         m_shellCommand, m_workingDir, ptyCols, ptyRows,
         [this](const char *data, size_t len) {
@@ -335,6 +344,7 @@ void TerminalItem::startShell(const QString &workingDir, const QString &command)
 
 void TerminalItem::stopShell()
 {
+    if (stopRuntimeSession()) return;
     if (m_pty) m_pty->stop();
     if (m_running) {
         m_running = false;
@@ -380,6 +390,7 @@ void TerminalItem::sendRawBytes(const QByteArray &bytes)
     if (hasActiveFocus() && isVisible()) {
         m_cursorTimer.start();
     }
+    if (writeRuntimeInput(bytes)) return;
     if (m_pty && m_pty->isRunning()) m_pty->write(bytes.constData(), static_cast<size_t>(bytes.size()));
 }
 
@@ -476,7 +487,7 @@ void TerminalItem::updateGridDimensions(bool immediatePty)
     if (immediatePty) {
         m_ptyResizePending = false;
         m_resizeDebounce.stop();
-        if (m_pty && m_pty->isRunning()) m_pty->resize(m_cols, m_rows);
+        if (!resizeRuntime(m_cols, m_rows) && m_pty && m_pty->isRunning()) m_pty->resize(m_cols, m_rows);
     } else {
         m_ptyResizePending = true;
         m_resizeDebounce.start(30);
@@ -487,7 +498,7 @@ void TerminalItem::applyPendingPtyResize()
 {
     if (!m_ptyResizePending) return;
     m_ptyResizePending = false;
-    if (m_pty && m_pty->isRunning()) m_pty->resize(m_cols, m_rows);
+    if (!resizeRuntime(m_cols, m_rows) && m_pty && m_pty->isRunning()) m_pty->resize(m_cols, m_rows);
 }
 
 void TerminalItem::flushPendingFrame()

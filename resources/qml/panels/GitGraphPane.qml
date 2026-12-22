@@ -23,7 +23,7 @@ Rectangle {
 
     PointHandler {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onActiveChanged: if (active) pane.paneActivated()
+        onActiveChanged: if (active) { pane.paneActivated(); pane.forceActiveFocus() }
     }
 
     property string branchDialogTargetHash: ""

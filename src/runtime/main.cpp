@@ -6,6 +6,8 @@
 #include "platform/fs/platform_paths.h"
 #include "platform/process/process_info.h"
 #include "platform/process/process_tree.h"
+#include "runtime/agent_session_pool.h"
+#include "runtime/builtin_rpc.h"
 #include "runtime/ipc_server.h"
 #include "runtime/orchestration/child_worker_registry.h"
 #include "runtime/orchestration/orchestrator.h"
@@ -103,6 +105,11 @@ int main(int argc, char *argv[])
     cfg.token = token;
     cfg.instanceName = instance;
     castor::runtime::IpcServer server(scheduler, sessions, git, cfg);
+
+    // Headless agent drivers keep chat turns streaming inside the runtime even
+    // when no desktop client is connected.
+    castor::runtime::AgentSessionPool agents(sessions);
+    castor::runtime::registerAgentSessionRpc(server, agents, scheduler, sessions);
 
     castor::orchestration::ChildWorkerRegistry childWorkers(journal);
     castor::orchestration::Orchestrator orchestrator(

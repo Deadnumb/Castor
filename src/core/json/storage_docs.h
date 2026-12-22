@@ -24,6 +24,9 @@ struct ProjectSessionDoc {
     std::optional<std::string> updatedAt;
     std::optional<std::string> provider;
     std::optional<std::string> threadId;
+    // Workspace the session belongs to; documents without it resolve to the
+    // project default on load so every session always has an owner.
+    std::optional<std::string> workspaceId;
 };
 
 // Persisted workspace entry nested under a project in projects.json (schema v2).
@@ -34,6 +37,9 @@ struct ProjectWorkspaceDoc {
     std::optional<std::string> worktree;
     std::optional<std::string> branch;
     bool isDefault = false;
+    // Icon token rendered by the workspace switcher; empty falls back to the
+    // store's default icon.
+    std::optional<std::string> iconName;
 };
 
 // Persisted project entry in projects.json (schema v1/v2).

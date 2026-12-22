@@ -218,7 +218,7 @@ void SessionRegistry::stopAll()
             }
         }
         m_terminalSinks.clear();
-        m_preSubBuffers.clear();
+        m_replayBuffers.clear();
     }
     for (auto &pty : ptysToStop) {
         pty->stop();
@@ -332,7 +332,7 @@ SessionRecord SessionRegistry::createTerminalSession(std::string title,
     if (!ok) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_streamToSession.erase(streamId);
-        m_preSubBuffers.erase(streamId);
+        m_replayBuffers.erase(streamId);
         m_sessions.erase(id);
         persistSessionsLocked();
         return {};
@@ -643,25 +643,11 @@ void SessionRegistry::registerTerminalSink(std::uint32_t streamId,
         sink->callback = std::move(callback);
         sink->creditBytes = initialCreditBytes;
 
-        auto bufIt = m_preSubBuffers.find(streamId);
-        if (bufIt != m_preSubBuffers.end() && !bufIt->second.empty()) {
-            auto &pre = bufIt->second;
-            if (sink->creditBytes > 0) {
-                std::vector<std::uint8_t> chunk = takeFrontBytes(pre, sink->creditBytes);
-                sink->creditBytes -= chunk.size();
-                sink->deliveryQueue.push_back(std::move(chunk));
-                sinkToDrain = sink;
-            }
-            if (!pre.empty()) {
-                sink->pendingBytes.insert(sink->pendingBytes.end(), pre.begin(), pre.end());
-                if (sink->pendingBytes.size() > kMaxTerminalPendingBytes) {
-                    const std::size_t drop = sink->pendingBytes.size() - kMaxTerminalPendingBytes;
-                    sink->pendingBytes.erase(
-                        sink->pendingBytes.begin(),
-                        sink->pendingBytes.begin() + static_cast<std::ptrdiff_t>(drop));
-                }
-            }
-            m_preSubBuffers.erase(bufIt);
+        // Replay recent output to the newcomer before live delivery continues.
+        auto bufIt = m_replayBuffers.find(streamId);
+        if (bufIt != m_replayBuffers.end() && !bufIt->second.empty()) {
+            flushReplaySnapshotToSinkLocked(*sink);
+            sinkToDrain = sink;
         }
         sinks.push_back(std::move(sink));
     }
@@ -723,9 +709,9 @@ void SessionRegistry::pushTerminalOutput(std::uint32_t streamId, const std::uint
     std::vector<std::shared_ptr<TerminalSink>> sinksToDrain;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        appendReplayLocked(streamId, data, len);
         auto it = m_terminalSinks.find(streamId);
         if (it == m_terminalSinks.end() || it->second.empty()) {
-            appendBoundedBytes(m_preSubBuffers[streamId], data, len, kMaxPreSubBufferBytes);
             return;
         }
         for (auto &sink : it->second) {

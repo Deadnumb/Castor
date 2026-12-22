@@ -19,7 +19,7 @@ Rectangle {
 
     PointHandler {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onActiveChanged: if (active) docPane.paneActivated()
+        onActiveChanged: if (active) { docPane.paneActivated(); docPane.forceActiveFocus() }
     }
 
     readonly property int sidePad: Math.round(24 * Theme.uiScale)

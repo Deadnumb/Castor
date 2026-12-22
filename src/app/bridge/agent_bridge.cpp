@@ -341,9 +341,34 @@ QString AgentBridge::createWorkspace(const QString &projectId,
     return m_projectStore->createWorkspace(projectId, name, worktreePath, branch);
 }
 
-bool AgentBridge::removeWorkspace(const QString &workspaceId)
+bool AgentBridge::removeWorkspace(const QString &workspaceId, bool deleteSessions)
 {
-    return m_projectStore->removeWorkspace(workspaceId);
+    return m_projectStore->removeWorkspace(workspaceId, deleteSessions);
+}
+
+bool AgentBridge::renameWorkspace(const QString &workspaceId, const QString &newName)
+{
+    return m_projectStore->renameWorkspace(workspaceId, newName);
+}
+
+bool AgentBridge::updateWorkspaceSettings(const QString &workspaceId, const QString &newName, const QString &iconName)
+{
+    return m_projectStore->updateWorkspaceSettings(workspaceId, newName, iconName);
+}
+
+bool AgentBridge::renameSession(const QString &sessionId, const QString &newTitle)
+{
+    return m_projectStore->renameSession(sessionId, newTitle);
+}
+
+bool AgentBridge::moveSessionToWorkspace(const QString &sessionId, const QString &targetWorkspaceId)
+{
+    return m_projectStore->moveSessionToWorkspace(sessionId, targetWorkspaceId);
+}
+
+bool AgentBridge::deleteSession(const QString &sessionId)
+{
+    return m_projectStore->deleteSession(sessionId);
 }
 
 QVariantList AgentBridge::projectWorktrees(const QString &projectId) const

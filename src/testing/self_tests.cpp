@@ -1,18 +1,24 @@
 #include "self_tests.h"
 
+#include "core/storage/async_writer.h"
+#include "core/storage/project_store.h"
+#include "core/storage/workspace_layout.h"
 #include "runtime/drivers/codex_driver.h"
 #include "platform/pty/pty_process.h"
 #include "app/terminal/terminal_buffer.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -186,6 +192,192 @@ int runHeadlessQmlCheck(QQmlApplicationEngine &engine, const QUrl &qmlUrl, const
 
     delete rootObj;
     return 0;
+}
+
+namespace {
+
+QVariantMap findSessionEntry(const ProjectStore &store, const QString &sessionId)
+{
+    for (const QVariant &pv : store.projects()) {
+        const QVariantMap proj = pv.toMap();
+        for (const QVariant &sv : proj.value(QStringLiteral("sessions")).toList()) {
+            const QVariantMap sess = sv.toMap();
+            if (sess.value(QStringLiteral("id")).toString() == sessionId) return sess;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+// End-to-end exercise of the pure-layout workspace/session registry and the
+// split-tree tab APIs. Returns 0 when every invariant holds.
+int runWorkspaceLifecycleSelfTest()
+{
+#define WS_LIFECYCLE_CHECK(cond)                                                           \
+    do {                                                                                   \
+        if (!(cond)) {                                                                     \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);           \
+            return 2;                                                                      \
+        }                                                                                  \
+    } while (0)
+
+    std::unique_ptr<QCoreApplication> appGuard;
+    if (!QCoreApplication::instance()) {
+        static int selfTestArgc = 0;
+        appGuard = std::make_unique<QCoreApplication>(selfTestArgc, nullptr);
+    }
+
+    QTemporaryDir tempDir;
+    WS_LIFECYCLE_CHECK(tempDir.isValid());
+    const QString dataDir = tempDir.path();
+    const QString repoDir = QDir(dataDir).filePath(QStringLiteral("repo"));
+    WS_LIFECYCLE_CHECK(QDir().mkpath(repoDir));
+
+    ProjectStore store(dataDir);
+    store.load();
+    const QString projId = store.openProjectFolder(repoDir);
+    WS_LIFECYCLE_CHECK(!projId.isEmpty());
+    const QString mainWs = ProjectStore::defaultWorkspaceId(projId);
+    WS_LIFECYCLE_CHECK(store.activeWorkspaceId() == mainWs);
+    WS_LIFECYCLE_CHECK(store.findWorkspace(mainWs).value(QStringLiteral("isDefault")).toBool());
+
+    // Workspace create: pure layout inheriting the project path, default icon.
+    const QString wsA = store.createWorkspace(projId, QStringLiteral("Feature A"));
+    WS_LIFECYCLE_CHECK(!wsA.isEmpty() && wsA != mainWs);
+    QVariantMap wsMap = store.findWorkspace(wsA);
+    WS_LIFECYCLE_CHECK(wsMap.value(QStringLiteral("path")).toString() == repoDir);
+    WS_LIFECYCLE_CHECK(wsMap.value(QStringLiteral("iconName")).toString() == QLatin1String("layers"));
+    WS_LIFECYCLE_CHECK(!wsMap.value(QStringLiteral("isDefault")).toBool());
+
+    // Workspace rename/settings on any workspace, blank names rejected.
+    WS_LIFECYCLE_CHECK(store.renameWorkspace(wsA, QStringLiteral("Feature A2")));
+    WS_LIFECYCLE_CHECK(store.findWorkspace(wsA).value(QStringLiteral("name")).toString() == QLatin1String("Feature A2"));
+    WS_LIFECYCLE_CHECK(!store.renameWorkspace(wsA, QStringLiteral("   ")));
+    WS_LIFECYCLE_CHECK(!store.updateWorkspaceSettings(wsA, QStringLiteral(" "), QString()));
+    WS_LIFECYCLE_CHECK(store.updateWorkspaceSettings(wsA, QStringLiteral("Feature A3"), QStringLiteral("rocket")));
+    wsMap = store.findWorkspace(wsA);
+    WS_LIFECYCLE_CHECK(wsMap.value(QStringLiteral("name")).toString() == QLatin1String("Feature A3"));
+    WS_LIFECYCLE_CHECK(wsMap.value(QStringLiteral("iconName")).toString() == QLatin1String("rocket"));
+    WS_LIFECYCLE_CHECK(store.renameWorkspace(mainWs, QStringLiteral("Main renamed")));
+    WS_LIFECYCLE_CHECK(store.findWorkspace(mainWs).value(QStringLiteral("name")).toString() == QLatin1String("Main renamed"));
+
+    // Session ownership: new sessions bind to the active workspace of their project.
+    const ProjectSessionInfo s1 = store.createSession(projId);
+    WS_LIFECYCLE_CHECK(!s1.sessionId.isEmpty());
+    WS_LIFECYCLE_CHECK(findSessionEntry(store, s1.sessionId).value(QStringLiteral("workspaceId")).toString() == mainWs);
+    WS_LIFECYCLE_CHECK(store.setActiveWorkspace(wsA));
+    const ProjectSessionInfo s2 = store.createSession(projId);
+    WS_LIFECYCLE_CHECK(!s2.sessionId.isEmpty());
+    WS_LIFECYCLE_CHECK(findSessionEntry(store, s2.sessionId).value(QStringLiteral("workspaceId")).toString() == wsA);
+
+    // Session rename/move.
+    WS_LIFECYCLE_CHECK(store.renameSession(s2.sessionId, QStringLiteral("Review layout")));
+    WS_LIFECYCLE_CHECK(findSessionEntry(store, s2.sessionId).value(QStringLiteral("title")).toString() == QLatin1String("Review layout"));
+    WS_LIFECYCLE_CHECK(!store.renameSession(s2.sessionId, QStringLiteral("  ")));
+    WS_LIFECYCLE_CHECK(store.moveSessionToWorkspace(s1.sessionId, wsA));
+    WS_LIFECYCLE_CHECK(findSessionEntry(store, s1.sessionId).value(QStringLiteral("workspaceId")).toString() == wsA);
+    WS_LIFECYCLE_CHECK(!store.moveSessionToWorkspace(s1.sessionId, QStringLiteral("ws-missing-x")));
+
+    // Deleting the default workspace promotes the survivor and keeps sessions owned.
+    WS_LIFECYCLE_CHECK(store.removeWorkspace(mainWs));
+    WS_LIFECYCLE_CHECK(store.projectWorkspaces(projId).size() == 1);
+    WS_LIFECYCLE_CHECK(store.activeWorkspaceId() == wsA);
+    WS_LIFECYCLE_CHECK(store.findWorkspace(wsA).value(QStringLiteral("isDefault")).toBool());
+    WS_LIFECYCLE_CHECK(findSessionEntry(store, s1.sessionId).value(QStringLiteral("workspaceId")).toString() == wsA);
+
+    // Deleting a workspace with deleteSessions removes its sessions outright.
+    const QString wsB = store.createWorkspace(projId, QStringLiteral("Feature B"));
+    WS_LIFECYCLE_CHECK(!wsB.isEmpty());
+    WS_LIFECYCLE_CHECK(store.removeWorkspace(wsA, /*deleteSessions=*/true));
+    WS_LIFECYCLE_CHECK(!store.findSession(s1.sessionId).found);
+    WS_LIFECYCLE_CHECK(!store.findSession(s2.sessionId).found);
+    WS_LIFECYCLE_CHECK(store.activeWorkspaceId() == wsB);
+    WS_LIFECYCLE_CHECK(store.projectWorkspaces(projId).size() == 1);
+
+    // Deleting the last workspace yields a fresh default; the old id never returns.
+    WS_LIFECYCLE_CHECK(store.removeWorkspace(wsB));
+    const QVariantList remaining = store.projectWorkspaces(projId);
+    WS_LIFECYCLE_CHECK(remaining.size() == 1);
+    const QVariantMap fresh = remaining.first().toMap();
+    const QString freshId = fresh.value(QStringLiteral("id")).toString();
+    WS_LIFECYCLE_CHECK(freshId != wsB && freshId != wsA && freshId != mainWs);
+    WS_LIFECYCLE_CHECK(fresh.value(QStringLiteral("name")).toString() == QStringLiteral("默认工作区"));
+    WS_LIFECYCLE_CHECK(fresh.value(QStringLiteral("iconName")).toString() == QLatin1String("layers"));
+    WS_LIFECYCLE_CHECK(fresh.value(QStringLiteral("isDefault")).toBool());
+    WS_LIFECYCLE_CHECK(store.activeWorkspaceId() == freshId);
+
+    // Persistence reload keeps exactly the surviving workspace, zero resurrection.
+    store.save();
+    castor::core::sharedAsyncFileWriter().flush();
+    ProjectStore reloaded(dataDir);
+    reloaded.load();
+    const QVariantList after = reloaded.projectWorkspaces(projId);
+    WS_LIFECYCLE_CHECK(after.size() == 1);
+    WS_LIFECYCLE_CHECK(after.first().toMap().value(QStringLiteral("id")).toString() == freshId);
+    WS_LIFECYCLE_CHECK(reloaded.activeWorkspaceId() == freshId);
+    const ProjectSessionInfo s3 = reloaded.createSession(projId);
+    WS_LIFECYCLE_CHECK(!s3.sessionId.isEmpty());
+    WS_LIFECYCLE_CHECK(findSessionEntry(reloaded, s3.sessionId).value(QStringLiteral("workspaceId")).toString() == freshId);
+
+    // Session delete closes the lifecycle.
+    WS_LIFECYCLE_CHECK(reloaded.deleteSession(s3.sessionId));
+    WS_LIFECYCLE_CHECK(!reloaded.findSession(s3.sessionId).found);
+    WS_LIFECYCLE_CHECK(reloaded.activeSessionId().isEmpty());
+
+    // Layout store: strict 1:1 session-tab binding in the active workspace.
+    WorkspaceLayoutStore layout(dataDir);
+    const QString tab1 = layout.ensureSessionTab(QStringLiteral("sess_1"), QStringLiteral("One"), repoDir);
+    WS_LIFECYCLE_CHECK(!tab1.isEmpty());
+    WS_LIFECYCLE_CHECK(layout.ensureSessionTab(QStringLiteral("sess_1"), QStringLiteral("One"), repoDir) == tab1);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 1);
+    const QString grp1 = layout.activeGroupId();
+
+    // Split/move keeps a single tab per session and yields a dedicated group.
+    const QString tab2 = layout.splitOrMoveSessionTab(QStringLiteral("sess_2"), QStringLiteral("Two"), repoDir, QStringLiteral("right"));
+    WS_LIFECYCLE_CHECK(!tab2.isEmpty() && tab2 != tab1);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 2);
+    WS_LIFECYCLE_CHECK(layout.splitOrMoveSessionTab(QStringLiteral("sess_2"), QString(), repoDir) == tab2);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 2);
+    const QString grp2 = layout.groupIdForTab(tab2);
+    WS_LIFECYCLE_CHECK(!grp2.isEmpty() && grp2 != grp1);
+
+    // Directional swap exchanges payloads and moves focus with the payload.
+    WS_LIFECYCLE_CHECK(layout.swapGroup(grp1, QStringLiteral("right")));
+    WS_LIFECYCLE_CHECK(layout.groupIdForTab(tab1) == grp2);
+    WS_LIFECYCLE_CHECK(layout.groupIdForTab(tab2) == grp1);
+    WS_LIFECYCLE_CHECK(layout.activeGroupId() == grp1);
+    // Direct swap by target id restores the original arrangement.
+    WS_LIFECYCLE_CHECK(layout.swapGroup(grp1, grp2));
+    WS_LIFECYCLE_CHECK(layout.groupIdForTab(tab1) == grp1);
+    WS_LIFECYCLE_CHECK(layout.groupIdForTab(tab2) == grp2);
+    WS_LIFECYCLE_CHECK(!layout.swapGroup(grp1, QStringLiteral("up")));
+    WS_LIFECYCLE_CHECK(!layout.swapGroup(QStringLiteral("grp-nonexistent"), QStringLiteral("right")));
+
+    // Reset collapses the active workspace to one empty leaf group and clears zoom.
+    layout.toggleZoomGroup(layout.activeGroupId());
+    WS_LIFECYCLE_CHECK(layout.isGroupZoomed());
+    WS_LIFECYCLE_CHECK(layout.resetWorkspaceLayout());
+    WS_LIFECYCLE_CHECK(layout.allTabs().isEmpty());
+    WS_LIFECYCLE_CHECK(layout.rootNode().value(QStringLiteral("type")).toString() == QLatin1String("group"));
+    WS_LIFECYCLE_CHECK(layout.rootNode().value(QStringLiteral("id")).toString() == QLatin1String("grp-1"));
+    WS_LIFECYCLE_CHECK(layout.zoomedGroupId().isEmpty());
+
+    // closeSessionTabs scrubs the active workspace and stashed workspace layouts.
+    layout.switchWorkspace(QStringLiteral("ws-x"));
+    WS_LIFECYCLE_CHECK(!layout.ensureSessionTab(QStringLiteral("sess_3"), QStringLiteral("Three"), repoDir).isEmpty());
+    layout.switchWorkspace(QStringLiteral("ws-y"));
+    layout.closeSessionTabs(QStringLiteral("sess_3"));
+    layout.switchWorkspace(QStringLiteral("ws-x"));
+    WS_LIFECYCLE_CHECK(layout.findOrFocusSessionTab(QStringLiteral("sess_3")).isEmpty());
+    WS_LIFECYCLE_CHECK(layout.allTabs().isEmpty());
+    WS_LIFECYCLE_CHECK(!layout.ensureSessionTab(QStringLiteral("sess_4"), QStringLiteral("Four"), repoDir).isEmpty());
+    layout.closeSessionTabs(QStringLiteral("sess_4"));
+    WS_LIFECYCLE_CHECK(layout.allTabs().isEmpty());
+
+    std::fprintf(stdout, "PASS workspace lifecycle suite (workspace/session CRUD + swap/ensure/split/reset tabs)\n");
+    return 0;
+#undef WS_LIFECYCLE_CHECK
 }
 
 } // namespace castor::testing

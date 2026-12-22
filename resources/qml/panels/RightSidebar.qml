@@ -37,7 +37,10 @@ Rectangle {
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
     signal requestCreateWorkspace()
+    signal requestCreateWorkspaceInProject(string projectId)
     signal requestNewSession(string projectId)
+    signal requestWorkspaceSettings(var projectObj, var wsObj, int sessionCount)
+    signal requestDeleteWorkspace(var projectObj, var wsObj, int sessionCount)
     signal openSettingsRequested()
     signal workspaceSelected(string workspaceId)
     signal fileActivated(string title, string filePath)
@@ -165,7 +168,10 @@ Rectangle {
                 function onOpenFolderRequested() { rightBar.openFolderRequested() }
                 function onOpenSessionRequested(sessionId, title) { rightBar.openSessionRequested(sessionId, title) }
                 function onRequestCreateWorkspace() { rightBar.requestCreateWorkspace() }
+                function onRequestCreateWorkspaceInProject(projectId) { rightBar.requestCreateWorkspaceInProject(projectId) }
                 function onRequestNewSession(projectId) { rightBar.requestNewSession(projectId) }
+                function onRequestWorkspaceSettings(projectObj, wsObj, sessionCount) { rightBar.requestWorkspaceSettings(projectObj, wsObj, sessionCount) }
+                function onRequestDeleteWorkspace(projectObj, wsObj, sessionCount) { rightBar.requestDeleteWorkspace(projectObj, wsObj, sessionCount) }
                 function onWorkspaceSelected(workspaceId) { rightBar.workspaceSelected(workspaceId) }
             }
 

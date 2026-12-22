@@ -64,7 +64,9 @@ public:
     static constexpr std::size_t kDefaultMaxEventsPerSession = 2048;
     static constexpr std::size_t kDefaultTerminalCreditBytes = 256u * 1024u;
     static constexpr std::size_t kMaxTerminalPendingBytes = 2u * 1024u * 1024u;
-    static constexpr std::size_t kMaxPreSubBufferBytes = 256u * 1024u;
+    // Rolling per-stream output history kept even while sinks are attached, so a
+    // UI pane re-attaching after unmount replays recent background output.
+    static constexpr std::size_t kMaxReplayBufferBytes = 256u * 1024u;
 
     explicit SessionRegistry(castor::core::RuntimeStore *store = nullptr,
                              castor::platform::OwnershipJournal *journal = nullptr,
@@ -128,6 +130,10 @@ public:
     std::size_t writeTerminalInput(std::uint32_t streamId, const std::uint8_t *data, std::size_t len);
     bool resizeTerminal(std::uint32_t streamId, int cols, int rows);
     std::optional<std::uint32_t> streamIdForSession(const std::string &sessionId) const;
+    std::optional<SessionRecord> sessionForStream(std::uint32_t streamId) const;
+
+    // Copy of the bounded rolling replay buffer for a terminal stream (oldest first).
+    std::vector<std::uint8_t> terminalReplaySnapshot(std::uint32_t streamId) const;
 
 private:
     struct Subscription {
@@ -164,6 +170,8 @@ private:
     void persistEventsLocked(const SessionEntry &entry);
     bool terminateSession(const std::string &sessionId, const char *finalStatus);
     void drainTerminalSink(std::uint32_t streamId, const std::shared_ptr<TerminalSink> &sink);
+    void appendReplayLocked(std::uint32_t streamId, const std::uint8_t *data, std::size_t len);
+    void flushReplaySnapshotToSinkLocked(TerminalSink &sink);
 
     castor::core::RuntimeStore *m_store = nullptr;
     castor::platform::OwnershipJournal *m_journal = nullptr;
@@ -174,7 +182,7 @@ private:
     std::map<std::uint32_t, std::string> m_streamToSession;
     std::map<std::uint64_t, std::shared_ptr<Subscription>> m_subscriptions;
     std::map<std::uint32_t, std::vector<std::shared_ptr<TerminalSink>>> m_terminalSinks;
-    std::map<std::uint32_t, std::deque<std::uint8_t>> m_preSubBuffers;
+    std::map<std::uint32_t, std::deque<std::uint8_t>> m_replayBuffers;
 
     std::uint64_t m_nextSessionNum = 1;
     std::uint32_t m_nextStreamId = 1;

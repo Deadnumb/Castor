@@ -2,9 +2,11 @@
 
 #include "core/protocol/protocol_v2.h"
 #include "platform/process/process_info.h"
+#include "runtime/agent_session_pool.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <string>
 #include <utility>
@@ -26,7 +28,121 @@ BuiltinRpcResult okResult(JsonValue body, bool triggerStop = false)
     return BuiltinRpcResult{std::move(body), {}, {}, triggerStop};
 }
 
+struct AgentSessionPoolRefs {
+    AgentSessionPool *agents = nullptr;
+    Scheduler *scheduler = nullptr;
+    SessionRegistry *sessions = nullptr;
+};
+
 } // namespace
+
+JsonValue formatCustomRpcEnvelope(const JsonValue &id, JsonValue res)
+{
+    if (res.isObject() && res.size() == 1 && res.contains("error") && res["error"].isObject()) {
+        return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(res["error"])}});
+    }
+    return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(res)}});
+}
+
+JsonValue makeRpcErrorEnvelope(const JsonValue &id,
+                               const std::string &code,
+                               const std::string &message)
+{
+    return JsonValue::object({
+        {"id", id},
+        {"error", JsonValue::object({
+            {"code", code},
+            {"message", message},
+        })},
+    });
+}
+
+std::string resolveCallerToken(const JsonValue &req,
+                               const JsonValue &params,
+                               const std::string &defaultToken,
+                               bool isRootToken)
+{
+    if (!isRootToken) {
+        return defaultToken;
+    }
+    const std::string overrideTok = getString(req, "token");
+    if (!overrideTok.empty()) {
+        return overrideTok;
+    }
+    const std::string paramTok = getString(params, "callerToken");
+    if (!paramTok.empty()) {
+        return paramTok;
+    }
+    return defaultToken;
+}
+
+std::optional<std::pair<std::uint32_t, SessionRecord>> resolveTerminalStream(
+    SessionRegistry &sessions, const JsonValue &params)
+{
+    const std::string sessionId = getString(params, "sessionId");
+    const std::uint32_t streamId = getUInt32(params, "streamId", 0);
+    if (!sessionId.empty()) {
+        auto record = sessions.getSession(sessionId);
+        if (!record.has_value() || record->streamId == 0) return std::nullopt;
+        return std::make_pair(record->streamId, *record);
+    }
+    if (streamId == 0) return std::nullopt;
+    auto record = sessions.sessionForStream(streamId);
+    if (!record.has_value()) return std::nullopt;
+    return std::make_pair(streamId, *record);
+}
+
+BuiltinRpcResult attachTerminalInfo(SessionRegistry &sessions,
+                                    const JsonValue &params,
+                                    std::uint32_t &streamIdOut)
+{
+    const auto resolved = resolveTerminalStream(sessions, params);
+    if (!resolved.has_value()) {
+        return BuiltinRpcResult::error("ERR_NOT_FOUND", "Terminal session or stream not found");
+    }
+    streamIdOut = resolved->first;
+    const SessionRecord record = resolved->second;
+    return BuiltinRpcResult{JsonValue::object({
+        {"ok", true},
+        {"sessionId", record.id},
+        {"streamId", record.streamId},
+        {"cols", record.cols},
+        {"rows", record.rows},
+        {"status", record.status},
+        {"title", record.title},
+    }), {}, {}, false};
+}
+
+BuiltinRpcResult detachTerminalConnection(std::uint64_t ownerTag,
+                                          SessionRegistry &sessions,
+                                          const JsonValue &params)
+{
+    const auto resolved = resolveTerminalStream(sessions, params);
+    if (!resolved.has_value()) {
+        return BuiltinRpcResult::error("ERR_NOT_FOUND", "Terminal session or stream not found");
+    }
+    sessions.unregisterTerminalSink(resolved->first, ownerTag);
+    return BuiltinRpcResult{JsonValue::object({
+        {"ok", true},
+        {"sessionId", resolved->second.id},
+        {"streamId", resolved->first},
+    }), {}, {}, false};
+}
+
+SessionRegistry::TerminalOutputCallback makeIpcTerminalSinkCallback(
+    std::function<void(std::vector<std::uint8_t>)> enqueueWire)
+{
+    return [enqueueWire = std::move(enqueueWire)](std::uint32_t sid,
+                                                  const std::uint8_t *data,
+                                                  std::size_t len) {
+        try {
+            enqueueWire(castor::protocol::encodeRawFrame(
+                castor::protocol::FrameType::TerminalOutput, data, len, sid,
+                castor::protocol::kFlagRawBinary));
+        } catch (const std::exception &) {
+        }
+    };
+}
 
 void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx)
 {
@@ -191,6 +307,18 @@ void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx)
         });
 
     server.registerBuiltinRpcHandler(
+        "terminal.list",
+        [shared](const JsonValue & /*params*/) -> asio::awaitable<BuiltinRpcResult> {
+            JsonValue list = JsonValue::array();
+            for (const auto &s : shared->sessions.listSessions()) {
+                if (s.kind == SessionKind::Terminal) {
+                    list.append(s.toJson());
+                }
+            }
+            co_return okResult(JsonValue::object({{"sessions", std::move(list)}}));
+        });
+
+    server.registerBuiltinRpcHandler(
         "git.status",
         [shared](const JsonValue &params) -> asio::awaitable<BuiltinRpcResult> {
             const std::string repoPath = getString(params, "repoPath");
@@ -321,6 +449,76 @@ void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx)
                     if (!res.ok) return BuiltinRpcResult::error("ERR_GIT", res.error);
                     return okResult(JsonValue::object({{"ok", true}, {"oid", res.value}}));
                 });
+        });
+}
+
+void registerAgentSessionRpc(IpcServer &server,
+                             AgentSessionPool &agents,
+                             Scheduler &scheduler,
+                             SessionRegistry &sessions)
+{
+    auto shared = std::make_shared<AgentSessionPoolRefs>(AgentSessionPoolRefs{&agents, &scheduler, &sessions});
+
+    server.registerBuiltinRpcHandler(
+        "session.prompt",
+        [shared](const JsonValue &params) -> asio::awaitable<BuiltinRpcResult> {
+            PromptRequest req;
+            req.prompt = getString(params, "prompt");
+            req.provider = getString(params, "provider", "codex");
+            req.cwd = getString(params, "cwd");
+            req.model = getString(params, "model");
+            req.effort = getString(params, "effort");
+            req.approvalPolicy = getString(params, "approvalPolicy");
+            req.threadId = getString(params, "threadId");
+            const std::string sessionId = getString(params, "sessionId");
+            if (sessionId.empty() || req.prompt.empty()) {
+                co_return BuiltinRpcResult::error(
+                    "ERR_INVALID_ARGUMENT", "sessionId and prompt are required");
+            }
+            co_return co_await shared->scheduler->runBlocking(
+                [shared, sessionId, req]() -> BuiltinRpcResult {
+                    std::string err;
+                    if (!shared->agents->startPrompt(sessionId, req, err)) {
+                        return BuiltinRpcResult::error("ERR_AGENT_PROMPT", err);
+                    }
+                    const auto rec = shared->sessions->getSession(sessionId);
+                    return okResult(JsonValue::object({
+                        {"ok", true},
+                        {"sessionId", sessionId},
+                        {"status", rec.has_value() ? rec->status : std::string("running")},
+                        {"activeDrivers", shared->agents->activeDriverCount()},
+                    }));
+                });
+        });
+
+    server.registerBuiltinRpcHandler(
+        "session.interrupt",
+        [shared](const JsonValue &params) -> asio::awaitable<BuiltinRpcResult> {
+            const std::string sessionId = getString(params, "sessionId");
+            co_return co_await shared->scheduler->runBlocking(
+                [shared, sessionId]() -> BuiltinRpcResult {
+                    if (!shared->agents->interrupt(sessionId)) {
+                        return BuiltinRpcResult::error(
+                            "ERR_NOT_FOUND", "No live agent driver for session");
+                    }
+                    return okResult(JsonValue::object({{"ok", true}, {"sessionId", sessionId}}));
+                });
+        });
+
+    server.registerBuiltinRpcHandler(
+        "session.history",
+        [shared](const JsonValue &params) -> asio::awaitable<BuiltinRpcResult> {
+            const std::string sessionId = getString(params, "sessionId");
+            const std::uint64_t afterSeq = getUInt64(params, "afterSeq", 0);
+            const auto events = shared->sessions->replayEvents(sessionId, afterSeq);
+            JsonValue arr = JsonValue::array();
+            for (const auto &ev : events) {
+                arr.append(ev.toJson());
+            }
+            co_return okResult(JsonValue::object({
+                {"sessionId", sessionId},
+                {"events", std::move(arr)},
+            }));
         });
 }
 

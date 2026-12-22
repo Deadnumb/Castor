@@ -5,7 +5,9 @@ import Castor 1.0
 import "../components"
 import "../ui"
 
-// Reusable Project -> Workspace -> Session navigation tree panel mountable in either sidebar.
+// Reusable Project -> Workspace -> Agent Session navigation tree mountable in either sidebar.
+// Every workspace owns an expandable session subtree and exposes inline rename, settings,
+// layout reset, and deletion through its context menu.
 Item {
     id: panel
     objectName: "panel_sessions_view"
@@ -13,12 +15,18 @@ Item {
     property var contextMenuHost: null
     property bool projectsExpanded: true
     property var collapsedProjects: ({})
+    property var expandedWorkspaces: ({})
+    property string renamingWsId: ""
+    property string renamingSessionId: ""
     property int workspacesRevision: 0
 
     signal openFolderRequested()
     signal openSessionRequested(string sessionId, string title)
     signal requestCreateWorkspace()
+    signal requestCreateWorkspaceInProject(string projectId)
     signal requestNewSession(string projectId)
+    signal requestWorkspaceSettings(var projectObj, var wsObj, int sessionCount)
+    signal requestDeleteWorkspace(var projectObj, var wsObj, int sessionCount)
     signal workspaceSelected(string workspaceId)
 
     Connections {
@@ -37,6 +45,26 @@ Item {
         collapsedProjects = next
     }
 
+    function isWsExpanded(wsId) {
+        if (expandedWorkspaces[wsId] !== undefined) return Boolean(expandedWorkspaces[wsId])
+        return agentBridge.activeWorkspaceId === wsId
+    }
+
+    function setWsExpanded(wsId, on) {
+        const next = Object.assign({}, expandedWorkspaces)
+        next[wsId] = on
+        expandedWorkspaces = next
+    }
+
+    function toggleWsExpanded(wsId) {
+        panel.setWsExpanded(wsId, !panel.isWsExpanded(wsId))
+    }
+
+    function activateWorkspace(wsId) {
+        agentBridge.setActiveWorkspace(wsId)
+        panel.workspaceSelected(wsId)
+    }
+
     function workspacesForProject(proj) {
         // Touch workspacesRevision so Q_INVOKABLE results refresh whenever workspaces change.
         void panel.workspacesRevision
@@ -48,43 +76,22 @@ Item {
         return proj.workspaces ? proj.workspaces : []
     }
 
-    function isNonMainWorktree(worktreeName, projectBranch) {
-        const wt = (worktreeName || "").trim()
-        if (wt.length === 0) return false
-        if (wt === "main" || wt === "master") return false
-        if (projectBranch && projectBranch.length > 0 && wt === projectBranch) return false
-        return true
+    // Sessions bind to a workspace by explicit id; untagged sessions stay attached to the default one.
+    function sessionBelongsToWorkspace(sess, wsObj, projectWorkspaces) {
+        if (!sess || !wsObj) return false
+        const sessWsId = (sess.workspaceId || "").trim()
+        if (sessWsId.length > 0) return sessWsId === wsObj.id
+        return Boolean(wsObj.isDefault)
     }
 
-    function orderedSessions(proj) {
+    function sessionsForWorkspace(proj, wsObj, projectWorkspaces) {
+        void panel.workspacesRevision
         const raw = (proj && proj.sessions) ? proj.sessions : []
-        const branch = (proj && proj.branch) ? proj.branch : ""
-        const mainList = []
-        const wtBuckets = ({})
-        const wtOrder = []
-
+        const out = []
         for (let i = 0; i < raw.length; ++i) {
-            const s = raw[i]
-            const wt = (s.worktree || "").trim()
-            if (isNonMainWorktree(wt, branch)) {
-                if (!wtBuckets[wt]) {
-                    wtBuckets[wt] = []
-                    wtOrder.push(wt)
-                }
-                wtBuckets[wt].push(s)
-            } else {
-                mainList.push(s)
-            }
+            if (panel.sessionBelongsToWorkspace(raw[i], wsObj, projectWorkspaces)) out.push(raw[i])
         }
-
-        const result = mainList.slice()
-        for (let j = 0; j < wtOrder.length; ++j) {
-            const group = wtBuckets[wtOrder[j]]
-            for (let k = 0; k < group.length; ++k) {
-                result.push(group[k])
-            }
-        }
-        return result
+        return out
     }
 
     function sessionStatusKind(sess) {
@@ -151,7 +158,7 @@ Item {
                 CastorIconButton {
                     objectName: "btn_add_project"
                     accessibleName: "Create Workspace"
-                    tooltipText: "创建工作区"
+                    tooltipText: "新建工作区"
                     iconName: "plus"
                     iconSize: Math.round(12 * Theme.uiScale)
                     implicitWidth: Math.round(22 * Theme.uiScale)
@@ -173,12 +180,12 @@ Item {
                         readonly property bool isCurrentProj: agentBridge.activeProjectId === modelData.id
                         readonly property bool isCollapsed: panel.isProjectCollapsed(modelData.id)
                         readonly property var projectWorkspaces: panel.workspacesForProject(modelData)
-                        readonly property var visibleSessions: panel.orderedSessions(modelData)
+                        readonly property string projectPath: modelData.path || ""
 
                         Layout.fillWidth: true
                         spacing: 2
 
-                        // Clicking anywhere on the project row collapses/expands it; '+' opens New Session.
+                        // Clicking anywhere on the project row collapses/expands it; '+' creates a workspace.
                         Rectangle {
                             objectName: "proj_" + projGroup.modelData.id
                             Layout.fillWidth: true
@@ -256,16 +263,16 @@ Item {
                                 }
 
                                 CastorIconButton {
-                                    objectName: "btn_new_sess_" + projGroup.modelData.id
-                                    accessibleName: "New Session in " + projGroup.modelData.name
-                                    tooltipText: "新建会话"
+                                    objectName: "btn_new_ws_" + projGroup.modelData.id
+                                    accessibleName: "New Workspace in " + projGroup.modelData.name
+                                    tooltipText: "新建工作区"
                                     iconName: "plus"
                                     iconSize: Math.round(12 * Theme.uiScale)
                                     implicitWidth: Math.round(20 * Theme.uiScale)
                                     implicitHeight: Math.round(20 * Theme.uiScale)
                                     opacity: projHover.hovered ? 1.0 : 0.45
                                     Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
-                                    onClicked: panel.requestNewSession(projGroup.modelData.id)
+                                    onClicked: panel.requestCreateWorkspaceInProject(projGroup.modelData.id)
                                 }
                             }
 
@@ -279,10 +286,11 @@ Item {
                                     if (mouse.button === Qt.RightButton) {
                                         if (!panel.contextMenuHost) return
                                         const pid = projGroup.modelData.id
-                                        const ppath = projGroup.modelData.path || ""
+                                        const ppath = projGroup.projectPath
                                         const collapsed = projGroup.isCollapsed
                                         panel.contextMenuHost.openContextMenu(projRowMa, mouse.x, mouse.y, [
-                                            { id: "proj_new_sess", label: "新建会话", icon: "plus", action: function() { panel.requestNewSession(pid) } },
+                                            { id: "proj_new_ws", label: "新建工作区", icon: "plus", action: function() { panel.requestCreateWorkspaceInProject(pid) } },
+                                            { id: "proj_new_sess", label: "新建会话", icon: "messageSquare", action: function() { panel.requestNewSession(pid) } },
                                             { id: "proj_open_term", label: "在此目录打开终端", icon: "terminal", enabled: ppath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", ppath) } },
                                             { separator: true },
                                             { id: "proj_copy_path", label: "复制项目路径", icon: "copy", enabled: ppath.length > 0, action: function() { agentBridge.copyToClipboard(ppath) } },
@@ -298,7 +306,7 @@ Item {
                             }
                         }
 
-                        // Expanded subtree: Workspaces first, then Sessions underneath.
+                        // Expanded project subtree: one interactive, expandable workspace per row.
                         ColumnLayout {
                             visible: !projGroup.isCollapsed
                             Layout.fillWidth: true
@@ -306,131 +314,404 @@ Item {
 
                             Repeater {
                                 model: projGroup.projectWorkspaces
-                                delegate: CastorTreeRow {
-                                    id: wsRow
+                                delegate: ColumnLayout {
+                                    id: wsWrap
                                     required property var modelData
                                     readonly property string wsId: modelData.id || ""
                                     readonly property string wsName: modelData.name || wsId
-                                    readonly property string wsPath: modelData.path || projGroup.modelData.path || ""
-                                    readonly property string wsBranch: (modelData.branch || "").trim()
-                                    readonly property bool isWorktree: Boolean(modelData.worktree && modelData.worktree.length > 0)
-
-                                    objectName: "ws_" + wsId
-                                    Layout.fillWidth: true
-                                    leftIndent: 22
-                                    iconName: isWorktree ? "branch" : "layers"
-                                    label: wsName
-                                    meta: (wsBranch.length > 0 && wsBranch !== wsName) ? wsBranch : ""
-                                    active: agentBridge.activeWorkspaceId === wsId
-                                    onClicked: {
-                                        agentBridge.setActiveWorkspace(wsRow.wsId)
-                                        panel.workspaceSelected(wsRow.wsId)
-                                    }
-                                    onContextMenuRequested: function(mx, my) {
-                                        if (!panel.contextMenuHost) return
-                                        const wid = wsRow.wsId
-                                        const wpath = wsRow.wsPath
-                                        const isDefault = Boolean(wsRow.modelData.isDefault)
-                                        const items = [
-                                            { id: "ws_switch", label: "切换工作区", icon: "layers", action: function() {
-                                                agentBridge.setActiveWorkspace(wid)
-                                                panel.workspaceSelected(wid)
-                                            } },
-                                            { id: "ws_open_term", label: "在此目录打开终端", icon: "terminal", enabled: wpath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", wpath) } },
-                                            { id: "ws_copy_path", label: "复制工作区路径", icon: "copy", enabled: wpath.length > 0, action: function() { agentBridge.copyToClipboard(wpath) } }
-                                        ]
-                                        if (!isDefault) {
-                                            items.push({ separator: true })
-                                            items.push({ id: "ws_remove", label: "移除工作区", icon: "close", danger: true, action: function() { agentBridge.removeWorkspace(wid) } })
-                                        }
-                                        panel.contextMenuHost.openContextMenu(wsRow, mx, my, items)
-                                    }
-                                }
-                            }
-
-                            Repeater {
-                                model: projGroup.visibleSessions
-                                delegate: ColumnLayout {
-                                    id: sessWrap
-                                    required property var modelData
-                                    required property int index
-                                    readonly property string wtName: (modelData.worktree || "").trim()
-                                    readonly property bool isNonMainWt: panel.isNonMainWorktree(wtName, projGroup.modelData.branch || "")
-                                    readonly property bool showWtHeader: {
-                                        if (!isNonMainWt) return false
-                                        if (sessWrap.index === 0) return true
-                                        const prev = projGroup.visibleSessions[sessWrap.index - 1]
-                                        return ((prev && prev.worktree) ? prev.worktree.trim() : "") !== wtName
-                                    }
+                                    readonly property string wsPath: modelData.path || projGroup.projectPath
+                                    readonly property bool wsActive: agentBridge.activeWorkspaceId === wsWrap.wsId
+                                    readonly property bool wsExpanded: panel.isWsExpanded(wsWrap.wsId)
+                                    readonly property bool isRenaming: panel.renamingWsId === wsWrap.wsId
+                                    readonly property var wsSessions: panel.sessionsForWorkspace(projGroup.modelData, wsWrap.modelData, projGroup.projectWorkspaces)
+                                    readonly property int sessCount: wsWrap.wsSessions.length
 
                                     Layout.fillWidth: true
                                     spacing: 1
 
-                                    RowLayout {
-                                        visible: sessWrap.showWtHeader
+                                    Rectangle {
+                                        id: wsRow
+                                        objectName: "ws_" + wsWrap.wsId
+                                        Accessible.role: Accessible.ListItem
+                                        Accessible.name: wsWrap.wsName
                                         Layout.fillWidth: true
-                                        Layout.leftMargin: Math.round(22 * Theme.uiScale)
-                                        Layout.topMargin: sessWrap.index > 0 ? 5 : 2
-                                        Layout.bottomMargin: 1
-                                        spacing: 5
+                                        implicitHeight: Theme.rowHeight
+                                        radius: Theme.radiusControl
+                                        color: wsWrap.wsActive ? Theme.sidebarActiveBg : (wsHover.hovered ? Theme.sidebarHover : "transparent")
+                                        border.width: wsWrap.wsActive ? 1 : 0
+                                        border.color: Theme.sidebarActiveBorder
 
-                                        VectorIcon {
-                                            Layout.preferredWidth: Math.round(11 * Theme.uiScale)
-                                            Layout.preferredHeight: Math.round(11 * Theme.uiScale)
-                                            name: "branch"
-                                            color: Theme.textMuted
+                                        Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                                        HoverHandler {
+                                            id: wsHover
                                         }
 
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: sessWrap.wtName
-                                            font.family: Theme.monoFont
-                                            font.pixelSize: Theme.fontXs
-                                            color: Theme.textSecondary
-                                            elide: Text.ElideRight
-                                            renderType: Text.NativeRendering
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                                            anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                            spacing: Math.round(6 * Theme.uiScale)
+
+                                            Rectangle {
+                                                objectName: "btn_toggle_ws_" + wsWrap.wsId
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: wsWrap.wsExpanded ? "Collapse Workspace " + wsWrap.wsName : "Expand Workspace " + wsWrap.wsName
+                                                Layout.preferredWidth: Math.round(18 * Theme.uiScale)
+                                                Layout.preferredHeight: Math.round(18 * Theme.uiScale)
+                                                radius: Theme.radiusSm
+                                                color: toggleMa.containsMouse ? Theme.btnHover : "transparent"
+
+                                                Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
+
+                                                VectorIcon {
+                                                    anchors.centerIn: parent
+                                                    width: Math.round(11 * Theme.uiScale)
+                                                    height: Math.round(11 * Theme.uiScale)
+                                                    name: "chevronRight"
+                                                    color: Theme.textMuted
+                                                    rotation: wsWrap.wsExpanded ? 90 : 0
+
+                                                    Behavior on rotation {
+                                                        NumberAnimation {
+                                                            duration: Math.round(Theme.motionFastMs * Theme.motionScale)
+                                                            easing.type: Easing.BezierSpline
+                                                            easing.bezierCurve: Theme.easeOutExpoCurve
+                                                        }
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: toggleMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: panel.toggleWsExpanded(wsWrap.wsId)
+                                                }
+                                            }
+
+                                            VectorIcon {
+                                                Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+                                                Layout.preferredHeight: Math.round(14 * Theme.uiScale)
+                                                name: wsWrap.modelData.iconName || "layers"
+                                                color: wsWrap.wsActive ? Theme.textPrimary : Theme.textSecondary
+                                            }
+
+                                            Text {
+                                                objectName: "ws_label_" + wsWrap.wsId
+                                                visible: !wsWrap.isRenaming
+                                                Layout.fillWidth: true
+                                                Layout.rightMargin: wsHover.hovered ? Math.round(44 * Theme.uiScale) : 0
+                                                text: wsWrap.wsName
+                                                font.family: Theme.uiFont
+                                                font.pixelSize: Theme.fontSm
+                                                font.weight: wsWrap.wsActive ? Font.DemiBold : Font.Medium
+                                                color: wsWrap.wsActive ? Theme.textPrimary : Theme.textSecondary
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Rectangle {
+                                                id: wsRenameBox
+                                                visible: wsWrap.isRenaming
+                                                Layout.fillWidth: true
+                                                implicitHeight: Math.round(24 * Theme.uiScale)
+                                                radius: Theme.radiusSm
+                                                color: Theme.inputBg
+                                                border.width: 1
+                                                border.color: wsRenameInput.activeFocus ? Theme.borderStrong : Theme.border
+
+                                                TextInput {
+                                                    id: wsRenameInput
+                                                    objectName: "ws_rename_input_" + wsWrap.wsId
+                                                    Accessible.role: Accessible.EditableText
+                                                    Accessible.name: "Rename Workspace"
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                                                    anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                                    verticalAlignment: TextInput.AlignVCenter
+                                                    font.family: Theme.uiFont
+                                                    font.pixelSize: Theme.fontSm
+                                                    color: Theme.textPrimary
+                                                    selectionColor: Theme.accentSelection
+                                                    selectedTextColor: Theme.textPrimary
+                                                    clip: true
+                                                    property bool canceled: false
+                                                    text: wsWrap.wsName
+
+                                                    onVisibleChanged: {
+                                                        if (visible) {
+                                                            canceled = false
+                                                            wsRenameInput.text = wsWrap.wsName
+                                                            wsRenameInput.selectAll()
+                                                            wsRenameInput.forceActiveFocus()
+                                                        }
+                                                    }
+                                                    onActiveFocusChanged: {
+                                                        if (!activeFocus && wsWrap.isRenaming) {
+                                                            if (canceled) panel.renamingWsId = ""
+                                                            else wsRenameInput.commitRename()
+                                                        }
+                                                    }
+                                                    onAccepted: wsRenameInput.commitRename()
+                                                    Keys.onEscapePressed: function(event) {
+                                                        event.accepted = true
+                                                        canceled = true
+                                                        panel.renamingWsId = ""
+                                                    }
+
+                                                    function commitRename() {
+                                                        const trimmed = wsRenameInput.text.trim()
+                                                        if (trimmed.length > 0 && trimmed !== wsWrap.wsName) {
+                                                            agentBridge.renameWorkspace(wsWrap.wsId, trimmed)
+                                                        }
+                                                        panel.renamingWsId = ""
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                visible: wsWrap.sessCount > 0 && !wsWrap.isRenaming
+                                                opacity: wsHover.hovered ? 0.0 : 1.0
+                                                Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
+                                                readonly property int pillH: Math.round(16 * Theme.uiScale)
+                                                Layout.preferredHeight: pillH
+                                                Layout.preferredWidth: Math.max(pillH, wsCountText.implicitWidth + Math.round(10 * Theme.uiScale))
+                                                radius: pillH / 2
+                                                color: Theme.sidebarActiveBg
+
+                                                Text {
+                                                    id: wsCountText
+                                                    anchors.centerIn: parent
+                                                    text: String(wsWrap.sessCount)
+                                                    font.family: Theme.uiFont
+                                                    font.pixelSize: Math.max(10, Theme.fontXs - 1)
+                                                    font.weight: Font.Medium
+                                                    color: Theme.textSecondary
+                                                    renderType: Text.NativeRendering
+                                                }
+                                            }
+                                        }
+
+                                        // Right-pinned hover actions keep constant geometry (no RowLayout reflow or click-steal).
+                                        Row {
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: Math.round(4 * Theme.uiScale)
+                                            visible: !wsWrap.isRenaming
+                                            enabled: wsHover.hovered && !wsWrap.isRenaming
+                                            opacity: wsHover.hovered ? 1.0 : 0.0
+                                            Behavior on opacity { NumberAnimation { duration: Theme.motionInstantMs } }
+
+                                            CastorIconButton {
+                                                objectName: "btn_ws_new_sess_" + wsWrap.wsId
+                                                accessibleName: "New Session in " + wsWrap.wsName
+                                                tooltipText: "新建会话"
+                                                iconName: "plus"
+                                                iconSize: Math.round(12 * Theme.uiScale)
+                                                implicitWidth: Math.round(20 * Theme.uiScale)
+                                                implicitHeight: Math.round(20 * Theme.uiScale)
+                                                onClicked: {
+                                                    panel.activateWorkspace(wsWrap.wsId)
+                                                    panel.requestNewSession(projGroup.modelData.id)
+                                                }
+                                            }
+
+                                            CastorIconButton {
+                                                objectName: "btn_ws_settings_" + wsWrap.wsId
+                                                accessibleName: "Workspace Settings for " + wsWrap.wsName
+                                                tooltipText: "工作区设置"
+                                                iconName: "settings"
+                                                iconSize: Math.round(12 * Theme.uiScale)
+                                                implicitWidth: Math.round(20 * Theme.uiScale)
+                                                implicitHeight: Math.round(20 * Theme.uiScale)
+                                                onClicked: panel.requestWorkspaceSettings(projGroup.modelData, wsWrap.modelData, wsWrap.sessCount)
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: wsRowMa
+                                            anchors.fill: parent
+                                            z: -1
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    if (!panel.contextMenuHost) return
+                                                    const wid = wsWrap.wsId
+                                                    const wpath = wsWrap.wsPath
+                                                    const sessCount = wsWrap.sessCount
+                                                    const projObj = projGroup.modelData
+                                                    const wsObj = wsWrap.modelData
+                                                    const items = [
+                                                        { id: "ws_switch", label: "切换工作区", icon: "layers", action: function() { panel.activateWorkspace(wid) } },
+                                                        { id: "ws_new_sess", label: "新建会话", icon: "messageSquare", action: function() {
+                                                            panel.activateWorkspace(wid)
+                                                            panel.requestNewSession(projObj.id)
+                                                        } },
+                                                        { id: "ws_rename", label: "重命名工作区", icon: "doc", action: function() { panel.renamingWsId = wid } },
+                                                        { id: "ws_settings", label: "工作区设置…", icon: "settings", action: function() { panel.requestWorkspaceSettings(projObj, wsObj, sessCount) } },
+                                                        { id: "ws_open_term", label: "在此目录打开终端", icon: "terminal", enabled: wpath.length > 0, action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", wpath) } }
+                                                    ]
+                                                    items.push({ separator: true })
+                                                    items.push({ id: "ws_reset_layout", label: "重置工作区布局", icon: "refresh", action: function() { layoutStore.resetWorkspaceLayout(wid) } })
+                                                    items.push({ id: "ws_delete", label: "删除工作区", icon: "close", danger: true, action: function() {
+                                                        panel.requestDeleteWorkspace(projObj, wsObj, sessCount)
+                                                    } })
+                                                    panel.contextMenuHost.openContextMenu(wsRow, mouse.x, mouse.y, items)
+                                                    return
+                                                }
+                                                if (agentBridge.activeWorkspaceId === wsWrap.wsId) {
+                                                    panel.toggleWsExpanded(wsWrap.wsId)
+                                                } else {
+                                                    panel.activateWorkspace(wsWrap.wsId)
+                                                    panel.setWsExpanded(wsWrap.wsId, true)
+                                                }
+                                            }
                                         }
                                     }
 
-                                    CastorTreeRow {
-                                        id: sessRow
-                                        readonly property var vendor: Theme.vendorMeta(sessWrap.modelData.vendor)
-                                        objectName: "sess_" + sessWrap.modelData.id
+                                    // Smoothly clipped session subtree owned by this workspace.
+                                    CastorExpandable {
+                                        expanded: wsWrap.wsExpanded
                                         Layout.fillWidth: true
-                                        leftIndent: sessWrap.isNonMainWt ? 34 : 26
-                                        iconName: vendor.icon
-                                        iconColor: vendor.color
-                                        statusKind: panel.sessionStatusKind(sessWrap.modelData)
-                                        label: sessWrap.modelData.title
-                                        meta: sessWrap.modelData.updatedAt || ""
-                                        active: agentBridge.activeSessionId === sessWrap.modelData.id
-                                        onClicked: {
-                                            agentBridge.selectSession(sessWrap.modelData.id)
-                                            panel.openSessionRequested(sessWrap.modelData.id, sessWrap.modelData.title)
-                                        }
-                                        onContextMenuRequested: function(mx, my) {
-                                            if (!panel.contextMenuHost) return
-                                            const sid = sessWrap.modelData.id
-                                            const title = sessWrap.modelData.title || sid
-                                            const pid = projGroup.modelData.id
-                                            const ppath = projGroup.modelData.path || agentBridge.workspacePath
-                                            panel.contextMenuHost.openContextMenu(sessRow, mx, my, [
-                                                { id: "sess_open", label: "打开会话", icon: "messageSquare", action: function() {
-                                                    agentBridge.selectSession(sid)
-                                                    panel.openSessionRequested(sid, title)
-                                                } },
-                                                { id: "sess_split_right", label: "在右侧分屏打开", icon: "splitV", action: function() {
-                                                    agentBridge.selectSession(sid)
-                                                    const tid = layoutStore.openTab("chat", title, "", sid, ppath)
-                                                    const gid = layoutStore.groupIdForTab(tid)
-                                                    if (gid) layoutStore.moveOrSplitTab(tid, gid, "right")
-                                                } },
-                                                { separator: true },
-                                                { id: "sess_copy_id", label: "复制会话 ID", icon: "copy", action: function() { agentBridge.copyToClipboard(sid) } },
-                                                { id: "sess_copy_title", label: "复制会话标题", icon: "doc", action: function() { agentBridge.copyToClipboard(title) } },
-                                                { separator: true },
-                                                { id: "sess_new_here", label: "在此项目新建会话", icon: "plus", action: function() { panel.requestNewSession(pid) } }
-                                            ])
+
+                                        ColumnLayout {
+                                            width: parent.width
+                                            spacing: 1
+
+                                            Repeater {
+                                                model: wsWrap.wsSessions
+                                                delegate: ColumnLayout {
+                                                    id: sessWrap
+                                                    required property var modelData
+                                                    readonly property string sid: modelData.id || ""
+                                                    readonly property string sessTitle: modelData.title || sid
+                                                    readonly property bool isRenaming: panel.renamingSessionId === sessWrap.sid
+
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+
+                                                    CastorTreeRow {
+                                                        id: sessRow
+                                                        visible: !sessWrap.isRenaming
+                                                        readonly property var vendor: Theme.vendorMeta(sessWrap.modelData.vendor)
+                                                        objectName: "sess_" + sessWrap.sid
+                                                        Layout.fillWidth: true
+                                                        leftIndent: 44
+                                                        iconName: vendor.icon
+                                                        iconColor: vendor.color
+                                                        statusKind: panel.sessionStatusKind(sessWrap.modelData)
+                                                        label: sessWrap.sessTitle
+                                                        meta: sessWrap.modelData.updatedAt || ""
+                                                        accessibleName: sessWrap.sessTitle
+                                                        active: agentBridge.activeSessionId === sessWrap.sid
+                                                        onClicked: {
+                                                            if (agentBridge.activeWorkspaceId !== wsWrap.wsId) {
+                                                                panel.activateWorkspace(wsWrap.wsId)
+                                                            }
+                                                            agentBridge.selectSession(sessWrap.sid)
+                                                            panel.openSessionRequested(sessWrap.sid, sessWrap.sessTitle)
+                                                        }
+                                                        onContextMenuRequested: function(mx, my) {
+                                                            if (!panel.contextMenuHost) return
+                                                            const sid = sessWrap.sid
+                                                            const title = sessWrap.sessTitle
+                                                            const ppath = wsWrap.wsPath.length > 0 ? wsWrap.wsPath : projGroup.projectPath
+                                                            const wss = projGroup.projectWorkspaces || []
+                                                            const menuItems = [
+                                                                { id: "sess_open", label: "打开会话", icon: "messageSquare", action: function() {
+                                                                    panel.activateWorkspace(wsWrap.wsId)
+                                                                    agentBridge.selectSession(sid)
+                                                                    panel.openSessionRequested(sid, title)
+                                                                } },
+                                                                { id: "sess_split_right", label: "在右侧分屏打开", icon: "splitV", action: function() {
+                                                                    panel.activateWorkspace(wsWrap.wsId)
+                                                                    layoutStore.splitOrMoveSessionTab(sid, title, ppath, "right")
+                                                                } },
+                                                                { id: "sess_rename", label: "重命名会话", icon: "doc", action: function() { panel.renamingSessionId = sid } }
+                                                            ]
+                                                            if (wss.length >= 2) {
+                                                                for (let i = 0; i < wss.length; ++i) {
+                                                                    const otherWs = wss[i]
+                                                                    if (!otherWs || !otherWs.id || otherWs.id === wsWrap.wsId) continue
+                                                                    menuItems.push({ id: "sess_move_" + otherWs.id, label: "移至 " + (otherWs.name || ""), icon: "layers", action: function() {
+                                                                        agentBridge.moveSessionToWorkspace(sid, otherWs.id)
+                                                                    } })
+                                                                }
+                                                            }
+                                                            menuItems.push({ separator: true })
+                                                            menuItems.push({ id: "sess_delete", label: "删除会话", icon: "close", danger: true, action: function() {
+                                                                layoutStore.closeSessionTabs(sid)
+                                                                agentBridge.deleteSession(sid)
+                                                            } })
+                                                            panel.contextMenuHost.openContextMenu(sessRow, mx, my, menuItems)
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        id: sessRenameBox
+                                                        visible: sessWrap.isRenaming
+                                                        Layout.fillWidth: true
+                                                        Layout.leftMargin: Math.round(44 * Theme.uiScale)
+                                                        Layout.rightMargin: Math.round(8 * Theme.uiScale)
+                                                        implicitHeight: Math.round(24 * Theme.uiScale)
+                                                        radius: Theme.radiusSm
+                                                        color: Theme.inputBg
+                                                        border.width: 1
+                                                        border.color: sessRenameInput.activeFocus ? Theme.borderStrong : Theme.border
+
+                                                        TextInput {
+                                                            id: sessRenameInput
+                                                            objectName: "sess_rename_input_" + sessWrap.sid
+                                                            Accessible.role: Accessible.EditableText
+                                                            Accessible.name: "Rename Session"
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: Math.round(6 * Theme.uiScale)
+                                                            anchors.rightMargin: Math.round(6 * Theme.uiScale)
+                                                            verticalAlignment: TextInput.AlignVCenter
+                                                            font.family: Theme.uiFont
+                                                            font.pixelSize: Theme.fontSm
+                                                            color: Theme.textPrimary
+                                                            selectionColor: Theme.accentSelection
+                                                            selectedTextColor: Theme.textPrimary
+                                                            clip: true
+                                                            property bool canceled: false
+                                                            text: sessWrap.sessTitle
+
+                                                            onVisibleChanged: {
+                                                                if (visible) {
+                                                                    canceled = false
+                                                                    sessRenameInput.text = sessWrap.sessTitle
+                                                                    sessRenameInput.selectAll()
+                                                                    sessRenameInput.forceActiveFocus()
+                                                                }
+                                                            }
+                                                            onActiveFocusChanged: {
+                                                                if (!activeFocus && sessWrap.isRenaming) {
+                                                                    if (canceled) panel.renamingSessionId = ""
+                                                                    else sessRenameInput.commitRename()
+                                                                }
+                                                            }
+                                                            onAccepted: sessRenameInput.commitRename()
+                                                            Keys.onEscapePressed: function(event) {
+                                                                event.accepted = true
+                                                                canceled = true
+                                                                panel.renamingSessionId = ""
+                                                            }
+
+                                                            function commitRename() {
+                                                                const trimmed = sessRenameInput.text.trim()
+                                                                if (trimmed.length > 0 && trimmed !== sessWrap.sessTitle) {
+                                                                    agentBridge.renameSession(sessWrap.sid, trimmed)
+                                                                }
+                                                                panel.renamingSessionId = ""
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

@@ -80,7 +80,9 @@ public:
                             const QString &name,
                             const QString &worktreePath = QString(),
                             const QString &branch = QString());
-    bool removeWorkspace(const QString &workspaceId);
+    bool removeWorkspace(const QString &workspaceId, bool deleteSessions = false);
+    bool renameWorkspace(const QString &workspaceId, const QString &newName);
+    bool updateWorkspaceSettings(const QString &workspaceId, const QString &newName, const QString &iconName);
 
     // Per-project session metadata helpers
     QVariantList projectWorktrees(const QString &projectId) const;
@@ -94,6 +96,9 @@ public:
                                   const QString &titleIfDefault = QString());
     void setSessionStatus(const QString &sessionId, const QString &status);
     void setSessionVendor(const QString &sessionId, const QString &vendorOrProvider);
+    bool renameSession(const QString &sessionId, const QString &newTitle);
+    bool moveSessionToWorkspace(const QString &sessionId, const QString &targetWorkspaceId);
+    bool deleteSession(const QString &sessionId);
 
     // Lightweight native Git inspection and commit for the active project
     void refreshGitStatus();
@@ -125,6 +130,13 @@ private:
     void refreshGitMetadata(QVariantMap &proj) const;
     void scheduleGitRefresh();
     void clearGitState();
+    QString preferredWorkspaceId(const QVariantMap &proj) const;
+    void adoptSessionWorkspaceOwnership(QVariantMap &proj) const;
+    bool applyWorkspaceMutation(const QString &workspaceId, const QString &newName,
+                                const QString &iconName, bool withIcon);
+    bool locateSession(const QString &sessionId, int *projIndex, QVariantList *sessions,
+                       int *sessIndex, QString *projectId = nullptr) const;
+    void writeBackProjectSessions(int projIndex, const QVariantList &sessions);
 
     QString m_dataDir;
     QString m_activeProjectId;

@@ -86,9 +86,7 @@ Window {
         const installed = Qt.fontFamilies()
         for (let i = 0; i < candidates.length; ++i) {
             const want = candidates[i].toLowerCase()
-            for (let j = 0; j < installed.length; ++j) {
-                if (installed[j].toLowerCase() === want) return installed[j]
-            }
+            for (let j = 0; j < installed.length; ++j) { if (installed[j].toLowerCase() === want) return installed[j] }
         }
         return fallback
     }
@@ -186,14 +184,10 @@ Window {
         else openWorkspaceDialog(targetGroupId)
     }
 
-    function confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName) {
-        const worktree = (wtName || "").trim()
-        const workDir = agentBridge.resolveProjectWorkDir(pid || "", worktree) || agentBridge.workspacePath
+    function confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle) {
         if (openMode === "terminal" || agentId === "terminal") {
-            const title = (wsTitle && wsTitle.length > 0)
-                          ? wsTitle
-                          : (worktree.length > 0 ? (worktree + " · pwsh") : "pwsh 7")
-            layoutStore.openTab("terminal", title, "", "", workDir, gid || "")
+            const title = (wsTitle && wsTitle.length > 0) ? wsTitle : "pwsh 7"
+            layoutStore.openTab("terminal", title, "", "", agentBridge.workspacePath, gid || "")
             return
         }
         if (agentBridge.projects.length === 0) {
@@ -201,18 +195,27 @@ Window {
             if (agentBridge.projects.length === 0) return
         }
         const chosenProvider = agentId || agentBridge.activeProvider || "codex"
-        const sid = agentBridge.startNewTask(pid || "", chosenProvider, worktree)
+        const sid = agentBridge.startNewTask(pid || "", chosenProvider)
         if (modelId && modelId.length > 0) {
             agentBridge.selectModelConfig(chosenProvider, modelId, modelLabel || "", effort || "")
         } else if (effort && effort.length > 0) {
             agentBridge.activeEffort = effort
         }
         if (sid && sid.length > 0) {
-            const tabTitle = (wsTitle && wsTitle.length > 0)
-                             ? wsTitle
-                             : (agentBridge.activeSessionTitle || chosenProvider || "chat")
-            layoutStore.openTab("chat", tabTitle, "", sid, workDir, gid || "")
+            const tabTitle = (wsTitle && wsTitle.length > 0) ? wsTitle : (agentBridge.activeSessionTitle || chosenProvider || "chat")
+            layoutStore.openTab("chat", tabTitle, "", sid, agentBridge.workspacePath, gid || "")
         }
+    }
+
+    // New workspaces activate and switch immediately, then optionally mount their initial tab.
+    function confirmCreateWorkspace(pid, wsName, gid, agentId, modelId, modelLabel, effort, openMode) {
+        const name = (wsName || "").trim()
+        if (!pid || pid.length === 0 || name.length === 0) return
+        const wsId = agentBridge.createWorkspace(pid, name)
+        if (!wsId || wsId.length === 0) return
+        agentBridge.setActiveWorkspace(wsId)
+        layoutStore.switchWorkspace(wsId)
+        if (openMode !== "blank") confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, name)
     }
 
     function collectDirtyTabs() {
@@ -290,7 +293,7 @@ Window {
         }
     }
 
-    function openOrFocusSession(sessionId, title) { const e = layoutStore.findOrFocusSessionTab(sessionId); if (!e || e.length === 0) layoutStore.openTab("chat", title, "", sessionId, agentBridge.workspacePath, layoutStore.activeGroupId) }
+    function openOrFocusSession(sessionId, title) { layoutStore.ensureSessionTab(sessionId, title, agentBridge.workspacePath, layoutStore.activeGroupId) }
     function openFileFromSidebar(title, filePath, preview) { layoutStore.openFileTab(filePath, title, layoutStore.activeGroupId, preview, agentBridge.workspacePath) }
     function openGitGraphTab() { layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId) }
     function beginPanelDrag(panelId, iconName, label, sceneX, sceneY) { panelDragId = panelId; panelDragIcon = iconName || "layers"; panelDragLabel = label || panelId; panelDragActive = true; updatePanelDrag(sceneX, sceneY) }
@@ -342,7 +345,7 @@ Window {
             if (!livePanes[tid]) {
                 let comp = chatPaneComp
                 let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat", contextMenuHost: mainWindow }
-                if (meta.kind === "terminal") { comp = termPaneComp; props = { paneId: tid, projectPath: meta.projectPath || "", zoomCategory: "terminal", contextMenuHost: mainWindow } }
+                if (meta.kind === "terminal") { comp = termPaneComp; props = { paneId: tid, projectPath: meta.projectPath || "", runtimeSessionId: meta.sessionId || "", zoomCategory: "terminal", contextMenuHost: mainWindow } }
                 else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) { comp = filePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow } }
                 else if (meta.kind === "git-graph") { comp = gitGraphPaneComp; props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, zoomCategory: "code", contextMenuHost: mainWindow } }
                 else if (meta.kind === "file") { comp = codePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow } }
@@ -367,7 +370,9 @@ Window {
             const ownerWs = livePaneWs[existingId] || curWs
             const dead = livePanes[existingId]
             if (ownerWs !== curWs && knownWs.indexOf(ownerWs) >= 0) {
-                if (dead) { dead.visible = false; if (dead.parent !== paneStage) { dead.parent = paneStage; dead.x = 0; dead.y = 0 } }
+                if (dead && dead.runtimeSessionId && dead.runtimeSessionId.length > 0 && typeof dead.detachForBackground === "function") {
+                    dead.detachForBackground(); delete livePanes[existingId]; delete livePaneWs[existingId]; dead.visible = false; dead.parent = paneStage; dead.destroy()
+                } else if (dead) { dead.visible = false; if (dead.parent !== paneStage) { dead.parent = paneStage; dead.x = 0; dead.y = 0 } }
             } else {
                 delete livePanes[existingId]; delete livePaneWs[existingId]
                 if (dead) { dead.visible = false; dead.parent = paneStage; dead.destroy() }
@@ -470,6 +475,14 @@ Window {
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Alt+B", "Ctrl+Shift+E"]; onActivated: layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+Z"]; onActivated: mainWindow.toggleZenMode() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+M"]; onActivated: layoutStore.toggleZoomGroup(layoutStore.activeGroupId) }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+T"]; onActivated: layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, layoutStore.activeGroupId) }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+Shift+D"]; onActivated: { if (layoutStore.activeGroupId.length > 0) layoutStore.splitGroupNewTab(layoutStore.activeGroupId, "horizontal", "terminal", agentBridge.workspacePath) } }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Alt+Shift+D"]; onActivated: { if (layoutStore.activeGroupId.length > 0) layoutStore.splitGroupNewTab(layoutStore.activeGroupId, "vertical", "terminal", agentBridge.workspacePath) } }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+W"]; onActivated: mainWindow.requestCloseTab(layoutStore.activeTabId) }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Alt+Shift+Left"]; onActivated: layoutStore.swapGroup(layoutStore.activeGroupId, "left") }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Alt+Shift+Right"]; onActivated: layoutStore.swapGroup(layoutStore.activeGroupId, "right") }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Alt+Shift+Up"]; onActivated: layoutStore.swapGroup(layoutStore.activeGroupId, "up") }
+    Shortcut { context: Qt.ApplicationShortcut; sequences: ["Alt+Shift+Down"]; onActivated: layoutStore.swapGroup(layoutStore.activeGroupId, "down") }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+=", "Ctrl++"]; onActivated: layoutStore.zoomIn() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+-"]; onActivated: layoutStore.zoomOut() }
     Shortcut { context: Qt.ApplicationShortcut; sequences: ["Ctrl+0"]; onActivated: mainWindow.resetAllZoom() }
@@ -493,23 +506,12 @@ Window {
         anchors.fill: parent
         focus: true
 
+        // Shortcuts live in the ApplicationShortcut entries below; Esc here clears the settings view.
         Keys.onPressed: function(ev) {
             if (ev.key === Qt.Key_Escape && mainWindow.settingsOpen && Theme.modalOpenCount === 0) {
                 mainWindow.settingsOpen = false
                 ev.accepted = true
-                return
             }
-            const ctrl = (ev.modifiers & Qt.ControlModifier) !== 0
-            const shift = (ev.modifiers & Qt.ShiftModifier) !== 0
-            const alt = (ev.modifiers & Qt.AltModifier) !== 0
-            if (ctrl && shift && !alt && ev.key === Qt.Key_Z) { mainWindow.toggleZenMode(); ev.accepted = true }
-            else if (ctrl && shift && !alt && ev.key === Qt.Key_M) { layoutStore.toggleZoomGroup(layoutStore.activeGroupId); ev.accepted = true }
-            else if (ctrl && !shift && !alt && ev.key === Qt.Key_B) { layoutStore.sidebarCollapsed = !layoutStore.sidebarCollapsed; ev.accepted = true }
-            else if (ctrl && ((alt && !shift && ev.key === Qt.Key_B) || (shift && !alt && ev.key === Qt.Key_E))) { layoutStore.rightSidebarOpen = !layoutStore.rightSidebarOpen; ev.accepted = true }
-            else if (ctrl && !shift && !alt && ev.key === Qt.Key_T) { mainWindow.requestCycleSkin(windowRoot.width * 0.5, windowRoot.height * 0.5); ev.accepted = true }
-            else if (ctrl && (ev.key === Qt.Key_Equal || ev.key === Qt.Key_Plus)) { layoutStore.zoomIn(); ev.accepted = true }
-            else if (ctrl && ev.key === Qt.Key_Minus) { layoutStore.zoomOut(); ev.accepted = true }
-            else if (ctrl && ev.key === Qt.Key_0) { mainWindow.resetAllZoom(); ev.accepted = true }
         }
 
         Item {
@@ -555,6 +557,9 @@ Window {
                     onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
                     onOpenSettingsRequested: mainWindow.settingsOpen = true
                     onWorkspaceSelected: function(wsId) { layoutStore.switchWorkspace(wsId) }
+                    onRequestWorkspaceSettings: function(proj, ws, count) { workspaceSettingsDialog.openForWorkspace(proj, ws, count) }
+                    onRequestDeleteWorkspace: function(proj, ws, count) { workspaceSettingsDialog.openDeleteConfirm(proj, ws, count) }
+                    onRequestCreateWorkspaceInProject: function(pid) { createWorkspaceDialog.openForWorkspace("", pid) }
                     onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
                     onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
                     onOpenGitGraphRequested: mainWindow.openGitGraphTab()
@@ -614,6 +619,9 @@ Window {
                     onRequestNewSession: function(projectId) { mainWindow.openProjectSessionDialog(projectId, "") }
                     onOpenSettingsRequested: mainWindow.settingsOpen = true
                     onWorkspaceSelected: function(wsId) { layoutStore.switchWorkspace(wsId) }
+                    onRequestWorkspaceSettings: function(proj, ws, count) { workspaceSettingsDialog.openForWorkspace(proj, ws, count) }
+                    onRequestDeleteWorkspace: function(proj, ws, count) { workspaceSettingsDialog.openDeleteConfirm(proj, ws, count) }
+                    onRequestCreateWorkspaceInProject: function(pid) { createWorkspaceDialog.openForWorkspace("", pid) }
                     onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
                     onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
                     onOpenGitGraphRequested: mainWindow.openGitGraphTab()
@@ -709,7 +717,7 @@ Window {
         NewTabPopover {
             id: newTabPopover
             onOpenTerminalRequested: function(gid) { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, gid || "") }
-            onOpenAgentRequested: function(provider, gid) { mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "", "", "chat", "", "") }
+            onOpenAgentRequested: function(provider, gid) { mainWindow.confirmWorkspaceLaunch("", gid || "", provider, "", "", "", "chat", "") }
             onOpenGitViewRequested: { layoutStore.focusPanel("git"); agentBridge.refreshGitStatus() }
             onOpenFilesViewRequested: layoutStore.focusPanel("files")
             onOpenWorkspaceDialogRequested: function(gid) { mainWindow.openWorkspaceDialog(gid || "") }
@@ -719,9 +727,16 @@ Window {
         CreateWorkspaceDialog {
             id: createWorkspaceDialog
             onOpenFolderRequested: mainWindow.openFolderAction()
-            onLaunchRequested: function(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName) {
-                mainWindow.confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle, wtName)
+            onCreateWorkspaceRequested: function(pid, wsName, gid, agentId, modelId, modelLabel, effort, openMode) {
+                mainWindow.confirmCreateWorkspace(pid, wsName, gid, agentId, modelId, modelLabel, effort, openMode)
             }
+            onLaunchRequested: function(pid, gid, agentId, modelId, modelLabel, effort, openMode, sessionTitle) {
+                mainWindow.confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, sessionTitle)
+            }
+        }
+
+        WorkspaceSettingsDialog {
+            id: workspaceSettingsDialog
         }
 
         UnsavedChangesDialog {

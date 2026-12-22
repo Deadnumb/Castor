@@ -7,9 +7,14 @@ Rectangle {
     property string paneId: "term_primary_0"
     property string projectPath: ""
     property string zoomCategory: "terminal"
+    property string runtimeSessionId: ""
     property var contextMenuHost: null
     signal titleUpdated(string newTitle)
     signal paneActivated()
+
+    function detachForBackground() {
+        term.detachSession()
+    }
 
     color: Theme.terminalSurfaceBg
 
@@ -34,6 +39,7 @@ Rectangle {
         defaultForeground: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
         surfaceColor: Theme.terminalSurfaceBg
         cursorColor: Theme.terminalDark ? Theme.termTextActive : Theme.textPrimary
+        runtimeSessionId: root.runtimeSessionId
         autoStart: true
 
         onActiveFocusChanged: if (activeFocus) root.paneActivated()

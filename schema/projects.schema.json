@@ -27,6 +27,7 @@
         "path": { "type": "string", "minLength": 1 },
         "worktree": { "type": "string" },
         "branch": { "type": "string" },
+        "iconName": { "type": "string" },
         "isDefault": { "type": "boolean" }
       },
       "additionalProperties": false
@@ -41,7 +42,8 @@
         "live": { "type": "boolean" },
         "updatedAt": { "type": "string" },
         "provider": { "enum": ["codex", "claude", "antigravity", "acp", "terminal"] },
-        "threadId": { "type": "string" }
+        "threadId": { "type": "string" },
+        "workspaceId": { "type": "string" }
       },
       "additionalProperties": false
     },

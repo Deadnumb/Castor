@@ -54,6 +54,13 @@ Rectangle {
             items.push({ separator: true })
             items.push({ id: "bar_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(groupId) } })
         }
+        if (layoutStore.groupCount > 1) {
+            items.push({ separator: true })
+            items.push({ id: "bar_swap_left", label: "向左互换窗格", icon: "back", shortcut: "Alt+Shift+←", action: function() { layoutStore.swapGroup(groupId, "left") } })
+            items.push({ id: "bar_swap_right", label: "向右互换窗格", icon: "chevronRight", shortcut: "Alt+Shift+→", action: function() { layoutStore.swapGroup(groupId, "right") } })
+            items.push({ id: "bar_swap_up", label: "向上互换窗格", icon: "arrowUp", shortcut: "Alt+Shift+↑", action: function() { layoutStore.swapGroup(groupId, "up") } })
+            items.push({ id: "bar_swap_down", label: "向下互换窗格", icon: "chevronDown", shortcut: "Alt+Shift+↓", action: function() { layoutStore.swapGroup(groupId, "down") } })
+        }
         dragHost.openContextMenu(anchorItem, mx, my, items)
     }
 
@@ -360,6 +367,13 @@ Rectangle {
                                                         if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
                                                             const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === gid
                                                             tabMenuItems.push({ id: "tab_zoom_group", label: zoomedHere ? "退出放大" : "放大窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(gid) } })
+                                                        }
+                                                        if (layoutStore.groupCount > 1) {
+                                                            tabMenuItems.push({ separator: true })
+                                                            tabMenuItems.push({ id: "tab_swap_left", label: "向左互换窗格", icon: "back", shortcut: "Alt+Shift+←", action: function() { layoutStore.swapGroup(gid, "left") } })
+                                                            tabMenuItems.push({ id: "tab_swap_right", label: "向右互换窗格", icon: "chevronRight", shortcut: "Alt+Shift+→", action: function() { layoutStore.swapGroup(gid, "right") } })
+                                                            tabMenuItems.push({ id: "tab_swap_up", label: "向上互换窗格", icon: "arrowUp", shortcut: "Alt+Shift+↑", action: function() { layoutStore.swapGroup(gid, "up") } })
+                                                            tabMenuItems.push({ id: "tab_swap_down", label: "向下互换窗格", icon: "chevronDown", shortcut: "Alt+Shift+↓", action: function() { layoutStore.swapGroup(gid, "down") } })
                                                         }
                                                         tabMenuItems.push({ separator: true })
                                                         tabMenuItems.push({ id: "tab_close_others", label: "关闭其他选项卡", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } })

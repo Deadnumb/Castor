@@ -24,46 +24,6 @@ using rpc_json::getString;
 using rpc_json::getUInt32;
 using rpc_json::getUInt64;
 
-std::string resolveCallerToken(const JsonValue &req,
-                               const JsonValue &params,
-                               const std::string &defaultToken,
-                               bool isRootToken)
-{
-    if (!isRootToken) {
-        return defaultToken;
-    }
-    const std::string overrideTok = getString(req, "token");
-    if (!overrideTok.empty()) {
-        return overrideTok;
-    }
-    const std::string paramTok = getString(params, "callerToken");
-    if (!paramTok.empty()) {
-        return paramTok;
-    }
-    return defaultToken;
-}
-
-JsonValue formatCustomRpcEnvelope(const JsonValue &id, JsonValue res)
-{
-    if (res.isObject() && res.size() == 1 && res.contains("error") && res["error"].isObject()) {
-        return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", std::move(res["error"])}});
-    }
-    return JsonValue::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(res)}});
-}
-
-JsonValue makeRpcErrorEnvelope(const JsonValue &id,
-                               const std::string &code,
-                               const std::string &message)
-{
-    return JsonValue::object({
-        {"id", id},
-        {"error", JsonValue::object({
-            {"code", code},
-            {"message", message},
-        })},
-    });
-}
-
 } // namespace
 
 struct IpcServer::PendingWrite {
@@ -532,6 +492,72 @@ asio::awaitable<void> IpcServer::handleConnection(std::shared_ptr<ConnectionStat
                     const JsonValue params = req.contains("params") && req["params"].isObject()
                                                       ? req["params"]
                                                       : JsonValue::object();
+
+                    // Attach/detach run inline because they bind the calling
+                    // connection's sink identity, which generic RPC dispatch lacks.
+                    if (method == "terminal.attach" || method == "terminal.detach") {
+                        if (!state->isRootToken) {
+                            const JsonValue err = makeRpcErrorEnvelope(
+                                id, "ERR_UNAUTHORIZED",
+                                "Scoped child tokens cannot attach terminal streams");
+                            enqueueFrame(state, castor::protocol::encodeJsonFrame(
+                                                castor::protocol::FrameType::RpcResponse, err.dump()));
+                            break;
+                        }
+
+                        if (method == "terminal.detach") {
+                            const BuiltinRpcResult termRes =
+                                detachTerminalConnection(state->id, m_sessions, params);
+                            const JsonValue envelope = termRes.ok()
+                                ? JsonValue::object({{"id", id}, {"result", termRes.result}})
+                                : makeRpcErrorEnvelope(id, termRes.errorCode, termRes.errorMessage);
+                            enqueueFrame(state, castor::protocol::encodeJsonFrame(
+                                                castor::protocol::FrameType::RpcResponse, envelope.dump()));
+                            break;
+                        }
+
+                        // terminal.attach: a single posted task sends the RPC reply
+                        // before the sink binds, so rolling replay frames always
+                        // follow the response on the wire and never land inside the
+                        // rpcCall exchange where generic clients discard them.
+                        std::uint32_t attachStreamId = 0;
+                        const BuiltinRpcResult termRes =
+                            attachTerminalInfo(m_sessions, params, attachStreamId);
+                        if (!termRes.ok()) {
+                            const JsonValue err = makeRpcErrorEnvelope(
+                                id, termRes.errorCode, termRes.errorMessage);
+                            enqueueFrame(state, castor::protocol::encodeJsonFrame(
+                                                castor::protocol::FrameType::RpcResponse, err.dump()));
+                            break;
+                        }
+                        const JsonValue envelope = JsonValue::object(
+                            {{"id", id}, {"result", termRes.result}});
+                        auto replyWire = castor::protocol::encodeJsonFrame(
+                            castor::protocol::FrameType::RpcResponse, envelope.dump());
+                        asio::post(m_scheduler.ioContext(),
+                                   [this, state, weakState = std::weak_ptr(state), attachStreamId,
+                                    replyWire = std::move(replyWire)]() mutable {
+                                       if (state->closed.load(std::memory_order_acquire)) return;
+                                       if (!state->writeChannel.try_send(
+                                               asio::error_code{},
+                                               PendingWrite{std::move(replyWire), false, false})) {
+                                           closeConnection(state);
+                                           return;
+                                       }
+                                       m_sessions.registerTerminalSink(
+                                           attachStreamId,
+                                           state->id,
+                                           makeIpcTerminalSinkCallback(
+                                               [this, weakState](std::vector<std::uint8_t> wire) {
+                                                   if (auto s = weakState.lock()) {
+                                                       enqueueFrame(s, std::move(wire));
+                                                   }
+                                               }),
+                                           SessionRegistry::kDefaultTerminalCreditBytes);
+                                   });
+                        break;
+                    }
+
                     AsyncRpcHandler asyncHandler;
                     if (!method.empty()) {
                         std::lock_guard<std::mutex> lock(m_mutex);

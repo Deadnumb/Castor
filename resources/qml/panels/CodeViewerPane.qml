@@ -38,7 +38,7 @@ Rectangle {
 
     PointHandler {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onActiveChanged: if (active) viewer.paneActivated()
+        onActiveChanged: if (active) { viewer.paneActivated(); viewer.forceActiveFocus() }
     }
 
     function formatSize(bytes) {

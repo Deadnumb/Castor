@@ -44,6 +44,7 @@
         <file>qml/panels/NewTabPopover.qml</file>
         <file>qml/panels/AgentModelMatrix.qml</file>
         <file>qml/panels/CreateWorkspaceDialog.qml</file>
+        <file>qml/panels/WorkspaceSettingsDialog.qml</file>
         <file>qml/panels/ModelPickerPopover.qml</file>
         <file>qml/panels/UnsavedChangesDialog.qml</file>
         <file>qml/panels/ActivityPanelStrip.qml</file>

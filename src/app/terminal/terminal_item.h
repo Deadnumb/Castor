@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/pty/pty_process.h"
+#include "runtime_terminal_transport.h"
 #include "terminal_buffer.h"
 
 #include <QColor>
@@ -44,6 +45,8 @@ class TerminalItem : public QQuickItem {
     Q_PROPERTY(QColor surfaceColor READ surfaceColor WRITE setSurfaceColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor cursorColor READ cursorColor WRITE setCursorColor NOTIFY colorsChanged)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollOffsetChanged)
+    Q_PROPERTY(QString runtimeSessionId READ runtimeSessionId WRITE setRuntimeSessionId NOTIFY runtimeSessionIdChanged)
+    Q_PROPERTY(bool useRuntimeBackend READ useRuntimeBackend WRITE setUseRuntimeBackend NOTIFY useRuntimeBackendChanged)
 
 public:
     explicit TerminalItem(QQuickItem *parent = nullptr);
@@ -89,6 +92,15 @@ public:
 
     int scrollOffset() const;
 
+    QString runtimeSessionId() const { return m_runtimeSessionId; }
+    void setRuntimeSessionId(const QString &id);
+    bool useRuntimeBackend() const { return m_useRuntimeBackend; }
+    void setUseRuntimeBackend(bool on);
+
+    // Unbinds the pane from castor-runtime without killing the remote shell,
+    // letting the alive pool keep accumulating output while unmounted.
+    Q_INVOKABLE void detachSession();
+
     Q_INVOKABLE void startShell(const QString &workingDir = QString(), const QString &command = QString());
     Q_INVOKABLE void stopShell();
     Q_INVOKABLE void sendText(const QString &text);
@@ -112,6 +124,8 @@ signals:
     void autoStartChanged();
     void colorsChanged();
     void scrollOffsetChanged();
+    void runtimeSessionIdChanged();
+    void useRuntimeBackendChanged();
     void processExited(int exitCode);
     void contextMenuRequested(qreal mouseX, qreal mouseY, bool hasSelection);
 
@@ -140,6 +154,29 @@ private slots:
     void runDeferredAutoStart();
 
 private:
+    // Runtime-backend glue is defined in runtime_terminal_transport.cpp to keep
+    // this translation unit inside its line budget.
+    void ensureRuntimeTransport();
+    bool startRuntimeShell(int ptyCols, int ptyRows);
+    void startLocalShell(int ptyCols, int ptyRows);
+    bool stopRuntimeSession();
+    void runtimeAttachSucceeded(const QString &runtimeId, int streamId, int cols, int rows);
+    void runtimeAttachFailed(const QString &reason);
+
+    bool runtimeActive() const { return m_transport && m_runtimeAttached; }
+    bool writeRuntimeInput(const QByteArray &bytes)
+    {
+        if (!runtimeActive()) return false;
+        m_transport->writeInput(bytes);
+        return true;
+    }
+    bool resizeRuntime(int cols, int rows)
+    {
+        if (!runtimeActive()) return false;
+        m_transport->resize(cols, rows);
+        return true;
+    }
+
     void recomputeEffectiveFontSize();
     void recomputeCellMetrics();
     void applyFontMetricsChange();
@@ -155,6 +192,13 @@ private:
 
     std::unique_ptr<TerminalBuffer> m_buffer;
     std::unique_ptr<PtyProcess> m_pty;
+    std::unique_ptr<RuntimeTerminalTransport> m_transport;
+
+    // Headless alive-pool linkage; empty means the local ConPTY path is used.
+    QString m_runtimeSessionId;
+    bool m_useRuntimeBackend = false;
+    bool m_runtimeAttached = false;
+    bool m_runtimeBackendDown = false;
 
     QString m_title = QStringLiteral("pwsh");
     QString m_workingDir;

@@ -181,6 +181,8 @@ target("castor_core")
         "src/platform/pty/win_conpty_raw.cpp",
         "src/runtime/scheduler.cpp",
         "src/runtime/session_registry.cpp",
+        "src/runtime/session_terminal_stream.cpp",
+        "src/runtime/agent_session_pool.cpp",
         "src/runtime/builtin_rpc.cpp",
         "src/runtime/ipc_server.cpp",
         "src/runtime/drivers/codex_driver.cpp",
@@ -311,6 +313,7 @@ target("castor")
     add_files("src/app/terminal/terminal_profile.h", "src/app/terminal/terminal_profile.cpp")
     add_files("src/app/terminal/terminal_sg_node.h", "src/app/terminal/terminal_sg_node.cpp")
     add_files("src/app/terminal/terminal_item.h", "src/app/terminal/terminal_item.cpp")
+    add_files("src/app/terminal/runtime_terminal_transport.h", "src/app/terminal/runtime_terminal_transport.cpp")
     add_files("src/app/viewer/code_document_model.h", "src/app/viewer/code_document_model.cpp")
     add_files("src/core/text/syntax_html.h", "src/core/text/syntax_html.cpp")
     add_files("src/core/text/markdown_helpers.h", "src/core/text/markdown_helpers.cpp")

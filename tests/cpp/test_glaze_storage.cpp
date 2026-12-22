@@ -69,6 +69,72 @@ bool schemaKeysMatch(const std::string &glazeSchemaText,
     return true;
 }
 
+// Resolves an inline schema node, following optional $ref or nullable anyOf wrappers.
+const JsonValue *resolveSchemaNode(const JsonValue &root, const JsonValue *node)
+{
+    for (int depth = 0; depth < 6 && node && node->isObject(); ++depth) {
+        if (const auto *ref = node->find("$ref"); ref && ref->isString()) {
+            const std::string_view sv = ref->stringView();
+            constexpr std::string_view kPrefix = "#/$defs/";
+            if (sv.size() > kPrefix.size() && sv.substr(0, kPrefix.size()) == kPrefix) {
+                node = root["$defs"].find(sv.substr(kPrefix.size()));
+                continue;
+            }
+        }
+        if (const auto *anyOf = node->find("anyOf"); anyOf && anyOf->isArray()) {
+            const JsonValue *nonNull = nullptr;
+            for (const auto &branch : anyOf->asArray()) {
+                if (branch.getString("type") != "null") {
+                    nonNull = &branch;
+                    break;
+                }
+            }
+            if (nonNull && nonNull != node) {
+                node = nonNull;
+                continue;
+            }
+        }
+        break;
+    }
+    return node;
+}
+
+// Compares one canonical $defs entry's properties against the corresponding Glaze schema node.
+bool schemaSubObjectKeysMatch(const JsonValue &glzRoot,
+                              const JsonValue *glzNode,
+                              const std::filesystem::path &schemaPath,
+                              const char *label,
+                              const char *canonicalDef)
+{
+    if (!std::filesystem::exists(schemaPath)) {
+        std::fprintf(stderr, "FAIL %s: missing schema file %s\n", label, schemaPath.string().c_str());
+        return false;
+    }
+    std::ifstream in(schemaPath, std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const auto canonical = parseValue(ss.str());
+    const auto &canonProps = canonical["$defs"][canonicalDef]["properties"];
+    const JsonValue *resolved = resolveSchemaNode(glzRoot, glzNode);
+    const JsonValue *glzProps = resolved ? resolved->find("properties") : nullptr;
+    if (!canonProps.isObject() || !glzProps || !glzProps->isObject()) {
+        std::fprintf(stderr, "FAIL %s: missing schema properties for %s\n", label, canonicalDef);
+        return false;
+    }
+    if (canonProps.size() != glzProps->size()) {
+        std::fprintf(stderr, "FAIL %s: $defs %s property count mismatch (canonical=%zu glaze=%zu)\n",
+                     label, canonicalDef, canonProps.size(), glzProps->size());
+        return false;
+    }
+    for (const auto &[key, value] : canonProps.asObject()) {
+        if (!glzProps->contains(key)) {
+            std::fprintf(stderr, "FAIL %s: Glaze %s missing property '%s'\n", label, canonicalDef, key.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
 std::filesystem::path findRepoSchemaDir()
 {
     std::filesystem::path cur = std::filesystem::current_path();
@@ -103,7 +169,12 @@ int testStorageCodecs()
     s1.title = "Glaze codec";
     s1.provider = "codex";
     s1.threadId = "thr_123";
+    s1.workspaceId = "ws-proj_01-main";
     proj.sessions.push_back(s1);
+    castor::json::ProjectSessionDoc s2;
+    s2.id = "sess_02";
+    s2.title = "No workspace yet";
+    proj.sessions.push_back(s2);
     reg.projects.push_back(proj);
 
     const std::string projJson = castor::json::encodeProjectsJson(reg, true);
@@ -114,6 +185,8 @@ int testStorageCodecs()
     GLZ_CHECK(!projParsed["projects"][0].contains("iconName"));
     GLZ_CHECK(!projParsed["projects"][0]["sessions"][0].contains("live"));
     GLZ_CHECK(!projParsed["projects"][0]["sessions"][0].contains("worktree"));
+    GLZ_CHECK(projParsed["projects"][0]["sessions"][0]["workspaceId"] == "ws-proj_01-main");
+    GLZ_CHECK(!projParsed["projects"][0]["sessions"][1].contains("workspaceId"));
 
     castor::json::ProjectRegistryDoc regBack;
     GLZ_CHECK(castor::json::decodeProjectsJson(projJson, regBack).ok);
@@ -121,8 +194,10 @@ int testStorageCodecs()
     GLZ_CHECK(regBack.activeProjectId == "proj_01");
     GLZ_CHECK(regBack.nextSessionNum == 3);
     GLZ_CHECK(regBack.projects.size() == 1);
-    GLZ_CHECK(regBack.projects[0].sessions.size() == 1);
+    GLZ_CHECK(regBack.projects[0].sessions.size() == 2);
     GLZ_CHECK(regBack.projects[0].sessions[0].threadId == "thr_123");
+    GLZ_CHECK(regBack.projects[0].sessions[0].workspaceId.value_or("") == "ws-proj_01-main");
+    GLZ_CHECK(!regBack.projects[0].sessions[1].workspaceId.has_value());
     GLZ_CHECK(!regBack.projects[0].icon.has_value());
 
     // 2. workspace-layout.json recursive nested split tree round-trip.
@@ -237,16 +312,21 @@ int testStorageCodecs()
     migReg.version = 2;
     migReg.activeWorkspaceId = "ws-proj_v1-main";
     migReg.projects[0].workspaces = std::vector<castor::json::ProjectWorkspaceDoc>{
-        {"ws-proj_v1-main", "Main", "/repo/legacy", std::string(""), std::string("main"), true},
-        {"ws-proj_v1-feat", "feat", "/repo/legacy-feat", std::string("feat"), std::string("feat"), false},
+        {"ws-proj_v1-main", "Main", "/repo/legacy", std::string(""), std::string("main"), true, std::string("layers")},
+        {"ws-proj_v1-feat", "feat", "/repo/legacy-feat", std::string("feat"), std::string("feat"), false, std::string("rocket")},
     };
     const std::string migJson = castor::json::encodeProjectsJson(migReg, true);
+    const auto migParsed = parseValue(migJson);
+    GLZ_CHECK(migParsed["projects"][0]["workspaces"][0]["iconName"] == "layers");
+    GLZ_CHECK(migParsed["projects"][0]["workspaces"][1]["iconName"] == "rocket");
     castor::json::ProjectRegistryDoc migBack;
     GLZ_CHECK(castor::json::decodeProjectsJson(migJson, migBack).ok);
     GLZ_CHECK(migBack.version == 2);
     GLZ_CHECK(migBack.activeWorkspaceId == "ws-proj_v1-main");
     GLZ_CHECK(migBack.projects[0].workspaces.has_value() && migBack.projects[0].workspaces->size() == 2);
     GLZ_CHECK((*migBack.projects[0].workspaces)[0].isDefault);
+    GLZ_CHECK((*migBack.projects[0].workspaces)[0].iconName.value_or("") == "layers");
+    GLZ_CHECK((*migBack.projects[0].workspaces)[1].iconName.value_or("") == "rocket");
     GLZ_CHECK(!(*migBack.projects[0].workspaces)[1].isDefault);
 
     // 6. workspace-layout.json multi-workspace isolation, zoomedGroupId, and isPreview round-trip.
@@ -286,8 +366,19 @@ int testStorageCodecs()
 
     // 7. Verify glz::write_json_schema<T>() property parity against schema/*.schema.json.
     const auto schemaDir = findRepoSchemaDir();
-    GLZ_CHECK(schemaKeysMatch(castor::json::writeProjectsJsonSchema(false),
-                              schemaDir / "projects.schema.json", "projects"));
+    const auto projectsGlzSchema = castor::json::writeProjectsJsonSchema(false);
+    const auto projectsGlzDoc = parseValue(projectsGlzSchema);
+    const JsonValue *projectNode = resolveSchemaNode(projectsGlzDoc, projectsGlzDoc["properties"]["projects"].find("items"));
+    const JsonValue *wsPropNode = projectNode ? resolveSchemaNode(projectsGlzDoc, (*projectNode)["properties"].find("workspaces")) : nullptr;
+    const JsonValue *workspaceNode = wsPropNode ? resolveSchemaNode(projectsGlzDoc, wsPropNode->find("items")) : nullptr;
+    const JsonValue *sessionNode = projectNode ? resolveSchemaNode(projectsGlzDoc, (*projectNode)["properties"]["sessions"].find("items")) : nullptr;
+    GLZ_CHECK(schemaKeysMatch(projectsGlzSchema, schemaDir / "projects.schema.json", "projects"));
+    GLZ_CHECK(schemaSubObjectKeysMatch(projectsGlzDoc, workspaceNode, schemaDir / "projects.schema.json",
+                                       "projects", "workspaceEntry"));
+    GLZ_CHECK(schemaSubObjectKeysMatch(projectsGlzDoc, sessionNode, schemaDir / "projects.schema.json",
+                                       "projects", "sessionSummary"));
+    GLZ_CHECK(schemaSubObjectKeysMatch(projectsGlzDoc, projectNode, schemaDir / "projects.schema.json",
+                                       "projects", "projectEntry"));
     GLZ_CHECK(schemaKeysMatch(castor::json::writeWorkspaceLayoutJsonSchema(false),
                               schemaDir / "workspace-layout.schema.json", "workspace-layout"));
     GLZ_CHECK(schemaKeysMatch(castor::json::writeSessionEventJsonSchema(false),

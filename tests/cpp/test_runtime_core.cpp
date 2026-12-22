@@ -1,6 +1,8 @@
 #include "runtime/ipc_server.h"
 #include "runtime/scheduler.h"
 #include "runtime/session_registry.h"
+#include "runtime/agent_session_pool.h"
+#include "runtime/builtin_rpc.h"
 #include "core/git/libgit2_service.h"
 #include "core/json/json_value.h"
 #include "core/protocol/protocol_v2.h"
@@ -578,6 +580,386 @@ bool testIpcServerLivePipe()
     return true;
 }
 
+// Proves the headless alive-pool contract: a terminal stream survives UI
+// detach, keeps accumulating into the rolling replay buffer while detached,
+// and replays that window to a second client on re-attach.
+bool testTerminalAttachDetachReplayAcrossClients()
+{
+#ifdef _WIN32
+    castor::runtime::Scheduler sched(4);
+    castor::core::Libgit2Service git;
+    castor::runtime::SessionRegistry sessions;
+
+    const std::string token = castor::protocol::generateCapabilityToken();
+    const std::string pipeName = R"(\\.\pipe\castor-replay-test-)" +
+                                 std::to_string(GetCurrentProcessId()) + "-" +
+                                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+
+    castor::runtime::IpcServerConfig cfg;
+    cfg.endpoint = pipeName;
+    cfg.token = token;
+    cfg.instanceName = "replay-test";
+
+    castor::runtime::IpcServer server(sched, sessions, git, cfg);
+    server.setStopHandler([&]() {
+        server.stop();
+        sched.stop();
+    });
+
+    castor::runtime::AgentSessionPool agentPool(sessions);
+    castor::runtime::registerAgentSessionRpc(server, agentPool, sched, sessions);
+
+    std::string startErr;
+    RT_CHECK(server.start(startErr));
+
+    std::atomic<bool> ok{false};
+    std::thread clientThread([&]() {
+        auto run = [&]() -> bool {
+            castor::ipc::PipeEndpointConfig aCfg;
+            aCfg.pipePath = pipeName;
+            aCfg.token = token;
+            castor::ipc::WinPipeClient clientA(aCfg);
+            std::string err;
+            bool timedOut = false;
+            RT_CHECK(clientA.connect(err));
+            RT_CHECK(clientA.hello("replay-a", err));
+
+            const auto createRes = clientA.rpcCall(
+                "terminal.create",
+                JsonValue::object({
+                    {"title", "PoolTerm"},
+                    {"cols", 100},
+                    {"rows", 30},
+                    {"spawnPty", false},
+                }),
+                5000);
+            RT_CHECK(createRes.ok);
+            const std::string sessionId = createRes.result.getString("id");
+            const auto streamId = static_cast<std::uint32_t>(createRes.result.getUInt64("streamId", 0));
+            RT_CHECK(!sessionId.empty() && streamId > 0);
+
+            const auto attachRes = clientA.rpcCall(
+                "terminal.attach", JsonValue::object({{"sessionId", sessionId}}), 5000);
+            RT_CHECK(attachRes.ok);
+            RT_CHECK(attachRes.result.getString("sessionId") == sessionId);
+            RT_CHECK(static_cast<std::uint32_t>(attachRes.result.getUInt64("streamId", 0)) == streamId);
+            RT_CHECK(attachRes.result.getInt("cols", 0) == 100);
+
+            const std::string live1 = "LIVE-ONE|";
+            sessions.pushTerminalOutput(streamId, reinterpret_cast<const std::uint8_t *>(live1.data()), live1.size());
+            const auto f1 = clientA.recvFrame(5000, timedOut, err);
+            RT_CHECK(f1.has_value() && f1->type == castor::protocol::FrameType::TerminalOutput);
+            RT_CHECK(f1->streamId == streamId && f1->payloadAsString() == live1);
+
+            // Detach must unbind the pane without stopping the stream.
+            const auto detachRes = clientA.rpcCall(
+                "terminal.detach", JsonValue::object({{"sessionId", sessionId}}), 5000);
+            RT_CHECK(detachRes.ok && detachRes.result.getBool("ok", false));
+
+            // Output emitted while detached accumulates only in the replay buffer.
+            const std::string background = "BACKGROUND-DETACHED-REPLAY|";
+            sessions.pushTerminalOutput(streamId, reinterpret_cast<const std::uint8_t *>(background.data()), background.size());
+            const auto stray = clientA.recvFrame(300, timedOut, err);
+            RT_CHECK(!stray.has_value() && timedOut);
+
+            const auto snapshot = sessions.terminalReplaySnapshot(streamId);
+            const std::string snapStr(reinterpret_cast<const char *>(snapshot.data()), snapshot.size());
+            RT_CHECK(snapStr.find("LIVE-ONE|") != std::string::npos);
+            RT_CHECK(snapStr.find("BACKGROUND-DETACHED-REPLAY|") != std::string::npos);
+
+            // A second client re-attaches and receives the replayed window
+            // followed by live output, in order, with the stream still alive.
+            castor::ipc::PipeEndpointConfig bCfg;
+            bCfg.pipePath = pipeName;
+            bCfg.token = token;
+            castor::ipc::WinPipeClient clientB(bCfg);
+            RT_CHECK(clientB.connect(err));
+            RT_CHECK(clientB.hello("replay-b", err));
+
+            const auto attachB = clientB.rpcCall(
+                "terminal.attach", JsonValue::object({{"sessionId", sessionId}}), 5000);
+            RT_CHECK(attachB.ok && attachB.result.getString("sessionId") == sessionId);
+
+            const std::string live2 = "REATTACH-LIVE|";
+            sessions.pushTerminalOutput(streamId, reinterpret_cast<const std::uint8_t *>(live2.data()), live2.size());
+            std::string received;
+            const auto recvDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < recvDeadline &&
+                   (received.find("BACKGROUND-DETACHED-REPLAY|") == std::string::npos ||
+                    received.find("REATTACH-LIVE|") == std::string::npos)) {
+                const auto frame = clientB.recvFrame(1000, timedOut, err);
+                if (frame.has_value() && frame->type == castor::protocol::FrameType::TerminalOutput) {
+                    received += frame->payloadAsString();
+                }
+            }
+            RT_CHECK(received.find("LIVE-ONE|") != std::string::npos);
+            RT_CHECK(received.find("BACKGROUND-DETACHED-REPLAY|") != std::string::npos);
+            RT_CHECK(received.find("REATTACH-LIVE|") != std::string::npos);
+            RT_CHECK(received.find("BACKGROUND-DETACHED-REPLAY|") < received.find("REATTACH-LIVE|"));
+
+            const auto getRes = clientB.rpcCall(
+                "session.get", JsonValue::object({{"sessionId", sessionId}}), 5000);
+            RT_CHECK(getRes.ok && getRes.result.getString("id") == sessionId);
+            RT_CHECK(getRes.result.getString("status") == "idle");
+
+            const auto listRes = clientB.rpcCall("terminal.list", JsonValue::object(), 5000);
+            RT_CHECK(listRes.ok);
+            bool foundListed = false;
+            const JsonValue listed = listRes.result["sessions"];
+            for (const auto &item : listed.asArray()) {
+                if (item.getString("id") == sessionId) foundListed = true;
+            }
+            RT_CHECK(foundListed);
+
+            // Agent-driver RPC surface: invalid providers are rejected headlessly
+            // and history replay works for any registered session.
+            const auto badPrompt = clientB.rpcCall(
+                "session.prompt",
+                JsonValue::object({
+                    {"sessionId", "pool-rpc"},
+                    {"prompt", "x"},
+                    {"provider", "gemini"},
+                }),
+                5000);
+            RT_CHECK(!badPrompt.ok && badPrompt.errorCodeStr == "ERR_AGENT_PROMPT");
+
+            const auto histRes = clientB.rpcCall(
+                "session.history",
+                JsonValue::object({{"sessionId", sessionId}, {"afterSeq", 0}}),
+                5000);
+            RT_CHECK(histRes.ok && histRes.result.getString("sessionId") == sessionId);
+            RT_CHECK(histRes.result["events"].size() == 0);
+
+            // A real ConPTY keeps running across the same detach/attach cycle.
+            const auto ptyRes = clientB.rpcCall(
+                "terminal.create",
+                JsonValue::object({
+                    {"title", "LivePty"},
+                    {"cols", 100},
+                    {"rows", 30},
+                    {"command", "cmd.exe /c ping -n 4 127.0.0.1 >nul"},
+                    {"spawnPty", true},
+                }),
+                8000);
+            RT_CHECK(ptyRes.ok);
+            const std::string ptyId = ptyRes.result.getString("id");
+            const auto ptyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+            bool ptyRunning = false;
+            while (std::chrono::steady_clock::now() < ptyDeadline) {
+                const auto probe = clientB.rpcCall(
+                    "session.get", JsonValue::object({{"sessionId", ptyId}}), 5000);
+                if (probe.ok && probe.result.getString("status") == "running") {
+                    ptyRunning = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            RT_CHECK(ptyRunning);
+
+            const auto ptyAttach = clientB.rpcCall(
+                "terminal.attach", JsonValue::object({{"sessionId", ptyId}}), 5000);
+            RT_CHECK(ptyAttach.ok);
+            const auto ptyGet = clientB.rpcCall(
+                "session.get", JsonValue::object({{"sessionId", ptyId}}), 5000);
+            RT_CHECK(ptyGet.ok && ptyGet.result.getString("status") == "running");
+
+            while (true) {
+                const auto drain = clientB.recvFrame(250, timedOut, err);
+                if (!drain.has_value()) break;
+            }
+
+            const auto stopRes = clientB.rpcCall("runtime.stop", JsonValue::object(), 5000);
+            RT_CHECK(stopRes.ok);
+            return true;
+        };
+        ok.store(run(), std::memory_order_release);
+        if (!ok.load(std::memory_order_acquire)) {
+            server.stop();
+            sched.stop();
+        }
+    });
+
+    sched.run();
+    clientThread.join();
+    RT_CHECK(ok.load(std::memory_order_acquire));
+#endif
+    return true;
+}
+
+// Proves two independent headless agent sessions stream concurrently into the
+// registry without external binaries, and missed events replay cleanly.
+bool testAgentSessionPoolHeadlessConcurrency()
+{
+    castor::runtime::SessionRegistry reg;
+    std::vector<JsonValue> codexSent;
+    std::vector<JsonValue> claudeSent;
+    std::shared_ptr<CodexDriver> codexDriver;
+    std::shared_ptr<ClaudeDriver> claudeDriver;
+
+    auto makeCollector = [](std::vector<JsonValue> &sink) {
+        return [&sink](std::string_view line) {
+            auto parsed = castor::json::parseJson(line);
+            if (parsed.ok && parsed.value.isObject()) sink.push_back(std::move(parsed.value));
+            return true;
+        };
+    };
+
+    castor::runtime::AgentDriverFactory factory;
+    factory.makeCodex = [&]() {
+        codexDriver = std::make_shared<CodexDriver>(makeCollector(codexSent));
+        return codexDriver;
+    };
+    factory.makeClaude = [&]() {
+        claudeDriver = std::make_shared<ClaudeDriver>(makeCollector(claudeSent));
+        return claudeDriver;
+    };
+
+    castor::runtime::AgentSessionPool pool(reg, factory);
+    std::string err;
+
+    RT_CHECK(pool.startPrompt("pool-codex",
+                              castor::runtime::PromptRequest{
+                                  .prompt = "hi codex", .provider = "codex", .cwd = ".",
+                              },
+                              err));
+    RT_CHECK(err.empty());
+    RT_CHECK(pool.startPrompt("pool-claude",
+                              castor::runtime::PromptRequest{
+                                  .prompt = "hi claude", .provider = "claude", .cwd = ".",
+                              },
+                              err));
+    RT_CHECK(pool.activeDriverCount() == 2);
+    RT_CHECK(reg.getSession("pool-codex").has_value());
+    RT_CHECK(reg.getSession("pool-claude").has_value());
+
+    RT_CHECK(!pool.startPrompt("pool-x",
+                               castor::runtime::PromptRequest{
+                                   .prompt = "p", .provider = "gemini", .cwd = ".",
+                               },
+                               err));
+    RT_CHECK(!err.empty());
+
+    // Drive the codex session: handshake, thread open, live turn with interrupt.
+    RT_CHECK(codexSent.size() == 1 && codexSent[0]["method"] == "initialize");
+    const int codexInitId = codexSent[0]["id"].asInt();
+    codexDriver->feedOutputForTesting(
+        JsonValue::object({{"id", codexInitId}, {"result", JsonValue::object()}}).dump() + "\n");
+    RT_CHECK(codexSent.size() == 3 && codexSent[2]["method"] == "thread/start");
+    const int codexThreadId = codexSent[2]["id"].asInt();
+    codexDriver->feedOutputForTesting(
+        JsonValue::object({
+            {"id", codexThreadId},
+            {"result", JsonValue::object({{"thread", JsonValue::object({{"id", "thr-pool-1"}})}})},
+        }).dump() + "\n");
+    RT_CHECK(codexSent.size() == 4 && codexSent[3]["method"] == "turn/start");
+    const int codexTurnId = codexSent[3]["id"].asInt();
+
+    std::string codexStream;
+    codexStream += JsonValue::object({{"id", codexTurnId}, {"result", JsonValue::object({{"turn", JsonValue::object({{"id", "pool-turn"}})}})}}).dump() + "\n";
+    codexStream += JsonValue::object({{"method", "turn/started"}, {"params", JsonValue::object({{"turn", JsonValue::object({{"id", "pool-turn"}})}})}}).dump() + "\n";
+    codexStream += JsonValue::object({{"method", "item/agentMessage/delta"}, {"params", JsonValue::object({{"turnId", "pool-turn"}, {"delta", "Pool "}})}}).dump() + "\n";
+    codexStream += JsonValue::object({{"method", "item/agentMessage/delta"}, {"params", JsonValue::object({{"turnId", "pool-turn"}, {"delta", "Codex!"}})}}).dump() + "\n";
+    codexStream += JsonValue::object({{"method", "turn/completed"}, {"params", JsonValue::object({{"turn", JsonValue::object({{"id", "pool-turn"}, {"status", "completed"}})}})}}).dump() + "\n";
+    codexDriver->feedOutputForTesting(codexStream);
+
+    // Drive the claude session concurrently: init, deltas, success result.
+    RT_CHECK(!claudeSent.empty() && claudeSent[0]["type"] == "user");
+    std::string claudeNdjson;
+    claudeNdjson += JsonValue::object({
+        {"type", "system"}, {"subtype", "init"},
+        {"session_id", "claude-pool-42"}, {"model", "claude-sonnet-4-5"},
+    }).dump() + "\n";
+    claudeNdjson += JsonValue::object({
+        {"type", "stream_event"},
+        {"event", JsonValue::object({
+            {"type", "content_block_delta"}, {"index", 0},
+            {"delta", JsonValue::object({{"type", "text_delta"}, {"text", "Pool "}})},
+        })},
+    }).dump() + "\n";
+    claudeNdjson += JsonValue::object({
+        {"type", "stream_event"},
+        {"event", JsonValue::object({
+            {"type", "content_block_delta"}, {"index", 0},
+            {"delta", JsonValue::object({{"type", "text_delta"}, {"text", "Claude!"}})},
+        })},
+    }).dump() + "\n";
+    claudeNdjson += JsonValue::object({
+        {"type", "result"}, {"subtype", "success"}, {"is_error", false}, {"result", "Pool Claude!"},
+    }).dump() + "\n";
+    claudeDriver->injectSyntheticNdjsonForTesting(claudeNdjson);
+
+    // Both sessions kept independent, strictly monotonic event sequences.
+    const auto codexEvents = reg.replayEvents("pool-codex", 0);
+    const auto claudeEvents = reg.replayEvents("pool-claude", 0);
+    for (std::size_t i = 0; i < codexEvents.size(); ++i) {
+        RT_CHECK(codexEvents[i].seq == i + 1);
+    }
+    for (std::size_t i = 0; i < claudeEvents.size(); ++i) {
+        RT_CHECK(claudeEvents[i].seq == i + 1);
+    }
+
+    std::string codexTypes;
+    std::uint64_t codexFirstDeltaSeq = 0;
+    for (const auto &ev : codexEvents) {
+        codexTypes += ev.type + ",";
+        if (ev.type == "agent.thread_ready") {
+            RT_CHECK(ev.payload.getString("threadId") == "thr-pool-1");
+        }
+        if (ev.type == "agent.turn_completed") {
+            RT_CHECK(ev.payload.getString("status") == "completed");
+        }
+        if (ev.type == "agent.delta" && codexFirstDeltaSeq == 0) {
+            codexFirstDeltaSeq = ev.seq;
+        }
+    }
+    RT_CHECK(codexTypes.find("agent.prompt,") != std::string::npos);
+    RT_CHECK(codexTypes.find("agent.thread_ready,") != std::string::npos);
+    RT_CHECK(codexTypes.find("agent.delta,") != std::string::npos);
+    RT_CHECK(codexTypes.find("agent.turn_completed,") != std::string::npos);
+    const auto codexRec = reg.getSession("pool-codex");
+    RT_CHECK(codexRec.has_value() && codexRec->status == "completed");
+
+    std::string claudeText;
+    for (const auto &ev : claudeEvents) {
+        if (ev.type == "agent.delta") claudeText += ev.payload.getString("text");
+        if (ev.type == "agent.thread_ready") {
+            RT_CHECK(ev.payload.getString("threadId") == "claude-pool-42");
+        }
+    }
+    RT_CHECK(claudeText == "Pool Claude!");
+    const auto claudeRec = reg.getSession("pool-claude");
+    RT_CHECK(claudeRec.has_value() && claudeRec->status == "completed");
+
+    // session.history semantics: replay after the first delta omits earlier events.
+    const auto resumed = reg.replayEvents("pool-codex", codexFirstDeltaSeq);
+    RT_CHECK(!resumed.empty());
+    RT_CHECK(resumed.front().seq == codexFirstDeltaSeq + 1);
+    for (const auto &ev : resumed) {
+        RT_CHECK(ev.type != "agent.prompt");
+    }
+
+    // Verify mid-turn interrupt on a subsequent turn emits turn/interrupt cleanly.
+    castor::runtime::PromptRequest codexReq2;
+    codexReq2.provider = "codex";
+    codexReq2.prompt = "second turn";
+    codexReq2.cwd = ".";
+    std::string err2;
+    RT_CHECK(pool.startPrompt("pool-codex", codexReq2, err2));
+    RT_CHECK(!codexSent.empty() && codexSent.back()["method"] == "turn/start");
+    const int codexTurn2Id = codexSent.back()["id"].asInt();
+    codexDriver->feedOutputForTesting(
+        JsonValue::object({{"id", codexTurn2Id}, {"result", JsonValue::object({{"turn", JsonValue::object({{"id", "pool-turn-2"}})}})}}).dump() + "\n" +
+        JsonValue::object({{"method", "turn/started"}, {"params", JsonValue::object({{"turn", JsonValue::object({{"id", "pool-turn-2"}})}})}}).dump() + "\n");
+    RT_CHECK(pool.interrupt("pool-codex"));
+    RT_CHECK(!codexSent.empty() && codexSent.back()["method"] == "turn/interrupt");
+
+    pool.stopSession("pool-claude");
+    RT_CHECK(pool.activeDriverCount() == 1);
+    pool.stopAll();
+    RT_CHECK(pool.activeDriverCount() == 0);
+    return true;
+}
+
 } // namespace
 
 int runRuntimeCoreTests()
@@ -599,6 +981,12 @@ int runRuntimeCoreTests()
 
     if (!testIpcServerLivePipe()) return 1;
     std::fprintf(stdout, "PASS testIpcServerLivePipe\n");
+
+    if (!testTerminalAttachDetachReplayAcrossClients()) return 1;
+    std::fprintf(stdout, "PASS testTerminalAttachDetachReplayAcrossClients\n");
+
+    if (!testAgentSessionPoolHeadlessConcurrency()) return 1;
+    std::fprintf(stdout, "PASS testAgentSessionPoolHeadlessConcurrency\n");
 
     // Regression tests for security, concurrency, and lifecycle fixes.
     auto testEncodeFrameRejectsOversized = []() -> bool {

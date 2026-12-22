@@ -135,6 +135,10 @@ castor::json::ProjectDoc projectMapToDoc(const QVariantMap &proj, const QString 
             if (wm.contains(QStringLiteral("branch"))) {
                 wsDoc.branch = wm.value(QStringLiteral("branch")).toString().toStdString();
             }
+            const QString wsIcon = wm.value(QStringLiteral("iconName")).toString();
+            if (!wsIcon.isEmpty()) {
+                wsDoc.iconName = wsIcon.toStdString();
+            }
             wsDoc.isDefault = wm.value(QStringLiteral("isDefault")).toBool();
             if (!wsDoc.id.empty() && !wsDoc.path.empty()) {
                 wsList.push_back(std::move(wsDoc));
@@ -168,6 +172,10 @@ castor::json::ProjectDoc projectMapToDoc(const QVariantMap &proj, const QString 
         const QString threadId = sess.value(QStringLiteral("threadId")).toString();
         if (!threadId.isEmpty()) {
             sessDoc.threadId = threadId.toStdString();
+        }
+        const QString sessWsId = sess.value(QStringLiteral("workspaceId")).toString();
+        if (!sessWsId.isEmpty()) {
+            sessDoc.workspaceId = sessWsId.toStdString();
         }
         doc.sessions.push_back(std::move(sessDoc));
     }
@@ -206,6 +214,7 @@ QVariantMap projectDocToMap(const castor::json::ProjectDoc &projDoc)
                 {QStringLiteral("path"), QString::fromStdString(wsDoc.path)},
                 {QStringLiteral("worktree"), QString::fromStdString(wsDoc.worktree.value_or(""))},
                 {QStringLiteral("branch"), QString::fromStdString(wsDoc.branch.value_or(""))},
+                {QStringLiteral("iconName"), QString::fromStdString(wsDoc.iconName.value_or(""))},
                 {QStringLiteral("isDefault"), wsDoc.isDefault},
             };
             workspaces.append(ws);
@@ -232,6 +241,9 @@ QVariantMap projectDocToMap(const castor::json::ProjectDoc &projDoc)
         }
         if (sessDoc.threadId.has_value()) {
             s.insert(QStringLiteral("threadId"), QString::fromStdString(*sessDoc.threadId));
+        }
+        if (sessDoc.workspaceId.has_value() && !sessDoc.workspaceId->empty()) {
+            s.insert(QStringLiteral("workspaceId"), QString::fromStdString(*sessDoc.workspaceId));
         }
         s.insert(QStringLiteral("vendor"), inferVendorForSession(s));
         s.insert(QStringLiteral("status"), QStringLiteral("idle"));
@@ -635,34 +647,43 @@ void ensureProjectDefaultWorkspace(QVariantMap &proj)
     const QString branch = proj.value(QStringLiteral("branch")).toString();
     if (projectId.isEmpty() || projectPath.isEmpty()) return;
 
-    const QString mainId = defaultWorkspaceIdForProject(projectId);
+    // Workspace ids are stable identities: existing entries are never re-keyed,
+    // otherwise a deleted default workspace would reappear on the next launch.
     QVariantList workspaces = proj.value(QStringLiteral("workspaces")).toList();
-    bool foundMain = false;
+    int defaultIdx = -1;
     for (int i = 0; i < workspaces.size(); ++i) {
         QVariantMap ws = workspaces[i].toMap();
-        if (ws.value(QStringLiteral("id")).toString() == mainId || ws.value(QStringLiteral("isDefault")).toBool()) {
-            ws.insert(QStringLiteral("id"), mainId);
+        if (defaultIdx < 0 && ws.value(QStringLiteral("isDefault")).toBool()) {
+            ws.insert(QStringLiteral("path"), projectPath);
+            ws.insert(QStringLiteral("branch"), branch);
             if (ws.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
                 ws.insert(QStringLiteral("name"), QStringLiteral("Main"));
             }
-            ws.insert(QStringLiteral("path"), projectPath);
-            ws.insert(QStringLiteral("worktree"), QString());
-            ws.insert(QStringLiteral("branch"), branch);
-            ws.insert(QStringLiteral("isDefault"), true);
-            workspaces[i] = ws;
-            foundMain = true;
-            break;
+            defaultIdx = i;
+        } else if (ws.value(QStringLiteral("iconName")).toString().isEmpty()) {
+            ws.insert(QStringLiteral("iconName"), QStringLiteral("layers"));
         }
+        workspaces[i] = ws;
     }
-    if (!foundMain) {
-        workspaces.prepend(QVariantMap{
-            {QStringLiteral("id"), mainId},
-            {QStringLiteral("name"), QStringLiteral("Main")},
-            {QStringLiteral("path"), projectPath},
-            {QStringLiteral("worktree"), QString()},
-            {QStringLiteral("branch"), branch},
-            {QStringLiteral("isDefault"), true},
-        });
+    if (defaultIdx < 0) {
+        if (workspaces.isEmpty()) {
+            workspaces.append(QVariantMap{
+                {QStringLiteral("id"), defaultWorkspaceIdForProject(projectId)},
+                {QStringLiteral("name"), QStringLiteral("Main")},
+                {QStringLiteral("path"), projectPath},
+                {QStringLiteral("worktree"), QString()},
+                {QStringLiteral("branch"), branch},
+                {QStringLiteral("iconName"), QStringLiteral("layers")},
+                {QStringLiteral("isDefault"), true},
+            });
+        } else {
+            QVariantMap first = workspaces[0].toMap();
+            first.insert(QStringLiteral("isDefault"), true);
+            if (first.value(QStringLiteral("name")).toString().trimmed().isEmpty()) {
+                first.insert(QStringLiteral("name"), QStringLiteral("Main"));
+            }
+            workspaces[0] = first;
+        }
     }
     proj.insert(QStringLiteral("workspaces"), workspaces);
 }

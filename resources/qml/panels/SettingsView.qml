@@ -44,10 +44,12 @@ Rectangle {
         { label: "切换左侧栏", keys: ["Ctrl", "B"] },
         { label: "切换右侧栏", keys: ["Ctrl", "Alt", "B"] },
         { label: "禅模式", keys: ["Ctrl", "Shift", "Z"] },
+        { label: "新建终端", keys: ["Ctrl", "Shift", "T"] },
         { label: "向右拆分", keys: ["Ctrl", "Shift", "D"] },
         { label: "向下拆分", keys: ["Alt", "Shift", "D"] },
         { label: "关闭标签", keys: ["Ctrl", "W"] },
         { label: "放大/还原窗格", keys: ["Ctrl", "Shift", "M"] },
+        { label: "互换窗格", keys: ["Alt", "Shift", "←/→/↑/↓"] },
         { label: "缩放", keys: ["Ctrl", "± / 0"] }
     ]
 
