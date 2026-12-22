@@ -159,6 +159,10 @@ target("castor_json")
     )
 target_end()
 
+-- Lazy CEF browser worker targets (castor_browser_contracts, castor_browser_core,
+-- castor_browser_tests, and Windows castor_cef_wrapper / castor-browser-worker).
+includes("src/browser/xmake.lua")
+
 -- Core static library shared by runtime, CLI, tests, and desktop app.
 target("castor_core")
     set_kind("static")
@@ -187,6 +191,7 @@ target("castor_core")
         "src/runtime/session_terminal_stream.cpp",
         "src/runtime/agent_session_pool.cpp",
         "src/runtime/builtin_rpc.cpp",
+        "src/runtime/terminal_rpc.cpp",
         "src/runtime/ipc_server.cpp",
         "src/runtime/drivers/codex_driver.cpp",
         "src/runtime/drivers/claude_protocol.cpp",

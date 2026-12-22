@@ -3,6 +3,7 @@
 #include "core/protocol/protocol_v2.h"
 #include "platform/process/process_info.h"
 #include "runtime/agent_session_pool.h"
+#include "runtime/terminal_rpc.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -264,29 +265,7 @@ void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx)
                 });
         });
 
-    server.registerBuiltinRpcHandler(
-        "terminal.create",
-        [shared](const JsonValue &params) -> asio::awaitable<BuiltinRpcResult> {
-            const std::string title = getString(params, "title", "Terminal");
-            const std::string cwd = getString(params, "cwd");
-            const int cols = getInt(params, "cols", 120);
-            const int rows = getInt(params, "rows", 30);
-            const std::string cmd = getString(params, "command");
-            const bool spawnPty = getBool(params, "spawnPty", true);
-            const std::string customId = getString(params, "id");
-            co_return co_await shared->scheduler.runBlocking(
-                [shared, title, cwd, cols, rows, cmd, spawnPty, customId]() -> BuiltinRpcResult {
-                    std::string err;
-                    const SessionRecord rec = shared->sessions.createTerminalSession(
-                        title, cwd, cols, rows, cmd, spawnPty, err, customId);
-                    if (!err.empty() || rec.id.empty()) {
-                        return BuiltinRpcResult::error(
-                            "ERR_TERMINAL_SPAWN",
-                            err.empty() ? "Failed to start terminal" : std::move(err));
-                    }
-                    return okResult(rec.toJson());
-                });
-        });
+    registerTerminalRpc(server, shared->scheduler, shared->sessions);
 
     server.registerBuiltinRpcHandler(
         "terminal.resize",
@@ -304,18 +283,6 @@ void registerBuiltinRpc(IpcServer &server, BuiltinRpcContext ctx)
                 co_return BuiltinRpcResult::error("ERR_NOT_FOUND", "Terminal stream not found");
             }
             co_return okResult(JsonValue::object({{"ok", true}, {"streamId", streamId}, {"cols", cols}, {"rows", rows}}));
-        });
-
-    server.registerBuiltinRpcHandler(
-        "terminal.list",
-        [shared](const JsonValue & /*params*/) -> asio::awaitable<BuiltinRpcResult> {
-            JsonValue list = JsonValue::array();
-            for (const auto &s : shared->sessions.listSessions()) {
-                if (s.kind == SessionKind::Terminal) {
-                    list.append(s.toJson());
-                }
-            }
-            co_return okResult(JsonValue::object({{"sessions", std::move(list)}}));
         });
 
     server.registerBuiltinRpcHandler(

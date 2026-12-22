@@ -1,0 +1,473 @@
+syntax = "proto3";
+
+package castor.browser.v1;
+
+option optimize_for = LITE_RUNTIME;
+option cc_enable_arenas = true;
+option java_package = "dev.castor.contracts.browser.v1";
+option java_multiple_files = true;
+option swift_prefix = "CastorBrowserV1";
+
+// Control-plane contract between the desktop shell and castor-browser-worker.
+//
+// The worker is a lazily spawned off-screen-rendering browser process: no worker exists while no
+// browser tab is open, and the worker exits by itself once the grace window after the last tab
+// close elapses so the operating system reclaims all of its RAM and VRAM.
+//
+// Every message travels as the payload of one Castor Protocol v2 frame flagged kFlagProtobuf
+// with stream_id = 0. Requests travel in RpcRequest frames, responses (including ErrorReply) in
+// RpcResponse frames, and everything else (WorkerHello included) in EventPush frames. Requests
+// carry a request_id; the worker echoes it on the response. Events are unsolicited and carry
+// request_id = 0. An InputEvent envelope is fire-and-forget and gets no response.
+//
+// Transport-level failures (a bad handshake, a frame that is not an envelope) are reported in
+// Error frames as JSON {"code": <string>, "message": <string>} before the connection closes;
+// ErrorReply is reserved for refused requests. Pixel data never uses this contract except for
+// the explicitly flagged CPU readback diagnostic path.
+//
+// A worker that still has something to deliver leaves its connections to the shells: a local
+// pipe drops the bytes a shell has not read yet when the worker end closes. WorkerExiting is the
+// last message of a session. The shell closes the connection once it read it, and the worker
+// closes it itself only after a short grace window.
+//
+// The worker leaves nothing behind. One worker runs per instance at a time: a second one that is
+// spawned anyway refuses to run. The pages live in memory unless the worker was started with a
+// persistent profile. The files of its engine go when the worker leaves, as far as the engine
+// lets go of them; the next worker of the instance removes the rest, a killed one included. The
+// processes of the engine end together with the worker.
+//
+// The exit code of the process tells a spawner that is not connected how the worker left: 0 as
+// announced, 1 when the worker could not start or its engine failed, 2 for a rejected command
+// line.
+
+// Lifecycle phase of the worker process, observed identically by both sides.
+enum WorkerState {
+  WORKER_STATE_UNSPECIFIED = 0;
+  // Worker process has been spawned and is initializing the browser engine.
+  WORKER_STATE_STARTING = 1;
+  // At least one tab is open.
+  WORKER_STATE_ACTIVE = 2;
+  // No tab is open and the idle grace window is running; opening a tab cancels the exit.
+  WORKER_STATE_IDLE = 3;
+  // Grace window elapsed or shutdown was requested; the process is leaving.
+  WORKER_STATE_EXITING = 4;
+}
+
+// Why the worker process is leaving. Lets the shell tell an expected reclamation from a failure.
+enum ExitReason {
+  EXIT_REASON_UNSPECIFIED = 0;
+  // The idle grace window after the last tab close elapsed.
+  EXIT_REASON_LAST_TAB_CLOSED = 1;
+  // The shell sent ShutdownRequest.
+  EXIT_REASON_SHUTDOWN_REQUESTED = 2;
+  // The browser engine failed to start or stopped unexpectedly.
+  EXIT_REASON_ENGINE_FAILURE = 3;
+  // No tab was opened before the idle grace window elapsed after startup.
+  EXIT_REASON_IDLE_TIMEOUT = 4;
+  // The process that spawned the worker is gone, so nobody is left to read its frames.
+  EXIT_REASON_PARENT_EXITED = 5;
+}
+
+// Pixel transport that produced a frame. Only FRAME_PATH_SHARED_TEXTURE keeps pixels out of CPU RAM.
+enum FramePath {
+  FRAME_PATH_UNSPECIFIED = 0;
+  // Pixels live in a GPU texture published through shared_handle (zero CPU copies).
+  FRAME_PATH_SHARED_TEXTURE = 1;
+  // Diagnostic fallback: pixels were copied through CPU RAM into cpu_pixels.
+  FRAME_PATH_CPU_READBACK = 2;
+}
+
+// Bit flags (combined with bitwise OR) explaining why a frame left, or might leave, the
+// zero-copy path. Zero on a healthy FRAME_PATH_SHARED_TEXTURE frame.
+enum FrameDiagnostic {
+  FRAME_DIAGNOSTIC_UNSPECIFIED = 0;
+  // Pixels traveled through CPU RAM (OnPaint instead of OnAcceleratedPaint).
+  FRAME_DIAGNOSTIC_CPU_READBACK = 1;
+  // The worker could not create or export a shared GPU texture for the frame.
+  FRAME_DIAGNOSTIC_SHARED_HANDLE_UNAVAILABLE = 2;
+  // Hardware acceleration is switched off for this worker (software compositing).
+  FRAME_DIAGNOSTIC_GPU_ACCELERATION_DISABLED = 4;
+  // Shared textures were requested but the engine composites in software, so pixels arrive
+  // through CPU RAM (GPU process crash, blocklisted driver, or switched-off acceleration).
+  FRAME_DIAGNOSTIC_GPU_COMPOSITING_INACTIVE = 8;
+  // The surface ring was rebuilt (resize or device reset); handles and size changed.
+  FRAME_DIAGNOSTIC_SURFACE_RECREATED = 16;
+  // The worker graphics device reported a lost device.
+  FRAME_DIAGNOSTIC_DEVICE_LOST = 32;
+  // The consumer was still reading every slot of the surface ring, so the worker dropped this
+  // frame instead of waiting. Dropped frames are counted, never published with stale content.
+  FRAME_DIAGNOSTIC_SYNCHRONIZATION_TIMEOUT = 64;
+}
+
+// Paint surface a frame belongs to. The engine paints the page and its popups (select menus,
+// autofill lists) as separate surfaces; the consumer draws the newest popup surface over the
+// newest view surface at (x, y).
+enum PaintSurface {
+  PAINT_SURFACE_UNSPECIFIED = 0;
+  PAINT_SURFACE_VIEW = 1;
+  PAINT_SURFACE_POPUP = 2;
+}
+
+// Error codes returned in ErrorReply.
+enum BrowserErrorCode {
+  BROWSER_ERROR_CODE_UNSPECIFIED = 0;
+  // The referenced tab_id is unknown or already closed.
+  BROWSER_ERROR_CODE_TAB_NOT_FOUND = 1;
+  // The browser engine is still starting.
+  BROWSER_ERROR_CODE_WORKER_NOT_READY = 2;
+  // A field of the request is out of range or malformed.
+  BROWSER_ERROR_CODE_INVALID_ARGUMENT = 3;
+  // The request was accepted but the browser engine rejected it.
+  BROWSER_ERROR_CODE_ENGINE_FAILURE = 4;
+  // The worker is shutting down and accepts no new work.
+  BROWSER_ERROR_CODE_SHUTTING_DOWN = 5;
+}
+
+// Page load state of a tab.
+enum TabLoadState {
+  TAB_LOAD_STATE_UNSPECIFIED = 0;
+  // No document has been committed yet.
+  TAB_LOAD_STATE_EMPTY = 1;
+  // A navigation is in flight.
+  TAB_LOAD_STATE_LOADING = 2;
+  // The main frame finished loading.
+  TAB_LOAD_STATE_LOADED = 3;
+  // The main frame failed to load.
+  TAB_LOAD_STATE_FAILED = 4;
+}
+
+// Input modifier bit flags (combined with bitwise OR), shared by every input event.
+enum InputModifier {
+  INPUT_MODIFIER_UNSPECIFIED = 0;
+  INPUT_MODIFIER_SHIFT = 1;
+  INPUT_MODIFIER_CONTROL = 2;
+  INPUT_MODIFIER_ALT = 4;
+  // Command key on macOS, Windows key elsewhere.
+  INPUT_MODIFIER_COMMAND = 8;
+  INPUT_MODIFIER_CAPS_LOCK = 16;
+  INPUT_MODIFIER_NUM_LOCK = 32;
+  INPUT_MODIFIER_LEFT_BUTTON = 64;
+  INPUT_MODIFIER_MIDDLE_BUTTON = 128;
+  INPUT_MODIFIER_RIGHT_BUTTON = 256;
+}
+
+enum MouseButton {
+  MOUSE_BUTTON_UNSPECIFIED = 0;
+  MOUSE_BUTTON_LEFT = 1;
+  MOUSE_BUTTON_MIDDLE = 2;
+  MOUSE_BUTTON_RIGHT = 3;
+}
+
+enum MouseEventType {
+  MOUSE_EVENT_TYPE_UNSPECIFIED = 0;
+  MOUSE_EVENT_TYPE_MOVED = 1;
+  MOUSE_EVENT_TYPE_PRESSED = 2;
+  MOUSE_EVENT_TYPE_RELEASED = 3;
+}
+
+// Keyboard event kinds following the browser engine's native key pipeline.
+enum KeyEventType {
+  KEY_EVENT_TYPE_UNSPECIFIED = 0;
+  // Key down without character translation (shortcuts).
+  KEY_EVENT_TYPE_RAW_KEYDOWN = 1;
+  // Key down with character translation.
+  KEY_EVENT_TYPE_KEYDOWN = 2;
+  KEY_EVENT_TYPE_KEYUP = 3;
+  // A character was typed (text input, including IME committed text).
+  KEY_EVENT_TYPE_CHAR = 4;
+}
+
+// Snapshot sent to every shell as first message of its connection, so a shell that reconnects
+// resumes without a round trip.
+message WorkerHello {
+  uint32 protocol_version = 1;
+  uint32 worker_pid = 2;
+  string instance = 3;
+  WorkerState state = 4;
+  // Browser engine and Chromium version strings, for diagnostics only.
+  string engine_version = 5;
+  string chromium_version = 6;
+  // True when this worker can publish frames through FRAME_PATH_SHARED_TEXTURE.
+  bool shared_texture_supported = 7;
+  // Grace window the worker applies after the last tab closes, in milliseconds.
+  uint32 idle_grace_ms = 8;
+  // Process that receives duplicated shared texture handles.
+  uint32 parent_pid = 9;
+  // Tabs that are open at the time of the snapshot.
+  repeated TabInfo tabs = 10;
+  CdpEndpoint cdp = 11;
+}
+
+// Chrome DevTools Protocol endpoint. It is bound to the IPv4 loopback interface only so that
+// only local processes (the user and local agents) can drive the browser.
+message CdpEndpoint {
+  // Always 127.0.0.1.
+  string host = 1;
+  // Loopback TCP port of the DevTools HTTP and WebSocket endpoint; 0 when not reserved.
+  uint32 port = 2;
+  // Browser-level WebSocket debugger URL published by /json/version; empty until ready.
+  string browser_ws_url = 3;
+  // True once the DevTools HTTP endpoint answered /json/version.
+  bool ready = 4;
+}
+
+// Snapshot of one browser tab.
+message TabInfo {
+  // Worker-assigned identifier, never reused inside one worker process. Starts at 1.
+  uint32 tab_id = 1;
+  string url = 2;
+  string title = 3;
+  // Viewport size in device-independent pixels.
+  uint32 width = 4;
+  uint32 height = 5;
+  // Device scale factor applied to the viewport; 0 when the platform default is in effect.
+  double device_scale_factor = 6;
+  TabLoadState load_state = 7;
+  // DevTools target identifier of the page; empty until the engine reports it.
+  string cdp_target_id = 8;
+  bool can_go_back = 9;
+  bool can_go_forward = 10;
+  // Generation of the newest frame handed off for this tab; 0 before the first frame.
+  uint64 frame_generation = 11;
+}
+
+// GPU frame handoff descriptor.
+//
+// For FRAME_PATH_SHARED_TEXTURE the consumer opens shared_handle on its own Direct3D 11 device,
+// acquires the keyed mutex with sync_key, reads the texture, and releases the mutex with
+// sync_key + 1. It holds the mutex only while it copies or samples the texture: the worker
+// cannot write that slot again until the mutex is released.
+//
+// The consumer chooses the frames it reads. A frame it skips needs no handling, because the
+// worker replaces a frame that nobody acquired without waiting for it. An acquire that times out
+// therefore means that the worker replaced the frame in the meantime, and the consumer skips it.
+// A frame shows the newest content while its generation is the newest announced for the tab and
+// surface.
+//
+// A PAINT_SURFACE_POPUP descriptor with FRAME_PATH_UNSPECIFIED and zero size withdraws the popup.
+message FrameDescriptor {
+  FramePath path = 1;
+  uint32 tab_id = 2;
+  // Surface size in physical pixels.
+  uint32 width = 3;
+  uint32 height = 4;
+  // DXGI_FORMAT numeric value of the surface (87 = DXGI_FORMAT_B8G8R8A8_UNORM).
+  uint32 format = 5;
+  // DXGI shared handle value, valid in the process named by WorkerHello.parent_pid; 0 whenever
+  // path is not FRAME_PATH_SHARED_TEXTURE. A ring slot keeps its handle until the ring is
+  // rebuilt (FRAME_DIAGNOSTIC_SURFACE_RECREATED), so the consumer opens each value once. The
+  // owner process closes the handles itself; the worker holds the originals.
+  uint64 shared_handle = 6;
+  // Slot of the per-tab surface ring that holds this frame.
+  uint32 buffer_index = 7;
+  // Per-tab frame counter. Strictly increasing; a consumer drops frames with an older generation.
+  uint64 generation = 8;
+  // Key of the keyed mutex that guards the slot, issued once per frame; 0 without a shared handle.
+  uint64 sync_key = 9;
+  // FrameDiagnostic bit flags.
+  uint32 diagnostics = 10;
+  // Capture time on the worker clock, in microseconds.
+  int64 timestamp_us = 11;
+  // Row-major BGRA pixels for FRAME_PATH_CPU_READBACK; width * height * 4 bytes. Always empty
+  // for FRAME_PATH_SHARED_TEXTURE.
+  bytes cpu_pixels = 12;
+  PaintSurface surface = 13;
+  // Placement of a PAINT_SURFACE_POPUP surface inside the view, in physical pixels. (0, 0) for
+  // PAINT_SURFACE_VIEW.
+  int32 x = 14;
+  int32 y = 15;
+}
+
+message MouseEvent {
+  MouseEventType type = 1;
+  // Pressed or released button; ignored for MOUSE_EVENT_TYPE_MOVED.
+  MouseButton button = 2;
+  // Position in device-independent pixels relative to the top-left of the viewport.
+  double x = 3;
+  double y = 4;
+  // 1 for a single click, 2 for a double click, and so on.
+  int32 click_count = 5;
+  // InputModifier bit flags.
+  uint32 modifiers = 6;
+}
+
+message WheelEvent {
+  // Horizontal and vertical wheel rotation in platform wheel delta units (120 per notch).
+  // Positive values scroll right and up.
+  int32 delta_x = 1;
+  int32 delta_y = 2;
+  // Position of the pointer in device-independent pixels, as in MouseEvent.
+  double x = 3;
+  double y = 4;
+  uint32 modifiers = 5;
+}
+
+message KeyEvent {
+  KeyEventType type = 1;
+  uint32 modifiers = 2;
+  // Virtual key code of the platform (Windows VK_* code).
+  int32 key = 3;
+  // Platform scan code.
+  int32 native_key_code = 4;
+  // Character text for KEY_EVENT_TYPE_CHAR; UTF-8 encoded.
+  string text = 5;
+  // True for Alt-driven system key combinations.
+  bool is_system_key = 6;
+}
+
+// In-progress IME composition replacing the current composition range.
+message ImeCompositionEvent {
+  string text = 1;
+  // Selection inside text, in UTF-16 code units.
+  int32 selection_start = 2;
+  int32 selection_end = 3;
+}
+
+// Committed text input (typed characters or a finished IME composition).
+message TextCommitEvent {
+  string text = 1;
+}
+
+message FocusEvent {
+  bool focused = 1;
+}
+
+// One input event addressed to a tab. It is one-way: the worker sends no response, so a client
+// learns about an unknown tab_id from WorkerStatusResponse instead.
+message InputEvent {
+  uint32 tab_id = 1;
+  oneof event {
+    MouseEvent mouse_event = 2;
+    WheelEvent wheel_event = 3;
+    KeyEvent key_event = 4;
+    ImeCompositionEvent ime_composition = 5;
+    TextCommitEvent text_commit = 6;
+    FocusEvent focus_event = 7;
+  }
+}
+
+message WorkerStatusRequest {
+}
+
+message WorkerStatusResponse {
+  WorkerState state = 1;
+  uint32 open_tabs = 2;
+  CdpEndpoint cdp = 3;
+  repeated TabInfo tabs = 4;
+}
+
+message CreateTabRequest {
+  // Initial URL. An empty value opens about:blank.
+  string url = 1;
+  // Initial viewport size in device-independent pixels. Zero selects 1280 x 720.
+  uint32 width = 2;
+  uint32 height = 3;
+  // Device scale factor; 0 keeps the platform default.
+  double device_scale_factor = 4;
+}
+
+message CreateTabResponse {
+  TabInfo tab = 1;
+}
+
+message CloseTabRequest {
+  uint32 tab_id = 1;
+}
+
+message NavigateRequest {
+  uint32 tab_id = 1;
+  string url = 2;
+}
+
+message ResizeRequest {
+  uint32 tab_id = 1;
+  // New viewport size in device-independent pixels; 0 keeps the current value of that edge.
+  uint32 width = 2;
+  uint32 height = 3;
+  // New device scale factor; 0 keeps the current value.
+  double device_scale_factor = 4;
+}
+
+// Confirms that CloseTabRequest, NavigateRequest, or ResizeRequest was applied.
+message Ack {
+  bool ok = 1;
+}
+
+message ShutdownRequest {
+  // Time the worker gives the engine to close tabs before it exits anyway.
+  uint32 timeout_ms = 1;
+}
+
+message ErrorReply {
+  BrowserErrorCode code = 1;
+  string message = 2;
+}
+
+// Unsolicited notification that the worker changed lifecycle phase.
+message WorkerStateChanged {
+  WorkerState state = 1;
+  uint32 open_tabs = 2;
+  uint32 idle_grace_ms = 3;
+  // Worker-clock time, in milliseconds since the Unix epoch, at which an IDLE worker exits.
+  // 0 in every other phase.
+  int64 idle_exit_deadline_ms = 4;
+}
+
+// Unsolicited snapshot of a tab after its URL, title, load state, or geometry changed.
+message TabChanged {
+  TabInfo tab = 1;
+}
+
+// Unsolicited notification that the engine finished closing a tab, whether the shell or the page
+// asked for it. Frames of the tab may have been announced until this moment.
+message TabClosed {
+  uint32 tab_id = 1;
+}
+
+// Unsolicited announcement that a new frame is available for a tab.
+message FrameReady {
+  FrameDescriptor frame = 1;
+}
+
+// Unsolicited update of the DevTools endpoint, sent when the CDP port is confirmed ready.
+message CdpEndpointChanged {
+  CdpEndpoint cdp = 1;
+}
+
+// Last message of a worker session, sent before the process exits. Requests that arrive after it
+// are refused with BROWSER_ERROR_CODE_SHUTTING_DOWN and still get their response.
+message WorkerExiting {
+  ExitReason reason = 1;
+}
+
+// Top-level envelope carried inside one Protocol v2 frame payload.
+message BrowserEnvelope {
+  uint32 protocol_version = 1;
+  // Pairs responses with requests. 0 on unsolicited events.
+  uint64 request_id = 2;
+  oneof body {
+    // Shell to worker: requests.
+    WorkerStatusRequest worker_status = 10;
+    CreateTabRequest create_tab = 11;
+    CloseTabRequest close_tab = 12;
+    NavigateRequest navigate = 13;
+    ResizeRequest resize = 14;
+    InputEvent input = 15;
+    ShutdownRequest shutdown = 16;
+
+    // Worker to shell: responses.
+    WorkerHello worker_hello = 30;
+    WorkerStatusResponse worker_status_response = 31;
+    CreateTabResponse create_tab_response = 32;
+    Ack ack = 33;
+    ErrorReply error = 34;
+
+    // Worker to shell: events.
+    WorkerStateChanged worker_state_changed = 40;
+    TabChanged tab_changed = 41;
+    TabClosed tab_closed = 45;
+    FrameReady frame_ready = 42;
+    CdpEndpointChanged cdp_endpoint_changed = 43;
+    WorkerExiting worker_exiting = 44;
+  }
+}

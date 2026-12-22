@@ -1371,5 +1371,160 @@ int runRuntimeCoreTests()
     if (!testSecurityRbacAsyncWaitAndSingleInstance()) return 1;
     std::fprintf(stdout, "PASS testSecurityRbacAsyncWaitAndSingleInstance\n");
 
+    auto testTerminalRpcExtendedSurface = []() -> bool {
+#ifdef _WIN32
+        castor::runtime::Scheduler sched(4);
+        castor::core::Libgit2Service git;
+        castor::runtime::SessionRegistry sessions;
+
+        const std::string token = castor::protocol::generateCapabilityToken();
+        const std::string pipeName = R"(\\.\pipe\castor-termrpc-test-)" +
+                                     std::to_string(GetCurrentProcessId()) + "-" +
+                                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+
+        castor::runtime::IpcServerConfig cfg;
+        cfg.endpoint = pipeName;
+        cfg.token = token;
+        cfg.instanceName = "termrpc-test";
+
+        castor::runtime::IpcServer server(sched, sessions, git, cfg);
+        server.setStopHandler([&]() {
+            server.stop();
+            sched.stop();
+        });
+
+        std::string startErr;
+        RT_CHECK(server.start(startErr));
+
+        std::atomic<bool> ok{false};
+        std::thread tester([&]() {
+            auto run = [&]() -> bool {
+                castor::ipc::PipeEndpointConfig cliCfg;
+                cliCfg.pipePath = pipeName;
+                cliCfg.token = token;
+                castor::ipc::WinPipeClient cli(cliCfg);
+                std::string err;
+                RT_CHECK(cli.connect(err));
+                RT_CHECK(cli.hello("termrpc-tester", err));
+
+                const auto created = cli.rpcCall(
+                    "terminal.create",
+                    JsonValue::object({
+                        {"workspace", "ws-alpha"},
+                        {"title", "Server"},
+                        {"slot", "srv"},
+                        {"command", "echo hi"},
+                        {"spawnPty", false},
+                    }),
+                    5000);
+                RT_CHECK(created.ok);
+                const std::string id1 = created.result.getString("id");
+                const auto stream1 = static_cast<std::uint32_t>(created.result.getUInt64("streamId", 0));
+                RT_CHECK(!id1.empty() && stream1 > 0);
+                RT_CHECK(created.result.getString("outcome") == "created");
+                RT_CHECK(created.result.getString("workspaceId") == "ws-alpha");
+                RT_CHECK(created.result.getString("slot") == "srv");
+
+                const auto conflict = cli.rpcCall(
+                    "terminal.create",
+                    JsonValue::object({{"workspace", "ws-alpha"}, {"slot", "srv"}, {"spawnPty", false}}),
+                    5000);
+                RT_CHECK(!conflict.ok && conflict.errorCodeStr == "ERR_TERMINAL_IN_USE");
+
+                const auto reused = cli.rpcCall(
+                    "terminal.create",
+                    JsonValue::object({{"workspace", "ws-alpha"}, {"slot", "srv"}, {"reuse", true}, {"spawnPty", false}}),
+                    5000);
+                RT_CHECK(reused.ok && reused.result.getString("id") == id1);
+                RT_CHECK(reused.result.getString("outcome") == "reused");
+
+                const std::string sample = "\x1b[32mline1\x1b[0m\r\nline2\r\nline3\r\n";
+                sessions.pushTerminalOutput(stream1, reinterpret_cast<const std::uint8_t *>(sample.data()), sample.size());
+
+                const auto showRes = cli.rpcCall("terminal.show", JsonValue::object({{"sessionId", id1}}), 5000);
+                RT_CHECK(showRes.ok && showRes.result["tail"].size() == 3);
+                RT_CHECK(showRes.result["tail"][0].asString() == "line1");
+
+                const auto readRes = cli.rpcCall(
+                    "terminal.read",
+                    JsonValue::object({{"sessionId", id1}, {"cursor", 1}, {"limit", 1}}),
+                    5000);
+                RT_CHECK(readRes.ok && readRes.result["tail"].size() == 1);
+                RT_CHECK(readRes.result["tail"][0].asString() == "line2");
+                RT_CHECK(readRes.result.getBool("limited", false));
+                RT_CHECK(readRes.result.getUInt64("nextCursor", 0) == 2);
+                RT_CHECK(readRes.result.getString("source") == "stream");
+
+                const auto screenRes = cli.rpcCall(
+                    "terminal.read",
+                    JsonValue::object({{"sessionId", id1}, {"screen", true}}),
+                    5000);
+                RT_CHECK(screenRes.ok && screenRes.result.getString("source") == "screen-unavailable");
+
+                const auto renamed = cli.rpcCall(
+                    "terminal.rename",
+                    JsonValue::object({{"sessionId", id1}, {"title", "ApiServer"}}),
+                    5000);
+                RT_CHECK(renamed.ok && renamed.result.getString("title") == "ApiServer");
+
+                const auto switched = cli.rpcCall("terminal.switch", JsonValue::object({{"sessionId", id1}}), 5000);
+                RT_CHECK(switched.ok && switched.result.getString("sessionId") == id1);
+
+                const auto listRes = cli.rpcCall(
+                    "terminal.list",
+                    JsonValue::object({{"workspace", "ws-alpha"}, {"includeVisualLayouts", true}}),
+                    5000);
+                RT_CHECK(listRes.ok && listRes.result["terminals"].size() == 1);
+                RT_CHECK(listRes.result["sessions"].size() == 1);
+                RT_CHECK(listRes.result["visualLayouts"].isArray());
+
+                const auto waitTimeout = cli.rpcCall(
+                    "terminal.wait",
+                    JsonValue::object({{"sessionId", id1}, {"for", "exit"}, {"timeoutMs", 80}}),
+                    3000);
+                RT_CHECK(waitTimeout.ok && waitTimeout.result.getBool("timedOut", false));
+                RT_CHECK(waitTimeout.result.getString("wakeReason") == "timeout");
+
+                const auto waitIdle = cli.rpcCall(
+                    "terminal.wait",
+                    JsonValue::object({{"sessionId", id1}, {"for", "tui-idle"}, {"timeoutMs", 1500}}),
+                    3000);
+                RT_CHECK(waitIdle.ok && !waitIdle.result.getBool("timedOut", true));
+                RT_CHECK(waitIdle.result.getString("wakeReason") == "tui-idle");
+
+                const auto restarted = cli.rpcCall(
+                    "terminal.create",
+                    JsonValue::object({{"workspace", "ws-alpha"}, {"slot", "srv"}, {"restart", true}, {"spawnPty", false}}),
+                    5000);
+                RT_CHECK(restarted.ok && restarted.result.getString("outcome") == "restarted");
+                const std::string id2 = restarted.result.getString("id");
+                RT_CHECK(id2 != id1);
+
+                const auto closeAll = cli.rpcCall(
+                    "terminal.close",
+                    JsonValue::object({{"workspace", "ws-alpha"}, {"all", true}}),
+                    5000);
+                RT_CHECK(closeAll.ok && closeAll.result.getInt("closedCount", 0) == 2);
+
+                const auto stopRes = cli.rpcCall("runtime.stop", JsonValue::object(), 3000);
+                RT_CHECK(stopRes.ok);
+                return true;
+            };
+            ok.store(run(), std::memory_order_release);
+            if (!ok.load(std::memory_order_acquire)) {
+                server.stop();
+                sched.stop();
+            }
+        });
+
+        sched.run();
+        tester.join();
+        RT_CHECK(ok.load(std::memory_order_acquire));
+#endif
+        return true;
+    };
+    if (!testTerminalRpcExtendedSurface()) return 1;
+    std::fprintf(stdout, "PASS testTerminalRpcExtendedSurface\n");
+
     return 0;
 }

@@ -88,4 +88,16 @@ std::optional<SessionRecord> SessionRegistry::sessionForStream(std::uint32_t str
     return sessIt->second->record;
 }
 
+bool SessionRegistry::renameSession(const std::string &sessionId, const std::string &title)
+{
+    if (sessionId.empty() || title.empty()) return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end()) return false;
+    it->second->record.title = title;
+    it->second->record.updatedAtMs = nowMs();
+    persistSessionsLocked();
+    return true;
+}
+
 } // namespace castor::runtime

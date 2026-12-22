@@ -99,6 +99,7 @@ public:
     std::size_t sessionCount() const;
 
     bool updateStatus(const std::string &sessionId, const std::string &status);
+    bool renameSession(const std::string &sessionId, const std::string &title);
     bool stopSession(const std::string &sessionId);
     bool killSession(const std::string &sessionId);
 

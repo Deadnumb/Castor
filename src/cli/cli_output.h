@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cli/terminal_output.h"
 #include "core/json/json_value.h"
 #include "platform/process/process_info.h"
 
@@ -69,6 +70,10 @@ inline void printSuccessOutput(const std::string &command, bool jsonOutput, cons
         fmt::print(stdout, "{}\n", result.dump());
         return;
     }
+    if (command.rfind("terminal ", 0) == 0) {
+        terminal_output::printTerminalResult(command, result);
+        return;
+    }
     if ((command == "spawn" || command == "send" || command == "stop" || command == "kill") &&
         result["task"].isObject()) {
         printTaskSummary(result["task"]);
@@ -89,6 +94,20 @@ inline void printSuccessOutput(const std::string &command, bool jsonOutput, cons
         return;
     }
     fmt::print(stdout, "{}\n", result.dump());
+}
+
+// Reports a deadline that elapsed before the runtime answered a wait. The JSON shape mirrors the
+// result of a runtime-reported timeout, with only the members the CLI can vouch for.
+inline void printWaitTimeout(const std::string &command, const std::string &handle, bool jsonOutput)
+{
+    if (!jsonOutput) {
+        fmt::print(stderr, "wait timed out\n");
+        return;
+    }
+    auto obj = castor::json::JsonValue::object({{"timedOut", true}, {"wakeReason", "timeout"}});
+    if (command == "wait") obj["tasks"] = castor::json::JsonValue::array();
+    if (!handle.empty()) obj["sessionId"] = handle;
+    fmt::print(stdout, "{}\n", obj.dump());
 }
 
 } // namespace castor::cli

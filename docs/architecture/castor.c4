@@ -278,6 +278,9 @@ model {
       #planned
       technology 'CEF 离屏渲染 (OSR) / 懒启动 + 空闲回收'
       description '与主窗口完全进程隔离。平时不驻留；被标签页或 Agent 唤醒后才启动，所有网页标签关闭或空闲超时后自动销毁回收内存'
+      metadata {
+        files 'src/browser/, src/platform/browser/cef_host.h, src/platform/browser/win_cef_host.cpp, src/platform/browser/instance_directory.h, src/platform/browser/child_processes.h'
+      }
     }
 
     shared_texture = gpu_resource 'RTX 4060 显存共享纹理' {
@@ -285,12 +288,18 @@ model {
       #gpu
       technology 'D3D11 Shared Handle (0 CPU 拷贝)'
       description 'CEF 在独立进程内把网页画进一块 D3D11 显存纹理，只把轻量级共享句柄和同步信号传给桌面壳，画面字节完全不经过 CPU 内存复制'
+      metadata {
+        files 'src/platform/browser/shared_texture_bridge.h, src/platform/browser/win_shared_texture_bridge.cpp, src/platform/browser/frame_surface.cpp'
+      }
     }
 
     cdp_bridge = planned_module 'CDP 自动调试闭环' {
       #planned
       technology 'Chrome DevTools Protocol (本地回环)'
       description '向外部 AI Agent 暴露受控的调试端口，支持打开本地预览页、点击元素、读取控制台报错和截图对比，形成“改代码 → 浏览器自检”闭环'
+      metadata {
+        files 'src/browser/cdp_endpoint.h, src/browser/cdp_endpoint.cpp, contracts/castor/browser/v1/browser.proto'
+      }
     }
 
     cef_process -[gpu_zero_copy]-> shared_texture '直接写入离屏 GPU 纹理'
