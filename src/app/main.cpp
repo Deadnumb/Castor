@@ -4,6 +4,7 @@
 #include "app/terminal/terminal_item.h"
 #include "app/terminal/terminal_profile.h"
 #include "app/ui/icon_provider.h"
+#include "app/ui/markdown_rich_decor.h"
 #include "app/ui/transcript_selection_area.h"
 #include "app/viewer/code_document_model.h"
 #include "core/storage/workspace_layout.h"
@@ -58,6 +59,7 @@ int main(int argc, char *argv[]) {
     // Register C++ QML types and construct the core desktop controllers.
     qmlRegisterType<TerminalItem>("Castor", 1, 0, "CastorTerminal");
     qmlRegisterType<CodeDocumentModel>("Castor", 1, 0, "CodeDocumentModel");
+    qmlRegisterType<MarkdownRichDecor>("Castor", 1, 0, "MarkdownRichDecor");
     qmlRegisterType<TranscriptSelectionArea>("Castor", 1, 0, "TranscriptSelectionArea");
     qmlRegisterUncreatableType<TranscriptUnit>("Castor", 1, 0, "TranscriptUnit",
                                                QStringLiteral("TranscriptUnit is an attached property"));

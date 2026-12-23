@@ -80,6 +80,18 @@ Item {
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
 
+            MarkdownRichDecor {
+                anchors.fill: parent
+                z: -1
+                targetText: proseEdit
+                codeFillColor: Theme.inlineCodeBg
+                codeBorderColor: Theme.inlineCodeBorder
+                checkFillColor: Theme.m3Primary
+                checkGlyphColor: Theme.m3PrimaryFg
+                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                uiScale: Theme.uiScale
+            }
+
             TranscriptUnit.messageSeq: root.messageSeq
             TranscriptUnit.unitId: root.resolvedUnitId
             TranscriptUnit.sub: 0
@@ -177,6 +189,18 @@ Item {
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
 
+                    MarkdownRichDecor {
+                        anchors.fill: parent
+                        z: -1
+                        targetText: headingEdit
+                        codeFillColor: Theme.inlineCodeBg
+                        codeBorderColor: Theme.inlineCodeBorder
+                        checkFillColor: Theme.m3Primary
+                        checkGlyphColor: Theme.m3PrimaryFg
+                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        uiScale: Theme.uiScale
+                    }
+
                     TranscriptUnit.messageSeq: root.messageSeq
                     TranscriptUnit.unitId: root.resolvedUnitId
                     TranscriptUnit.sub: 0
@@ -210,6 +234,18 @@ Item {
             font.weight: Font.Normal
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
+
+            MarkdownRichDecor {
+                anchors.fill: parent
+                z: -1
+                targetText: richEdit
+                codeFillColor: Theme.inlineCodeBg
+                codeBorderColor: Theme.inlineCodeBorder
+                checkFillColor: Theme.m3Primary
+                checkGlyphColor: Theme.m3PrimaryFg
+                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                uiScale: Theme.uiScale
+            }
 
             TranscriptUnit.messageSeq: root.messageSeq
             TranscriptUnit.unitId: root.resolvedUnitId
@@ -419,6 +455,18 @@ Item {
                     selectedTextColor: Theme.textPrimary
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
+
+                    MarkdownRichDecor {
+                        anchors.fill: parent
+                        z: -1
+                        targetText: quoteEdit
+                        codeFillColor: Theme.inlineCodeBg
+                        codeBorderColor: Theme.inlineCodeBorder
+                        checkFillColor: Theme.m3Primary
+                        checkGlyphColor: Theme.m3PrimaryFg
+                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        uiScale: Theme.uiScale
+                    }
 
                     TranscriptUnit.messageSeq: bodyHtml.length > 0 ? root.messageSeq : 0
                     TranscriptUnit.unitId: root.resolvedUnitId

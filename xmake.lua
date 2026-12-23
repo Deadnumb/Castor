@@ -343,6 +343,7 @@ target("castor")
     add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
     add_files("src/app/bridge/git_graph_model.h", "src/app/bridge/git_graph_model.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
+    add_files("src/app/ui/markdown_rich_decor.h", "src/app/ui/markdown_rich_decor.cpp")
     add_files("src/app/ui/transcript_selection_area.h", "src/app/ui/transcript_unit.cpp", "src/app/ui/transcript_selection_area.cpp", "src/app/ui/transcript_selection_export.cpp")
     add_files("src/app/terminal/glyph_rasterizer.h")
     add_files("src/app/terminal/shared_glyph_atlas.h", "src/app/terminal/shared_glyph_atlas.cpp")
@@ -477,6 +478,10 @@ target("castor")
                 {
                     hdr = path.join(proj_dir, "src", "app", "ui", "transcript_selection_area.h"),
                     moc_cpp = path.join(mod_dir, "moc_transcript_selection_area.cpp"),
+                },
+                {
+                    hdr = path.join(proj_dir, "src", "app", "ui", "markdown_rich_decor.h"),
+                    moc_cpp = path.join(mod_dir, "moc_markdown_rich_decor.cpp"),
                 },
             }
             local qmltypes = path.join(mod_dir, "castor.qmltypes")

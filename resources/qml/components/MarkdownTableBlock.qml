@@ -155,6 +155,18 @@ Item {
                                 renderType: Text.NativeRendering
                                 onLinkActivated: function(link) { tableCard.linkActivated(link) }
 
+                                MarkdownRichDecor {
+                                    anchors.fill: parent
+                                    z: -1
+                                    targetText: hdrCellText
+                                    codeFillColor: Theme.inlineCodeBg
+                                    codeBorderColor: Theme.inlineCodeBorder
+                                    checkFillColor: Theme.m3Primary
+                                    checkGlyphColor: Theme.m3PrimaryFg
+                                    uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                    uiScale: Theme.uiScale
+                                }
+
                                 TranscriptUnit.messageSeq: tableCard.messageSeq
                                 TranscriptUnit.unitId: tableCard.unitId
                                 TranscriptUnit.sub: index
@@ -229,6 +241,18 @@ Item {
                                     selectedTextColor: Theme.textPrimary
                                     renderType: Text.NativeRendering
                                     onLinkActivated: function(link) { tableCard.linkActivated(link) }
+
+                                    MarkdownRichDecor {
+                                        anchors.fill: parent
+                                        z: -1
+                                        targetText: bodyCellText
+                                        codeFillColor: Theme.inlineCodeBg
+                                        codeBorderColor: Theme.inlineCodeBorder
+                                        checkFillColor: Theme.m3Primary
+                                        checkGlyphColor: Theme.m3PrimaryFg
+                                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                        uiScale: Theme.uiScale
+                                    }
 
                                     TranscriptUnit.messageSeq: tableCard.messageSeq
                                     TranscriptUnit.unitId: tableCard.unitId

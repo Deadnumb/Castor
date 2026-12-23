@@ -327,14 +327,14 @@ struct Md4cCollector {
                 QString markerHtml;
                 QString markerPlain;
                 if (ld && ld->is_task) {
-                    hangPx = 20;
+                    hangPx = 22;
+                    // Transparent anchor reserves horizontal layout while MarkdownRichDecor draws
+                    // a crisp vector Material 3 rounded checkbox aligned to body cap-height.
                     if (ld->task_mark == 'x' || ld->task_mark == 'X') {
-                        markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:700;\">&#x2611;</span>&nbsp;&nbsp;")
-                                         .arg(taskCheckedColor);
+                        markerHtml = QStringLiteral("<span style=\"color:rgba(0,0,0,0);font-size:15px;\">&#x2611;</span>&nbsp;&nbsp;");
                         markerPlain = QStringLiteral("[x] ");
                     } else {
-                        markerHtml = QStringLiteral("<span style=\"color:%1;\">&#x2610;</span>&nbsp;&nbsp;")
-                                         .arg(taskUncheckedColor);
+                        markerHtml = QStringLiteral("<span style=\"color:rgba(0,0,0,0);font-size:15px;\">&#x2610;</span>&nbsp;&nbsp;");
                         markerPlain = QStringLiteral("[ ] ");
                     }
                 } else if (!listStack.isEmpty() && listStack.last().ordered) {
@@ -624,9 +624,11 @@ struct Md4cCollector {
         case MD_SPAN_DEL: openHtml = QStringLiteral("<s>"); closeHtml = QStringLiteral("</s>"); break;
         case MD_SPAN_CODE:
             inInlineCode = true;
-            openHtml = QStringLiteral("<span style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;background-color:%1;color:%2;\">&#8201;")
-                           .arg(codeBg, codeFg);
-            closeHtml = QStringLiteral("&#8201;</span>");
+            // Symmetric non-breaking thin spacers sit outside <code> so copied code stays clean
+            // while MarkdownRichDecor paints rounded, tightly-framed pills behind the glyphs.
+            openHtml = QStringLiteral("<span style=\"font-size:10px;\">&nbsp;</span><code style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;color:%1;\">")
+                           .arg(codeFg);
+            closeHtml = QStringLiteral("</code><span style=\"font-size:10px;\">&nbsp;</span>");
             break;
         case MD_SPAN_A: {
             auto *ad = static_cast<MD_SPAN_A_DETAIL *>(detail);
@@ -659,7 +661,7 @@ struct Md4cCollector {
         case MD_SPAN_STRONG: targetBuf() += QStringLiteral("</strong>"); break;
         case MD_SPAN_EM: targetBuf() += QStringLiteral("</i>"); break;
         case MD_SPAN_DEL: targetBuf() += QStringLiteral("</s>"); break;
-        case MD_SPAN_CODE: inInlineCode = false; targetBuf() += QStringLiteral("&#8201;</span>"); break;
+        case MD_SPAN_CODE: inInlineCode = false; targetBuf() += QStringLiteral("</code><span style=\"font-size:10px;\">&nbsp;</span>"); break;
         case MD_SPAN_A: targetBuf() += QStringLiteral("</a>"); break;
         default: break;
         }

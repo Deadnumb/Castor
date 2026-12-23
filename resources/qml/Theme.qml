@@ -288,6 +288,12 @@ QtObject {
     readonly property color inlineCodeBg: pure
         ? Qt.rgba(1, 1, 1, 0.10)
         : (dark ? Qt.rgba(1, 1, 1, 0.065) : mdColor.surface_container)
+    readonly property color inlineCodeBorder: pure
+        ? Qt.rgba(1, 1, 1, 0.14)
+        : (dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.09))
+    readonly property color taskCheckUncheckedBorder: pure
+        ? Qt.rgba(0.82, 0.86, 0.94, 0.45)
+        : mdColor.outline
     readonly property color codeText: pure ? "#F1F5F9" : mdColor.on_surface
 
     // Markdown Table, Diff & Semantic Callout Tokens
