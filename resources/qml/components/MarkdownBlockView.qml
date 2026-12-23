@@ -135,10 +135,10 @@ Item {
             readonly property int level: (root.block && root.block.level) ? root.block.level : 2
             readonly property int topGap: {
                 if (root.blockIndex <= 0) return 0
-                if (level === 1) return Math.round((root.compact ? 16 : 20) * Theme.uiScale)
-                if (level === 2) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
-                if (level === 3) return Math.round((root.compact ? 10 : 12) * Theme.uiScale)
-                return Math.round((root.compact ? 6 : 8) * Theme.uiScale)
+                if (level === 1) return Math.round((root.compact ? 20 : 24) * Theme.uiScale)
+                if (level === 2) return Math.round((root.compact ? 18 : 22) * Theme.uiScale)
+                if (level === 3) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
+                return Math.round((root.compact ? 10 : 14) * Theme.uiScale)
             }
 
             ColumnLayout {
@@ -393,7 +393,7 @@ Item {
                     text: quoteCard.calloutTitle
                     font.family: Theme.uiFont
                     font.pixelSize: root.sf(Theme.fontSm)
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Bold
                     color: (quoteCard.calloutType === "warning" || quoteCard.calloutType === "caution")
                         ? quoteCard.accentColor
                         : Theme.textPrimary

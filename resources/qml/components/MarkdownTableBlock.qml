@@ -224,7 +224,7 @@ Item {
                                     font.family: Theme.uiFont
                                     font.pixelSize: tableCard.sf(Theme.fontSm)
                                     font.weight: Font.Normal
-                                    color: Theme.textPrimary
+                                    color: Theme.textBody
                                     selectionColor: Theme.accentSelection
                                     selectedTextColor: Theme.textPrimary
                                     renderType: Text.NativeRendering

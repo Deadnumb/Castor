@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
+import Qcm.Material as MD
 import Castor 1.0
 
-// Standard elevated modal/popover container backed by Qt Quick Popup and MultiEffect shadow.
-// Uses spring overshoot pop-in physics and keeps shadow inactive while closed (zero idle VRAM).
+// Standard elevated modal/popover container backed by Qcm.Material analytic 9-patch GPU shadow.
+// Zero offscreen FBO cost and zero idle VRAM while closed.
 Popup {
     id: popup
     parent: Overlay.overlay
@@ -70,20 +70,19 @@ Popup {
     }
 
     enter: Transition {
-        enabled: !castorVerifyOffscreen
         ParallelAnimation {
             NumberAnimation {
                 property: "opacity"
-                from: 0.0
+                from: castorVerifyOffscreen ? 1.0 : 0.0
                 to: 1.0
-                duration: Math.round(Theme.motionFastMs * Theme.motionScale)
+                duration: castorVerifyOffscreen ? 0 : Math.round(Theme.motionFastMs * Theme.motionScale)
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 property: "scale"
-                from: 0.94
+                from: castorVerifyOffscreen ? 1.0 : 0.94
                 to: 1.0
-                duration: Math.round(Theme.motionSpringPopMs * Theme.motionScale)
+                duration: castorVerifyOffscreen ? 0 : Math.round(Theme.motionSpringPopMs * Theme.motionScale)
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeSpringPopCurve
             }
@@ -91,46 +90,30 @@ Popup {
     }
 
     exit: Transition {
-        enabled: !castorVerifyOffscreen
         ParallelAnimation {
             NumberAnimation {
                 property: "opacity"
                 from: 1.0
                 to: 0.0
-                duration: Math.round(Theme.motionInstantMs * Theme.motionScale)
+                duration: castorVerifyOffscreen ? 0 : Math.round(Theme.motionInstantMs * Theme.motionScale)
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 property: "scale"
                 from: 1.0
-                to: 0.96
-                duration: Math.round(Theme.motionInstantMs * Theme.motionScale)
+                to: castorVerifyOffscreen ? 1.0 : 0.96
+                duration: castorVerifyOffscreen ? 0 : Math.round(Theme.motionInstantMs * Theme.motionScale)
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeSnappyCloseCurve
             }
         }
     }
 
-    background: Item {
-        Rectangle {
-            id: surfaceRect
-            anchors.fill: parent
-            radius: Theme.radiusComposer
-            color: Theme.popoverBg
-            border.width: 1
-            border.color: Theme.borderStrong
-        }
-
-        MultiEffect {
-            anchors.fill: surfaceRect
-            source: surfaceRect
-            visible: popup.opened && !castorVerifyOffscreen
-            shadowEnabled: visible
-            shadowColor: Theme.shadowColor
-            shadowBlur: 0.65
-            shadowVerticalOffset: Math.max(4, Theme.shadowOffsetY * 2)
-            shadowHorizontalOffset: 0
-            autoPaddingEnabled: true
-        }
+    background: MD.ElevationRectangle {
+        radius: Theme.radiusComposer
+        color: Theme.popoverBg
+        border.width: 1
+        border.color: Theme.borderStrong
+        elevation: popup.opened ? MD.Token.elevation.level3 : MD.Token.elevation.level0
     }
 }

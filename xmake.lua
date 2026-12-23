@@ -89,6 +89,31 @@ rule("castor.ghostty_vt")
     end)
 rule_end()
 
+rule("castor.qml_material")
+    on_load(function (target)
+        local install_dir = path.join(os.projectdir(), "build", "deps", "qml_material", "install")
+        target:add("includedirs", path.join(install_dir, "include"))
+        target:add("linkdirs", path.join(install_dir, "lib"))
+        target:add("links", "qml_materialplugin", "qml_material_layoutsplugin", "qml_material", "qml_material_layouts", "material_color")
+        target:add("defines", "QML_MATERIAL_STATIC_DEFINE")
+    end)
+    before_build(function (target)
+        import("lib.detect.find_tool")
+        local fetch_script = path.join(os.projectdir(), "scripts", "fetch_qml_material.py")
+        local py = find_tool("python") or find_tool("python3")
+        assert(py, "Python 3 not found on PATH; required to fetch QmlMaterial")
+        os.execv(py.program, {fetch_script})
+    end)
+    before_link(function (target)
+        if target:is_plat("windows") then
+            local init_dir = path.join(os.projectdir(), "build", "deps", "qml_material", "install", "init")
+            for _, obj in ipairs(os.files(path.join(init_dir, "*.obj"))) do
+                target:add("ldflags", obj, {force = true})
+            end
+        end
+    end)
+rule_end()
+
 -- Statically compiled built-in tree-sitter grammar parsers (pure C).
 target("castor_ts_grammars")
     set_kind("static")
@@ -302,11 +327,11 @@ target_end()
 
 -- Qt 6 Quick native desktop shell (sole target allowed to link Qt 6 LGPLv3 modules).
 target("castor")
-    add_rules("qt.quickapp", "castor.ghostty_vt")
+    add_rules("qt.quickapp", "castor.ghostty_vt", "castor.qml_material")
     set_kind("binary")
 
     add_deps("castor_core")
-    add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtSvg", "QtTest")
+    add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQmlModels", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtQuickShapes", "QtSvg", "QtTest")
     add_packages("md4c")
     add_includedirs("src")
 
@@ -403,11 +428,20 @@ target("castor")
                     targetfile
                 })
             end
-            for _, qt_dll in ipairs({"Qt6Test.dll", "Qt6Svg.dll"}) do
+            for _, qt_dll in ipairs({"Qt6Test.dll", "Qt6Svg.dll", "Qt6QuickShapes.dll", "Qt6QmlModels.dll"}) do
                 local src_dll = path.join(qt_dir, "bin", qt_dll)
                 local dst_dll = path.join(targetdir, qt_dll)
                 if os.isfile(src_dll) and (not os.isfile(dst_dll) or os.mtime(src_dll) > os.mtime(dst_dll)) then
                     os.cp(src_dll, dst_dll)
+                end
+            end
+            local shapes_src = path.join(qt_dir, "qml", "QtQuick", "Shapes")
+            local shapes_dst = path.join(targetdir, "qml", "QtQuick", "Shapes")
+            if os.isdir(shapes_src) and not os.isfile(path.join(shapes_dst, "qmldir")) then
+                os.mkdir(shapes_dst)
+                for _, sf in ipairs({"qmldir", "plugins.qmltypes", "qmlshapesplugin.dll"}) do
+                    local sp = path.join(shapes_src, sf)
+                    if os.isfile(sp) then os.cp(sp, path.join(shapes_dst, sf)) end
                 end
             end
 
@@ -502,11 +536,12 @@ target("castor")
             local sep = is_host("windows") and ";" or ":"
             local qt_qml = path.join(qt_dir, "qml"):gsub("\\", "/")
             local build_qml_slash = qml_build_dir:gsub("\\", "/")
+            local qm_qml_slash = path.join(proj_dir, "build", "deps", "qml_material", "install", "qml"):gsub("\\", "/")
             local doc_dir = path.join(qt_dir, "doc"):gsub("\\", "/")
             io.writefile(path.join(proj_dir, ".qmlls.ini"),
                 "[General]\n" ..
                 "buildDir=" .. build_qml_slash .. "\n" ..
-                "importPaths=" .. qt_qml .. sep .. build_qml_slash .. "\n" ..
+                "importPaths=" .. qt_qml .. sep .. build_qml_slash .. sep .. qm_qml_slash .. "\n" ..
                 "docDir=" .. doc_dir .. "\n" ..
                 "no-cmake-calls=true\n")
         end

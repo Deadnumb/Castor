@@ -1,9 +1,9 @@
 import QtQuick
+import Qcm.Material as MD
 import Castor 1.0
 import "../components"
 
-// Standard accessible icon button with spring tactile feedback and built-in keycap Tooltip.
-// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
+// Standard accessible icon button backed by Qcm.Material Skia ripple, state layers, and keycap tooltip.
 Rectangle {
     id: root
     property string iconName: ""
@@ -13,6 +13,7 @@ Rectangle {
     property int iconSize: Math.round(14 * Theme.uiScale)
     property real strokeWidth: 1.6
     property real iconRotation: 0.0
+    property bool iconFill: false
     property bool active: false
     property bool darkSurface: false
     property bool danger: false
@@ -24,15 +25,15 @@ Rectangle {
     implicitWidth: Math.round(28 * Theme.uiScale)
     implicitHeight: Math.round(28 * Theme.uiScale)
     radius: Theme.radiusControl
-    scale: (radius > 0) ? (ma.pressed ? 0.92 : (ma.containsMouse ? 1.03 : 1.0)) : 1.0
+    scale: (radius > 0 && io.pressed) ? 0.94 : 1.0
     color: {
-        if (danger && ma.containsMouse) return Theme.dangerHoverBg
-        if (active) return darkSurface ? Theme.termActiveBg : Theme.sidebarActiveBg
-        if (ma.containsMouse) return darkSurface ? Theme.termHoverBg : Theme.btnHover
+        if (danger && hoverHandler.hovered) return Theme.dangerHoverBg
+        if (active) return darkSurface ? Theme.termActiveBg : Theme.m3SecondaryContainer
         return "transparent"
     }
 
     Behavior on scale {
+        enabled: Theme.motionScale > 0
         NumberAnimation {
             duration: Theme.motionFastMs
             easing.type: Easing.BezierSpline
@@ -43,34 +44,53 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
 
+    MD.InteractionObserver {
+        id: io
+        source: clickTarget.interactionSource
+    }
+
+    MD.Ripple {
+        anchors.fill: parent
+        radius: root.radius
+        interactionSource: clickTarget.interactionSource
+        color: root.danger
+               ? Theme.dangerHoverFg
+               : (root.darkSurface ? Theme.termIconActive : Theme.textPrimary)
+        animationsEnabled: !castorVerifyOffscreen && Theme.motionScale > 0
+    }
+
     VectorIcon {
         anchors.centerIn: parent
         width: root.iconSize
         height: root.iconSize
         name: root.iconName
         strokeWidth: root.strokeWidth
+        fill: root.iconFill
         rotation: root.iconRotation
         color: {
             if (root.preserveIconColor) return Theme.textPrimary
-            if (root.danger && ma.containsMouse) return Theme.dangerHoverFg
-            if (root.active) return root.darkSurface ? Theme.termIconActive : Theme.textPrimary
-            if (ma.containsMouse) return root.darkSurface ? Theme.termIconActive : Theme.textPrimary
+            if (root.danger && hoverHandler.hovered) return Theme.dangerHoverFg
+            if (root.active) return root.darkSurface ? Theme.termIconActive : Theme.m3OnSecondaryContainer
+            if (hoverHandler.hovered) return root.darkSurface ? Theme.termIconActive : Theme.textPrimary
             return root.darkSurface ? Theme.termTextMuted : Theme.textSecondary
         }
     }
 
     CastorTooltip {
-        visible: !root.suppressTooltip && !root._dismissedByClick && root.tooltipText.length > 0 && ma.containsMouse && !ma.pressed
+        visible: !root.suppressTooltip && !root._dismissedByClick && root.tooltipText.length > 0 && hoverHandler.hovered && !io.pressed
         text: root.tooltipText
         shortcut: root.tooltipShortcut
     }
 
-    MouseArea {
-        id: ma
-        anchors.fill: parent
-        hoverEnabled: true
+    HoverHandler {
+        id: hoverHandler
         cursorShape: Qt.PointingHandCursor
-        onExited: root._dismissedByClick = false
+        onHoveredChanged: if (!hovered) root._dismissedByClick = false
+    }
+
+    MD.Clickable {
+        id: clickTarget
+        anchors.fill: parent
         onClicked: {
             root._dismissedByClick = true
             root.clicked()

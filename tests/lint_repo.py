@@ -167,6 +167,7 @@ QML_RAW_POPUP_RE = re.compile(r"(?<![A-Za-z0-9_])Popup\s*\{")
 QML_RAW_TOOLTIP_RE = re.compile(r"(?<![A-Za-z0-9_])ToolTip\s*\{")
 QML_RAW_MENU_RE = re.compile(r"(?<![A-Za-z0-9_])Menu\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
+QML_MATERIAL_IMPORT_RE = re.compile(r"^\s*import\s+Qcm\.Material\b")
 
 # Fake editable-input chrome: read-only display blocks must never mimic editable fields.
 FAKE_INPUT_COLOR_RE = re.compile(r"^\s*color\s*:[^;]*\bTheme\.inputBg\b")
@@ -772,6 +773,54 @@ def check_qml_panel_manifest(root: Path) -> list[str]:
         for panel in sorted(panels_dir.glob("*.qml"))
         if panel.name not in APPROVED_QML_PANELS
     ]
+
+
+def check_qml_m3_foundation(root: Path) -> list[str]:
+    """Verify Qcm.Material color tokens, icons, analytic shadows, and font priority stay intact."""
+    if not (root / ".qmllint.ini").is_file():
+        return []
+    violations: list[str] = []
+
+    theme_qml = root / "resources" / "qml" / "Theme.qml"
+    if theme_qml.is_file():
+        text = theme_qml.read_text(encoding="utf-8", errors="replace")
+        if "import Qcm.Material" not in text or "MD.Token.color" not in text:
+            violations.append(
+                "resources/qml/Theme.qml:1 [qml-m3-foundation] Theme.qml must import Qcm.Material "
+                "and bind surface/accent tokens from MD.Token.color."
+            )
+
+    vector_icon = root / "resources" / "qml" / "components" / "VectorIcon.qml"
+    if vector_icon.is_file():
+        text = vector_icon.read_text(encoding="utf-8", errors="replace")
+        if "import Qcm.Material" not in text or "MD.Icon" not in text:
+            violations.append(
+                "resources/qml/components/VectorIcon.qml:1 [qml-m3-foundation] VectorIcon.qml must "
+                "render standard UI glyphs through Qcm.Material MD.Icon."
+            )
+
+    for rel in ("resources/qml/ui/CastorPopup.qml", "resources/qml/ui/CastorSurface.qml"):
+        p = root / rel
+        if p.is_file():
+            code = "\n".join(strip_line_comment(line) for line in p.read_text(encoding="utf-8", errors="replace").splitlines())
+            if "MD.ElevationRectangle" not in code or "MultiEffect" in code:
+                violations.append(
+                    f"{rel}:1 [qml-m3-foundation] Elevated UI primitives must use "
+                    f"MD.ElevationRectangle analytic GPU shadows rather than offscreen MultiEffect."
+                )
+
+    win_ui = root / "src" / "platform" / "desktop" / "win_platform_ui.cpp"
+    if win_ui.is_file():
+        text = win_ui.read_text(encoding="utf-8", errors="replace")
+        idx_var = text.find("Segoe UI Variable Text")
+        idx_yahei = text.find("Microsoft YaHei UI")
+        if idx_var < 0 or (idx_yahei >= 0 and idx_yahei < idx_var):
+            violations.append(
+                "src/platform/desktop/win_platform_ui.cpp:1 [qml-m3-foundation] Windows default "
+                "UI font stack must prioritize 'Segoe UI Variable Text' ahead of 'Microsoft YaHei UI'."
+            )
+
+    return violations
 
 
 def _find_enclosing_brace(lines: list[str], start_line: int, start_col: int | None) -> tuple[int, int]:
@@ -1967,6 +2016,11 @@ def lint_repo(root: Path) -> list[str]:
                             f"{rel}:{idx} [qml-no-magic-easing] Inline bezierCurve array outside Theme.qml; "
                             f"use Theme.ease*Curve tokens."
                         )
+                if rel.startswith("resources/qml/panels/") and QML_MATERIAL_IMPORT_RE.search(code):
+                    violations.append(
+                        f"{rel}:{idx} [qml-m3-layering] Panels must not import Qcm.Material directly; "
+                        f"compose Theme.qml, VectorIcon, and resources/qml/ui/ primitives instead."
+                    )
                 if not rel.startswith("resources/qml/ui/"):
                     if QML_RAW_SCROLLBAR_RE.search(code):
                         violations.append(
@@ -2023,6 +2077,7 @@ def lint_repo(root: Path) -> list[str]:
     violations.extend(check_architecture_drift(root, xmake_text))
     violations.extend(check_skill_ref_drift(root))
     violations.extend(check_qml_panel_manifest(root))
+    violations.extend(check_qml_m3_foundation(root))
     violations.extend(check_theme_codegen(root))
     violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))

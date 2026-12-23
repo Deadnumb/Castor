@@ -19,9 +19,15 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QtQml/QQmlExtensionPlugin>
 #include <QQuickWindow>
 #include <QTimer>
 #include <memory>
+
+#ifdef QML_MATERIAL_STATIC_DEFINE
+Q_IMPORT_QML_PLUGIN(Qcm_MaterialPlugin)
+Q_IMPORT_QML_PLUGIN(Qcm_Material_LayoutsPlugin)
+#endif
 
 int main(int argc, char *argv[]) {
     const castor::app::LaunchOptions opts = castor::app::parseLaunchOptions(argc, argv);
@@ -93,6 +99,7 @@ int main(int argc, char *argv[]) {
 
     // Expose backend services to QML and wire the native window + optional debug bridge.
     QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/"));
     engine.addImageProvider(QStringLiteral("castor-icon"), new CastorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHost"), &windowHost);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);

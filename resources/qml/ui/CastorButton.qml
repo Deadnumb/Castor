@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
+import Qcm.Material as MD
 import Castor 1.0
 import "../components"
 
-// Standard accessible Castor button with spring press physics and optional keycap tooltip.
-// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
+// Standard accessible Castor button backed by Qcm.Material Skia ripple and state layers.
 Rectangle {
     id: root
     property string text: ""
@@ -20,16 +20,17 @@ Rectangle {
     implicitHeight: Math.round(30 * Theme.uiScale)
     implicitWidth: row.implicitWidth + Math.round(20 * Theme.uiScale)
     radius: Theme.radiusControl
-    scale: ma.pressed ? 0.96 : 1.0
+    scale: io.pressed ? 0.97 : 1.0
     color: {
-        if (variant === "accent") return ma.containsMouse ? Theme.accentHover : Theme.accent
-        if (variant === "ghost") return (ma.containsMouse || active) ? Theme.btnHover : "transparent"
-        return ma.containsMouse ? Theme.btnHover : Theme.btnBg
+        if (variant === "accent") return Theme.accent
+        if (variant === "ghost") return active ? Theme.m3SecondaryContainer : "transparent"
+        return Theme.btnBg
     }
     border.width: variant === "surface" ? 1 : 0
     border.color: Theme.btnBorder
 
     Behavior on scale {
+        enabled: Theme.motionScale > 0
         NumberAnimation {
             duration: Theme.motionFastMs
             easing.type: Easing.BezierSpline
@@ -40,6 +41,19 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
 
+    MD.InteractionObserver {
+        id: io
+        source: clickTarget.interactionSource
+    }
+
+    MD.Ripple {
+        anchors.fill: parent
+        radius: root.radius
+        interactionSource: clickTarget.interactionSource
+        color: root.variant === "accent" ? Theme.accentForeground : Theme.textPrimary
+        animationsEnabled: !castorVerifyOffscreen && Theme.motionScale > 0
+    }
+
     RowLayout {
         id: row
         anchors.centerIn: parent
@@ -47,10 +61,12 @@ Rectangle {
 
         VectorIcon {
             visible: root.iconName.length > 0
-            Layout.preferredWidth: Math.round(13 * Theme.uiScale)
-            Layout.preferredHeight: Math.round(13 * Theme.uiScale)
+            Layout.preferredWidth: Math.round(14 * Theme.uiScale)
+            Layout.preferredHeight: Math.round(14 * Theme.uiScale)
             name: root.iconName
-            color: root.variant === "accent" ? Theme.accentForeground : Theme.textSecondary
+            color: root.variant === "accent"
+                   ? Theme.accentForeground
+                   : (root.active ? Theme.m3OnSecondaryContainer : Theme.textSecondary)
         }
 
         Text {
@@ -59,23 +75,28 @@ Rectangle {
             font.family: Theme.uiFont
             font.pixelSize: Theme.fontSm
             font.weight: Font.Medium
-            color: root.variant === "accent" ? Theme.accentForeground : Theme.textPrimary
+            color: root.variant === "accent"
+                   ? Theme.accentForeground
+                   : (root.active ? Theme.m3OnSecondaryContainer : Theme.textPrimary)
             renderType: Text.NativeRendering
         }
     }
 
     CastorTooltip {
-        visible: !root._dismissedByClick && root.tooltipText.length > 0 && ma.containsMouse && !ma.pressed
+        visible: !root._dismissedByClick && root.tooltipText.length > 0 && hoverHandler.hovered && !io.pressed
         text: root.tooltipText
         shortcut: root.tooltipShortcut
     }
 
-    MouseArea {
-        id: ma
-        anchors.fill: parent
-        hoverEnabled: true
+    HoverHandler {
+        id: hoverHandler
         cursorShape: Qt.PointingHandCursor
-        onExited: root._dismissedByClick = false
+        onHoveredChanged: if (!hovered) root._dismissedByClick = false
+    }
+
+    MD.Clickable {
+        id: clickTarget
+        anchors.fill: parent
         onClicked: {
             root._dismissedByClick = true
             root.clicked()

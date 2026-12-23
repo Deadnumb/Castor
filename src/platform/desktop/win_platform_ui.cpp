@@ -14,16 +14,16 @@ void configurePlatformGraphicsApi()
 QStringList platformUiFallbackFonts()
 {
     return {
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Noto Sans SC"),
         QStringLiteral("Segoe UI Variable Text"),
+        QStringLiteral("Noto Sans SC"),
+        QStringLiteral("Microsoft YaHei UI"),
         QStringLiteral("Segoe UI"),
     };
 }
 
 QString platformDefaultUiFont()
 {
-    return QStringLiteral("Microsoft YaHei UI");
+    return QStringLiteral("Segoe UI Variable Text");
 }
 
 } // namespace castor::platform

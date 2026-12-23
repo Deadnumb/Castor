@@ -93,6 +93,7 @@ Window {
 
     function syncSkinState() {
         Theme.skin = layoutStore.skin
+        Theme.syncMaterialPalette()
         Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
                               ? layoutStore.terminalTheme : "dark"
         Theme.uiScale = layoutStore.uiScale

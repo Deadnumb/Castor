@@ -148,7 +148,7 @@ Rectangle {
                     implicitHeight: Math.round(22 * Theme.uiScale)
                     radius: Theme.radiusSm
                     color: codeCard.wrapLines
-                        ? Theme.sidebarActiveBg
+                        ? Theme.m3SecondaryContainer
                         : (wrapMa.containsMouse ? Theme.btnHover : "transparent")
 
                     Behavior on color { ColorAnimation { duration: Theme.motionInstantMs } }
@@ -160,7 +160,7 @@ Rectangle {
                         font.family: Theme.uiFont
                         font.pixelSize: Math.max(9, codeCard.sf(Theme.fontXs) - 1)
                         font.weight: codeCard.wrapLines ? Font.Medium : Font.Normal
-                        color: codeCard.wrapLines ? Theme.textPrimary : Theme.textMuted
+                        color: codeCard.wrapLines ? Theme.m3OnSecondaryContainer : Theme.textMuted
                         renderType: Text.NativeRendering
                     }
 
@@ -301,7 +301,7 @@ Rectangle {
                 persistentSelection: true
                 wrapMode: codeCard.wrapLines ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                 textFormat: TextEdit.RichText
-                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:150%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
+                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:158%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
                 font: codeCard.codeFont
                 color: Theme.codeText
                 selectionColor: Theme.accentSelection

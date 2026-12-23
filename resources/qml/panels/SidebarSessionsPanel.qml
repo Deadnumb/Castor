@@ -247,36 +247,6 @@ Item {
                                     }
                                 }
 
-                                Rectangle {
-                                    objectName: "badge_" + projGroup.modelData.id
-                                    readonly property int badgeSz: Math.round(20 * Theme.uiScale)
-                                    Layout.preferredWidth: badgeSz
-                                    Layout.preferredHeight: badgeSz
-                                    radius: Theme.radiusSm
-                                    color: Theme.projectBadgeBg
-
-                                    Text {
-                                        visible: !(projGroup.modelData.iconName && projGroup.modelData.iconName.length > 0)
-                                        anchors.centerIn: parent
-                                        text: projGroup.modelData.badgeLetter || "?"
-                                        font.family: Theme.uiFont
-                                        font.pixelSize: Theme.fontXs
-                                        font.weight: Font.DemiBold
-                                        color: Theme.projectBadgeFg
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    VectorIcon {
-                                        visible: Boolean(projGroup.modelData.iconName && projGroup.modelData.iconName.length > 0)
-                                        anchors.centerIn: parent
-                                        width: Math.round(12 * Theme.uiScale)
-                                        height: Math.round(12 * Theme.uiScale)
-                                        name: projGroup.modelData.iconName || ""
-                                        color: Theme.projectBadgeFg
-                                        strokeWidth: 1.8
-                                    }
-                                }
-
                                 Text {
                                     Layout.fillWidth: true
                                     text: projGroup.modelData.name
@@ -363,7 +333,7 @@ Item {
                                         Layout.fillWidth: true
                                         implicitHeight: Theme.rowHeight
                                         radius: Theme.radiusControl
-                                        color: wsWrap.wsActive ? Theme.sidebarActiveBg : (wsHover.hovered ? Theme.sidebarHover : "transparent")
+                                        color: wsWrap.wsActive ? Theme.m3SecondaryContainer : (wsHover.hovered ? Theme.sidebarHover : "transparent")
                                         border.width: wsWrap.wsActive ? 1 : 0
                                         border.color: Theme.sidebarActiveBorder
 
@@ -421,7 +391,8 @@ Item {
                                                 Layout.preferredWidth: Math.round(14 * Theme.uiScale)
                                                 Layout.preferredHeight: Math.round(14 * Theme.uiScale)
                                                 name: wsWrap.modelData.iconName || "layers"
-                                                color: wsWrap.wsActive ? Theme.textPrimary : Theme.textSecondary
+                                                fill: wsWrap.wsActive
+                                                color: wsWrap.wsActive ? Theme.m3OnSecondaryContainer : Theme.textSecondary
                                             }
 
                                             Text {
@@ -433,7 +404,7 @@ Item {
                                                 font.family: Theme.uiFont
                                                 font.pixelSize: Theme.fontSm
                                                 font.weight: wsWrap.wsActive ? Font.DemiBold : Font.Medium
-                                                color: wsWrap.wsActive ? Theme.textPrimary : Theme.textSecondary
+                                                color: wsWrap.wsActive ? Theme.m3OnSecondaryContainer : Theme.textSecondary
                                                 elide: Text.ElideRight
                                                 renderType: Text.NativeRendering
                                             }

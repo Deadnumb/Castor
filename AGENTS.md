@@ -19,7 +19,7 @@ Mechanical rules are enforced by `xmake lint` (`tests/lint_repo.py`) and unit te
 | No WebView / Electron / `xterm.js`, no `EmptyWorkingSet`, no hardcoded personal paths                                                                                                              | `xmake lint` (`[banned-api]`)                                                                                    |
 | No `QtQuick.Shapes`, no Emoji UI icons, no unsolicited UI helper/tutorial captions or shortcut hint bars                                                                                                                                      | `xmake lint` (`[no-qtquick-shapes]`, `[no-emoji-ui]`, `[no-ui-fluff]`)                                                                                |
 | All QML colors, font families, animation durations, and easing curves come from `resources/qml/Theme.qml` (compiled from `resources/themes/vercel.css`)                                              | `xmake lint` (`[theme-tokens-only]`, `[theme-codegen-drift]`, `[qml-no-hardcoded-font]`, `[qml-no-magic-motion]`, `[qml-no-magic-easing]`) |
-| Panels reuse `resources/qml/ui/` primitives (`CastorPopup`, `CastorContextMenu`, `CastorTooltip`, `CastorScrollBar`, `CastorTextField`, `CastorSegmentedControl`, `CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`) and pass Qt 6 `qmllint` (`.qmllint.ini`) | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup]`, `[qml-no-raw-tooltip]`, `[qml-no-raw-menu]`, `[qml-no-raw-popup-backdrop]`, `[qmllint]`) |
+| Panels reuse `resources/qml/ui/` primitives (`CastorPopup`, `CastorContextMenu`, `CastorTooltip`, `CastorScrollBar`, `CastorTextField`, `CastorSegmentedControl`, `CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`) and pass Qt 6 `qmllint` (`.qmllint.ini`); `Qcm.Material` stays isolated inside `Theme.qml`, `VectorIcon.qml`, and `resources/qml/ui/` | `xmake lint` (`[qml-no-raw-scrollbar]`, `[qml-no-raw-popup]`, `[qml-no-raw-tooltip]`, `[qml-no-raw-menu]`, `[qml-no-raw-popup-backdrop]`, `[qml-m3-layering]`, `[qml-m3-foundation]`, `[qmllint]`) |
 | Every `.qml` file under `resources/qml/panels/` is listed in `APPROVED_QML_PANELS` (`tests/lint_repo.py`); a new panel or modal requires explicit operator UI approval first | `xmake lint` (`[qml-panel-manifest]`)                                                            |
 | Dynamic gating on `Animation.Infinite`, `ShaderEffect`, and `MultiEffect`; no `Timer` animation loops; registered `.qsb` shaders; valid skill file path references | `xmake lint` (`[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, `[skill-ref-drift]`) |
 | Interactive QML controls expose `objectName` and `Accessible.name` (or use `resources/qml/ui/`)                                                                                                    | `xmake lint` (`[qml-a11y]`)                                                                                      |
@@ -48,7 +48,7 @@ Check this table and `xmake.lua` before writing >80 lines of non-domain infrastr
 | Syntax highlighting                | `tree-sitter` (`<tree_sitter/api.h>`)                                    |
 | Markdown parsing                   | `md4c` (`<md4c.h>`)                                                      |
 | Terminal VT emulation              | `libghostty-vt`                                                          |
-| Desktop UI                         | Qt 6 Quick (LGPLv3 modules only)                                         |
+| Desktop UI                         | Qt 6 Quick (LGPLv3 modules only) + `Qcm.Material` (`hypengw/QmlMaterial`, MIT + Apache-2.0) |
 
 ## UI Kit Primitives (`resources/qml/ui/`, Reuse First)
 
@@ -56,15 +56,15 @@ All panels and dialogs must compose these shared controls instead of hand-rollin
 
 | Need | Primitive | Contract |
 | :--- | :--- | :--- |
-| Icon action with keycap tooltip | `CastorIconButton` | Spring press physics + built-in `tooltipText` / `tooltipShortcut` |
-| Labeled button (`surface`/`ghost`/`accent`) | `CastorButton` | Spring press physics + `Theme.accent` monochrome primary |
-| Modal dialog / anchored dropdown | `CastorPopup` | Spring pop-in + `MultiEffect` shadow (0 idle VRAM while closed) |
+| Icon action with keycap tooltip | `CastorIconButton` | `MD.Ripple` Skia state layer + spring press + built-in `tooltipText` / `tooltipShortcut` |
+| Labeled button (`surface`/`ghost`/`accent`) | `CastorButton` | `MD.Ripple` Skia state layer + `Theme.accent` M3 neutral-slate primary |
+| Modal dialog / anchored dropdown | `CastorPopup` | Spring pop-in + `MD.ElevationRectangle` analytic 9-patch GPU shadow (zero offscreen FBO) |
 | Right-click context menu | `CastorContextMenu` | Single shared window instance via `contextMenuHost.openContextMenu()`; viewport-clamped, zero per-row popups |
 | Keycap shortcut tooltip | `CastorTooltip` | Dark pill + auto-split `[Ctrl] + [Key]` keycaps |
 | Single-line search / text input | `CastorTextField` | Leading icon/prefix + clear button + focus border |
 | Sliding pill mode switcher | `CastorSegmentedControl` | Spring-animated elevated thumb (`Chat` / `Terminal`, etc.) |
 | Overlay scrollbar & 1px hairline | `CastorScrollBar`, `CastorDivider` | 5px auto-fade scrollbar; crisp `Theme.border` / `soft` hairline |
-| Layered surface & top specular hairline | `CastorSurface` | `"flat"` / `"card"` / `"elevated"` container with dark/pure 1px top highlight and gated `MultiEffect` shadow |
+| Layered surface & top specular hairline | `CastorSurface` | `"flat"` / `"card"` / `"elevated"` container with dark/pure 1px top highlight and `MD.ElevationRectangle` analytic shadow |
 | Animated enter/exit presence | `CastorPresence` | GPU-composited `opacity` + `scale` + `Translate.y` wrapper with asymmetric timing; hides when faded out |
 | Shared sliding highlight pill | `CastorFloatingHighlight` | Tracks `targetItem` in `coordinateSpace` via interruptible `SpringAnimation` |
 | Damped animated list | `CastorSpringList` | `ListView` with `add`/`remove`/`displaced` spring transitions and built-in `CastorScrollBar` |

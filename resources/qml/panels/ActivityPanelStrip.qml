@@ -125,6 +125,7 @@ Rectangle {
                     width: Math.round(17 * Theme.uiScale)
                     height: Math.round(17 * Theme.uiScale)
                     name: actBtn.meta.icon
+                    fill: actBtn.isActive
                     strokeWidth: actBtn.isActive ? 1.85 : 1.55
                     color: (actBtn.isActive || actMa.containsMouse) ? Theme.textPrimary : Theme.textMuted
                 }

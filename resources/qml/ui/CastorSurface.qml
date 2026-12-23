@@ -1,10 +1,10 @@
 import QtQuick
-import QtQuick.Effects
+import Qcm.Material as MD
 import Castor 1.0
 
 // Layered container surface with elevation levels ("flat" | "card" | "elevated").
-// Adds a 1px top specular hairline in dark/pure skins and gates MultiEffect shadow
-// strictly to visible elevated surfaces (zero idle VRAM when flat or hidden).
+// Uses Qcm.Material's analytic 9-patch GPU shadow (zero offscreen FBO) plus a 1px top
+// specular hairline in dark/pure skins.
 Item {
     id: root
 
@@ -21,25 +21,16 @@ Item {
 
     readonly property bool isElevated: elevation === "elevated"
 
-    Rectangle {
+    MD.ElevationRectangle {
         id: bgRect
         anchors.fill: parent
         radius: root.radius
         color: root.color
         border.width: root.borderWidth
         border.color: root.borderColor
-    }
-
-    MultiEffect {
-        anchors.fill: bgRect
-        source: bgRect
-        visible: root.visible && root.isElevated
-        shadowEnabled: visible
-        shadowColor: Theme.shadowColor
-        shadowBlur: Theme.shadowBlur
-        shadowVerticalOffset: Theme.shadowOffsetY
-        shadowHorizontalOffset: 0
-        autoPaddingEnabled: true
+        elevation: (root.visible && root.isElevated && !castorVerifyOffscreen)
+                   ? MD.Token.elevation.level2
+                   : MD.Token.elevation.level0
     }
 
     Rectangle {

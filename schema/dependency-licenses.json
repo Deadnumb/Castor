@@ -124,6 +124,18 @@
       "spdx": "BSD-3-Clause",
       "linking": "dynamic",
       "source": "scripts/fetch_cef.py"
+    },
+    {
+      "name": "qml_material",
+      "spdx": "MIT",
+      "linking": "static",
+      "source": "scripts/fetch_qml_material.py"
+    },
+    {
+      "name": "material-color-utilities",
+      "spdx": "Apache-2.0",
+      "linking": "static",
+      "source": "scripts/fetch_qml_material.py"
     }
   ]
 }

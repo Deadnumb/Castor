@@ -20,10 +20,18 @@ Do not memorize or copy token values into docs or panels. Read the live definiti
 
 Keep UI code strictly layered so visual craft scales without duplicating animation plumbing:
 
-1. **Tokens (`resources/qml/Theme.qml`)**: Single source for colors, typography stacks, spacing, radii, z-layers, durations, easing curves, spring constants, and global `motionScale`.
-2. **UI & Motion Primitives (`resources/qml/ui/`)**: Reusable controls and motion containers (`CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`, `CastorPopup`, `CastorSegmentedControl`, `CastorButton`, `CastorIconButton`, `CastorScrollBar`, etc.).
+1. **Tokens (`resources/qml/Theme.qml`)**: Single source for live Material 3 HCT colors (`Qcm.Material` `MD.Token.color`, `PaletteNeutral`, seed `#4E5B6E`), typography stacks (`Segoe UI Variable Text` + `Noto Sans SC`), spacing, radii, z-layers, durations, easing curves, spring constants, and global `motionScale`.
+2. **UI & Motion Primitives (`resources/qml/ui/`, `resources/qml/components/VectorIcon.qml`)**: Reusable controls wrapping `Qcm.Material` (`MD.Ripple` Skia state layers, `MD.Clickable`, `MD.ElevationRectangle` analytic 9-patch GPU shadows, `MD.Icon` Material Symbols Rounded) plus motion containers (`CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`, `CastorPopup`, `CastorSegmentedControl`, `CastorButton`, `CastorIconButton`, `CastorScrollBar`).
 3. **RHI Shaders (`resources/shaders/`)**: Compiled via Qt `qsb` to cross-backend `.qsb` bytecode (GLSL, HLSL, MSL) for crisp SDF geometry and zero-jank GPU effects where QML rectangles fall short.
-4. **Feature Panels via Slots (`resources/qml/panels/`, `resources/qml/components/`)**: Compose primitives using `default property alias contentData` slots. Standard chrome and motion physics live inside primitives; custom domain content and bespoke visualizations flow freely into slots without inventing parallel wrapper hierarchies.
+4. **Feature Panels via Slots (`resources/qml/panels/`, `resources/qml/components/`)**: Compose primitives using `default property alias contentData` slots. Panels never `import Qcm.Material` directly (`[qml-m3-layering]`); standard M3 chrome and motion live inside `Theme.qml`, `VectorIcon.qml`, and `resources/qml/ui/`.
+
+## Material 3 Desktop Composition (Google AI Studio Standard)
+
+1. **Full-bleed flat panes separated by 1px hairlines**: Sidebars, tab groups, chat, terminal, and inspectors sit flush to window edges with `CastorDivider` (`Theme.border` / `Theme.borderSoft`) — never wrap top-level panes in outer cards, gaps, or drop shadows.
+2. **Tonal surface hierarchy**: In dark mode, sidebars sit deeper than the reading canvas (`Theme.sidebarBg` `#0E0E0F` < `Theme.centerBg` `#131314`). In light mode, sidebars sit gently tinted beside a pure white canvas (`Theme.sidebarBg` `#F5F3F4` vs `Theme.centerBg` `#FFFFFF`). Active selections use `Theme.m3SecondaryContainer` / `Theme.m3OnSecondaryContainer`.
+3. **Elevation belongs exclusively to floating overlays**: Popovers, dropdowns, and dialogs use `CastorPopup` / `CastorSurface` (`MD.ElevationRectangle` analytic GPU shadow, zero offscreen FBO VRAM). Static containers rely on tonal contrast and 1px hairlines.
+4. **Unified Material Symbols iconography**: Standard UI glyphs route through `VectorIcon` (`MD.Icon`, `Text.CurveRendering`) with `fill: true` for active navigation states; `image://castor-icon/` serves only brand and vendor marks.
+5. **Editorial Markdown contrast**: Body prose reads at calm 86%/84% ink (`Theme.textBody`, 172% line-height) while headings and bold spans sit at full `Theme.textPrimary` (`Font.DemiBold`) with asymmetric top/bottom margins and frameless hairline GFM tables.
 
 ## Motion Physics & Choreography
 
@@ -176,5 +184,5 @@ When building a custom fragment or vertex shader under `resources/shaders/`:
 
 ## Verification Before Finishing
 
-1. Run `python tests/lint_repo.py` and confirm zero violations across `qmllint`, token rules, `[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, and `[skill-ref-drift]`.
+1. Run `python tests/lint_repo.py` and confirm zero violations across `qmllint`, token rules, `[qml-m3-layering]`, `[qml-m3-foundation]`, `[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, and `[skill-ref-drift]`.
 2. Verify visual feel and GPU stillness using `.agents/skills/verify/SKILL.md` (capture PNG + MP4 proof for state transitions, inspect frames for clipping or dark-mode border contrast, and confirm zero idle animation loops when quiet).

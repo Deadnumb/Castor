@@ -456,19 +456,19 @@ Rectangle {
                             }
                         }
 
-                        // Gliding 2px bottom active-tab spring indicator bar
+                        // Gliding subtle bottom active-tab spring indicator bar
                         Rectangle {
                             id: activeTabIndicator
                             objectName: "tab_indicator_" + groupRoot.groupId
                             visible: groupRoot._indicatorPositioned && groupRoot._indicatorW > 0
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: Math.round(7 * Theme.uiScale)
+                            anchors.bottomMargin: Math.round(6 * Theme.uiScale)
                             x: groupRoot._indicatorX
                             width: groupRoot._indicatorW
-                            height: 2
+                            height: 1.5
                             radius: 1
                             color: Theme.m3Primary
-                            opacity: 0.88
+                            opacity: 0.78
 
                             Behavior on x {
                                 enabled: groupRoot._indicatorPositioned && !castorHeadlessCheck && Theme.motionScale > 0

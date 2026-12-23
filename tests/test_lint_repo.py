@@ -791,6 +791,46 @@ class TestLintRepo(unittest.TestCase):
         self.assertFalse(any("src/core/json/good.cpp" in x for x in v), v)
         self.assertFalse(any("src/runtime/drivers/codex_protocol.cpp" in x for x in v), v)
 
+    def test_catches_qml_m3_layering_and_foundation_regressions(self) -> None:
+        bad = self._run_on_tree({
+            ".qmllint.ini": "[General]\n",
+            "resources/qml/Theme.qml": "pragma Singleton\nimport QtQuick\nQtObject {}\n",
+            "resources/qml/components/VectorIcon.qml": "import QtQuick\nItem {}\n",
+            "resources/qml/ui/CastorPopup.qml": "import QtQuick\nItem { MultiEffect { visible: parent.visible } }\n",
+            "resources/qml/ui/CastorSurface.qml": "import QtQuick\nItem { MultiEffect { visible: parent.visible } }\n",
+            "src/platform/desktop/win_platform_ui.cpp": 'const char *f = "Microsoft YaHei UI";\n',
+            "resources/qml/panels/Main.qml": "import QtQuick\nimport Qcm.Material as MD\nItem {}\n",
+        })
+        self.assertTrue(any("Main.qml:2 [qml-m3-layering]" in x for x in bad), bad)
+        self.assertTrue(any("Theme.qml:1 [qml-m3-foundation]" in x for x in bad), bad)
+        self.assertTrue(any("VectorIcon.qml:1 [qml-m3-foundation]" in x for x in bad), bad)
+        self.assertTrue(any("CastorPopup.qml:1 [qml-m3-foundation]" in x for x in bad), bad)
+        self.assertTrue(any("CastorSurface.qml:1 [qml-m3-foundation]" in x for x in bad), bad)
+        self.assertTrue(any("win_platform_ui.cpp:1 [qml-m3-foundation]" in x for x in bad), bad)
+
+        good = self._run_on_tree({
+            ".qmllint.ini": "[General]\n",
+            "resources/qml/Theme.qml": (
+                "pragma Singleton\nimport QtQuick\nimport Qcm.Material as MD\n"
+                "QtObject { readonly property var mdColor: MD.Token.color }\n"
+            ),
+            "resources/qml/components/VectorIcon.qml": (
+                "import QtQuick\nimport Qcm.Material as MD\nItem { MD.Icon {} }\n"
+            ),
+            "resources/qml/ui/CastorPopup.qml": (
+                "import QtQuick\nimport Qcm.Material as MD\nItem { MD.ElevationRectangle {} }\n"
+            ),
+            "resources/qml/ui/CastorSurface.qml": (
+                "import QtQuick\nimport Qcm.Material as MD\nItem { MD.ElevationRectangle {} }\n"
+            ),
+            "src/platform/desktop/win_platform_ui.cpp": (
+                'const char *a = "Segoe UI Variable Text"; const char *b = "Microsoft YaHei UI";\n'
+            ),
+            "resources/qml/panels/AgentChatPane.qml": "import QtQuick\nItem {}\n",
+        })
+        m3_hits = [x for x in good if "[qml-m3-" in x]
+        self.assertEqual(m3_hits, [], good)
+
 
 if __name__ == "__main__":
     unittest.main()

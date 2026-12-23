@@ -124,17 +124,17 @@ void applyAppUiFont(QGuiApplication &app, const QString &primary) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     QFontDatabase::setApplicationFallbackFontFamilies(
         QChar::Script_Han,
-        {QStringLiteral("Microsoft YaHei UI"),
-         QStringLiteral("Noto Sans SC"),
+        {QStringLiteral("Noto Sans SC"),
+         QStringLiteral("Microsoft YaHei UI"),
          QStringLiteral("PingFang SC")});
 #endif
     const QStringList cjkSubstitutions = {
-        QStringLiteral("Microsoft YaHei UI"),
         QStringLiteral("Noto Sans SC"),
+        QStringLiteral("Microsoft YaHei UI"),
     };
     const QStringList latinAndMonoFamilies = {
-        QStringLiteral("Segoe UI"),
         QStringLiteral("Segoe UI Variable Text"),
+        QStringLiteral("Segoe UI"),
         QStringLiteral("Geist"),
         QStringLiteral("Inter"),
         QStringLiteral("Cascadia Mono"),
@@ -154,7 +154,7 @@ void applyAppUiFont(QGuiApplication &app, const QString &primary) {
     }
     uiFont.setFamilies(families);
     uiFont.setPixelSize(14);
-    uiFont.setHintingPreference(QFont::PreferVerticalHinting);
+    uiFont.setHintingPreference(QFont::PreferNoHinting);
     app.setFont(uiFont);
 }
 

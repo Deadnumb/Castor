@@ -28,34 +28,34 @@ QString wrapPreSpan(const QString &inner) {
 } // namespace
 
 SyntaxPalette SyntaxPalette::forTheme(bool dark) {
-    // GitHub Dark Default / GitHub Light Default (MIT) palette.
+    // Material 3 editorial syntax palette calibrated for calm dark/light contrast.
     if (dark) {
         return SyntaxPalette{
-            QStringLiteral("#E6EDF3"), // text
-            QStringLiteral("#FF7B72"), // keyword
-            QStringLiteral("#FFA657"), // type / class
-            QStringLiteral("#A5D6FF"), // string
-            QStringLiteral("#79C0FF"), // number
-            QStringLiteral("#8B949E"), // comment
-            QStringLiteral("#D2A8FF"), // function
-            QStringLiteral("#FF7B72"), // operator
-            QStringLiteral("#79C0FF"), // property / attribute
-            QStringLiteral("#79C0FF"), // constant
-            QStringLiteral("#8B949E"), // punctuation
+            QStringLiteral("#E4E2E3"), // text
+            QStringLiteral("#C792EA"), // keyword
+            QStringLiteral("#7FD4E6"), // type / class
+            QStringLiteral("#8BE098"), // string
+            QStringLiteral("#F7B977"), // number
+            QStringLiteral("#6B7485"), // comment
+            QStringLiteral("#82AAFF"), // function
+            QStringLiteral("#C792EA"), // operator
+            QStringLiteral("#7FD4E6"), // property / attribute
+            QStringLiteral("#F7B977"), // constant
+            QStringLiteral("#9CA3AF"), // punctuation
         };
     }
     return SyntaxPalette{
-        QStringLiteral("#24292F"), // text
-        QStringLiteral("#CF222E"), // keyword
-        QStringLiteral("#953800"), // type / class
-        QStringLiteral("#0A3069"), // string
-        QStringLiteral("#0550AE"), // number
+        QStringLiteral("#1B1B1D"), // text
+        QStringLiteral("#7C3AED"), // keyword
+        QStringLiteral("#0E7490"), // type / class
+        QStringLiteral("#15803D"), // string
+        QStringLiteral("#C2410C"), // number
         QStringLiteral("#6E7781"), // comment
-        QStringLiteral("#8250DF"), // function
-        QStringLiteral("#CF222E"), // operator
-        QStringLiteral("#0550AE"), // property / attribute
-        QStringLiteral("#0550AE"), // constant
-        QStringLiteral("#57606A"), // punctuation
+        QStringLiteral("#1D4ED8"), // function
+        QStringLiteral("#7C3AED"), // operator
+        QStringLiteral("#0E7490"), // property / attribute
+        QStringLiteral("#C2410C"), // constant
+        QStringLiteral("#58575A"), // punctuation
     };
 }
 

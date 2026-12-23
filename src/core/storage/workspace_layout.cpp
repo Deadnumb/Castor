@@ -54,7 +54,14 @@ std::vector<std::string> toStdStrings(const QStringList &list) {
     for (const QString &s : list) out.push_back(s.toStdString());
     return out;
 }
-QString detectPlatformDefaultUiFont() { return castor::platform::platformDefaultUiFont(); }
+QString detectPlatformDefaultUiFont() {
+    const QString preferred = castor::platform::platformDefaultUiFont();
+    if (!preferred.isEmpty() && QFontDatabase::hasFamily(preferred)) return preferred;
+    for (const QString &fb : castor::platform::platformUiFallbackFonts()) {
+        if (QFontDatabase::hasFamily(fb)) return fb;
+    }
+    return preferred;
+}
 QString detectDefaultCodeFont() {
     const QStringList families = QFontDatabase::families();
     for (const QString &cand : {
@@ -79,7 +86,7 @@ QStringList collectAvailableUiFonts() {
     const QStringList all = QFontDatabase::families();
     QStringList result{QString()}, rest;
     for (const QString &cand : {
-        QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Segoe UI"), QStringLiteral("Noto Sans SC"),
+        QStringLiteral("Segoe UI Variable Text"), QStringLiteral("Noto Sans SC"), QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI"),
         QStringLiteral("Inter"), QStringLiteral("Geist"), QStringLiteral("HarmonyOS Sans SC"), QStringLiteral("MiSans"), QStringLiteral("PingFang SC"),
     }) {
         for (const QString &f : all)

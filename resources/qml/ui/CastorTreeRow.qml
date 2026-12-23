@@ -1,17 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
+import Qcm.Material as MD
 import Castor 1.0
 import "../components"
 
-// Accessible tree row scaled with Theme.uiScale, supporting monochrome vendor icons
-// and strict traffic-light session status indicators (neutral ring spinner, green, amber, red, or blank).
-// Hover fill snaps instantly (no color animation) so rapid pointer sweeps leave no lingering trail.
+// Accessible tree row scaled with Theme.uiScale, backed by Qcm.Material Skia ripple,
+// M3 secondary-container active tint, and strict traffic-light status indicators.
 Rectangle {
     id: root
     property string label: ""
     property string meta: ""
     property string iconName: ""
-    property color iconColor: active ? Theme.textPrimary : Theme.textSecondary
+    property color iconColor: active ? Theme.m3OnSecondaryContainer : Theme.textSecondary
     property string dotKind: "" // "" | "live"
     property string statusKind: "" // "" | "idle" | "running" | "completed" | "waiting" | "failed"
     property int leftIndent: 8
@@ -28,12 +28,20 @@ Rectangle {
 
     implicitHeight: Theme.rowHeight
     radius: Theme.radiusControl
-    color: active ? Theme.sidebarActiveBg : (ma.containsMouse ? Theme.sidebarHover : "transparent")
+    color: active ? Theme.m3SecondaryContainer : "transparent"
     border.width: active ? 1 : 0
     border.color: Theme.sidebarActiveBorder
 
     Accessible.role: Accessible.ListItem
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.objectName
+
+    MD.Ripple {
+        anchors.fill: parent
+        radius: root.radius
+        interactionSource: clickTarget.interactionSource
+        color: root.active ? Theme.m3OnSecondaryContainer : Theme.textPrimary
+        animationsEnabled: !castorVerifyOffscreen && Theme.motionScale > 0
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -46,6 +54,7 @@ Rectangle {
             Layout.preferredWidth: Math.round(14 * Theme.uiScale)
             Layout.preferredHeight: Math.round(14 * Theme.uiScale)
             name: root.iconName
+            fill: root.active
             color: root.iconColor
         }
 
@@ -55,7 +64,7 @@ Rectangle {
             font.family: Theme.uiFont
             font.pixelSize: Theme.fontSm
             font.weight: root.active ? Font.Medium : Font.Normal
-            color: root.active ? Theme.textPrimary : Theme.textSecondary
+            color: root.active ? Theme.m3OnSecondaryContainer : Theme.textSecondary
             elide: Text.ElideRight
             renderType: Text.NativeRendering
         }
@@ -90,18 +99,21 @@ Rectangle {
         }
     }
 
-    MouseArea {
-        id: ma
-        anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        hoverEnabled: true
+    HoverHandler {
         cursorShape: Qt.PointingHandCursor
+    }
+
+    MD.Clickable {
+        id: clickTarget
+        anchors.fill: parent
+        onClicked: root.clicked()
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
         onClicked: function(mouse) {
-            if (mouse.button === Qt.RightButton) {
-                root.contextMenuRequested(mouse.x, mouse.y)
-            } else {
-                root.clicked()
-            }
+            root.contextMenuRequested(mouse.x, mouse.y)
         }
     }
 }

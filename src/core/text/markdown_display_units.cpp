@@ -32,21 +32,23 @@ QString stripOuterDiv(const QString &html)
     return m.hasMatch() ? m.captured(1) : html;
 }
 
-QString headingFontPercent(int level, bool compact)
+QString headingFontKeyword(int level, bool compact)
 {
+    // Qt QTextHtmlParser ignores percentage font-size; CSS size keywords scale
+    // responsively with the surrounding TextEdit pixelSize (x-large ~1.44x, large ~1.20x).
     if (compact) {
         switch (level) {
-        case 1: return QStringLiteral("140%");
-        case 2: return QStringLiteral("124%");
-        case 3: return QStringLiteral("112%");
-        default: return QStringLiteral("104%");
+        case 1: return QStringLiteral("x-large");
+        case 2: return QStringLiteral("large");
+        case 3: return QStringLiteral("medium");
+        default: return QStringLiteral("small");
         }
     }
     switch (level) {
-    case 1: return QStringLiteral("152%");
-    case 2: return QStringLiteral("124%");
-    case 3: return QStringLiteral("110%");
-    default: return QStringLiteral("102%");
+    case 1: return QStringLiteral("x-large");
+    case 2: return QStringLiteral("large");
+    case 3: return QStringLiteral("medium");
+    default: return QStringLiteral("small");
     }
 }
 
@@ -56,19 +58,19 @@ QString headingToProseHtml(const QVariantMap &blk, bool isFirst, bool compact)
     const int lvl = (rawLevel >= 1 && rawLevel <= 4) ? rawLevel : 2;
     int topGap = 0;
     if (!isFirst) {
-        if (lvl == 1) topGap = compact ? 18 : 22;
-        else if (lvl == 2) topGap = compact ? 16 : 18;
-        else if (lvl == 3) topGap = compact ? 12 : 14;
-        else topGap = compact ? 8 : 10;
+        if (lvl == 1) topGap = compact ? 20 : 26;
+        else if (lvl == 2) topGap = compact ? 18 : 22;
+        else if (lvl == 3) topGap = compact ? 14 : 18;
+        else topGap = compact ? 10 : 14;
     }
-    const int botGap = compact ? (lvl <= 2 ? 6 : 4) : 6;
+    const int botGap = compact ? (lvl <= 2 ? 6 : 4) : (lvl <= 2 ? 8 : 5);
     const int weight = 700;
-    const QString pct = headingFontPercent(lvl, compact);
+    const QString sz = headingFontKeyword(lvl, compact);
     const QString html = blk.value(QStringLiteral("html")).toString();
     const QString extra = QStringLiteral("margin:%1px 0 %2px 0;font-size:%3;font-weight:%4;")
                               .arg(topGap)
                               .arg(botGap)
-                              .arg(pct)
+                              .arg(sz)
                               .arg(weight);
     const QString marginZero = QStringLiteral("margin:0;");
     const qsizetype pos = html.indexOf(marginZero);
@@ -88,7 +90,7 @@ QString blockToProseHtml(const QVariantMap &blk,
                          const QString &quoteColorCss)
 {
     const QString kind = blk.value(QStringLiteral("kind")).toString();
-    const int blockGap = compact ? 8 : 11;
+    const int blockGap = compact ? 10 : 12;
 
     if (kind == QLatin1String("heading")) {
         return headingToProseHtml(blk, isFirst, compact);
@@ -133,7 +135,7 @@ QString blockToProseHtml(const QVariantMap &blk,
             .arg(borderStrongCss, quoteColorCss, inner);
     }
     if (kind == QLatin1String("rule")) {
-        const int vGap = compact ? 7 : 9;
+        const int vGap = compact ? 12 : 16;
         return QStringLiteral(
                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
                    "style=\"margin-top:%1px;margin-bottom:%1px;\">"
@@ -169,9 +171,9 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
         return {};
     }
 
-    const QString borderSoftCss = dark ? QStringLiteral("rgba(255,255,255,0.08)") : QStringLiteral("#EBEBEB");
-    const QString borderStrongCss = dark ? QStringLiteral("#3F3F46") : QStringLiteral("#D4D4D8");
-    const QString quoteColorCss = dark ? QStringLiteral("#A4A4A4") : QStringLiteral("#525252");
+    const QString borderSoftCss = dark ? QStringLiteral("rgba(255,255,255,0.075)") : QStringLiteral("#E4E2E4");
+    const QString borderStrongCss = dark ? QStringLiteral("#474648") : QStringLiteral("#C8C6C7");
+    const QString quoteColorCss = dark ? QStringLiteral("#A8A6A8") : QStringLiteral("#58575A");
 
     QVariantList out;
     out.reserve(rawBlocks.size());

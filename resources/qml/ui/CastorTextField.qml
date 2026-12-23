@@ -24,7 +24,7 @@ Rectangle {
     radius: Theme.radiusControl
     color: Theme.inputBg
     border.width: 1
-    border.color: input.activeFocus ? Theme.borderStrong : Theme.border
+    border.color: input.activeFocus ? Theme.m3Primary : Theme.border
 
     Behavior on border.color { ColorAnimation { duration: Theme.motionInstantMs } }
 
