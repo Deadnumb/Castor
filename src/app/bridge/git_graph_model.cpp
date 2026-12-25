@@ -253,11 +253,11 @@ void GitGraphModel::selectFile(const QString &filePath)
 
 bool GitGraphModel::checkoutRef(const QString &refOrHash)
 {
-    if (m_repoPath.isEmpty() || refOrHash.trimmed().isEmpty()) {
+    const QString target = refOrHash.trimmed();
+    if (m_repoPath.isEmpty() || target.isEmpty()) {
         setError(QStringLiteral("Target ref is empty"));
         return false;
     }
-    const QString target = refOrHash.trimmed();
     const QString err = GitClient::checkoutRef(m_repoPath, target);
     if (!err.isEmpty()) {
         setError(err);
@@ -267,6 +267,56 @@ bool GitGraphModel::checkoutRef(const QString &refOrHash)
     emit repoMutated();
     refresh();
     return true;
+}
+
+QVariantMap GitGraphModel::loadCommitSnapshot(const QString &repoPath, const QString &commitHash) const
+{
+    const QString targetRepo = repoPath.trimmed().isEmpty() ? m_repoPath : repoPath.trimmed();
+    const QString targetHash = commitHash.trimmed();
+    QVariantMap out{
+        {QStringLiteral("hash"), targetHash},
+        {QStringLiteral("shortHash"), targetHash.left(7)},
+        {QStringLiteral("subject"), QString()},
+        {QStringLiteral("author"), QString()},
+        {QStringLiteral("relativeDate"), QString()},
+        {QStringLiteral("files"), QVariantList{}},
+        {QStringLiteral("firstFilePath"), QString()},
+        {QStringLiteral("firstFileDiffLines"), QVariantList{}},
+        {QStringLiteral("error"), QString()},
+    };
+    if (targetRepo.isEmpty() || targetHash.isEmpty()) return out;
+
+    for (const QVariant &v : m_allRows) {
+        const QVariantMap row = v.toMap();
+        if (row.value(QStringLiteral("commitHash")).toString() == targetHash) {
+            out.insert(QStringLiteral("shortHash"), row.value(QStringLiteral("shortHash"), targetHash.left(7)).toString());
+            out.insert(QStringLiteral("subject"), row.value(QStringLiteral("subject")).toString());
+            out.insert(QStringLiteral("author"), row.value(QStringLiteral("author")).toString());
+            out.insert(QStringLiteral("relativeDate"), row.value(QStringLiteral("relativeDate")).toString());
+            break;
+        }
+    }
+
+    QString err;
+    const QVariantList files = GitClient::commitChangedFiles(targetRepo, targetHash, &err);
+    out.insert(QStringLiteral("files"), files);
+    if (!files.isEmpty()) {
+        const QString firstPath = files.first().toMap().value(QStringLiteral("path")).toString();
+        out.insert(QStringLiteral("firstFilePath"), firstPath);
+        out.insert(QStringLiteral("firstFileDiffLines"), GitClient::commitFileDiff(targetRepo, targetHash, firstPath, &err));
+    }
+    if (!err.isEmpty()) out.insert(QStringLiteral("error"), err);
+    return out;
+}
+
+QVariantList GitGraphModel::loadCommitFileDiff(const QString &repoPath, const QString &commitHash, const QString &filePath) const
+{
+    const QString targetRepo = repoPath.trimmed().isEmpty() ? m_repoPath : repoPath.trimmed();
+    if (targetRepo.isEmpty() || commitHash.trimmed().isEmpty() || filePath.trimmed().isEmpty()) {
+        return {};
+    }
+    QString err;
+    return GitClient::commitFileDiff(targetRepo, commitHash.trimmed(), filePath.trimmed(), &err);
 }
 
 bool GitGraphModel::createBranch(const QString &branchName, const QString &targetHash)

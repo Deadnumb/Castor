@@ -139,6 +139,16 @@ public:
                                     const QString &groupId = QString(),
                                     bool preview = true,
                                     const QString &projectPath = QString());
+    // Unified preview/pinned inspection tab opener shared by files, Git Graph, and commit diffs.
+    // Single-click preview replaces the group's single italic preview slot in place; double-click
+    // or drag promotes the tab to pinned so multiple diffs/files can be compared side by side.
+    Q_INVOKABLE QString openPreviewTab(const QString &kind,
+                                       const QString &resourceKey,
+                                       const QString &title,
+                                       const QString &groupId = QString(),
+                                       bool preview = true,
+                                       const QString &projectPath = QString(),
+                                       const QString &icon = QString());
     Q_INVOKABLE bool promotePreviewTab(const QString &tabId);
     Q_INVOKABLE QString findOrFocusSessionTab(const QString &sessionId);
 
@@ -163,6 +173,12 @@ public:
                                               const QString &zone = QStringLiteral("right"));
     Q_INVOKABLE bool resetWorkspaceLayout(const QString &workspaceId = QString());
     Q_INVOKABLE void closeSessionTabs(const QString &sessionId);
+    // Reconciles chat tabs in workspaceId 1:1 with the workspace's agent sessions
+    // while leaving non-chat tabs (terminal, files, git) and split geometry intact.
+    Q_INVOKABLE void syncWorkspaceSessionTabs(const QString &workspaceId, const QVariantList &sessions);
+    Q_INVOKABLE bool bindTabSession(const QString &tabId,
+                                    const QString &sessionId,
+                                    const QString &title = QString());
     Q_INVOKABLE QString splitGroupNewTab(const QString &groupId,
                                          const QString &orientation,
                                          const QString &kind,

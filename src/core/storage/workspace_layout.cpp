@@ -147,31 +147,6 @@ QVariantMap swapLayoutGroupContents(const QVariantMap &node, const QString &sour
     return copy;
 }
 
-// Removes a leaf group from the split tree and promotes its surviving sibling.
-QVariantMap removeGroupFromLayoutTree(const QVariantMap &node, const QString &groupId, bool &removed) {
-    const QString type = node.value(QStringLiteral("type")).toString();
-    if (type == QLatin1String("group")) {
-        if (node.value(QStringLiteral("id")).toString() != groupId) return node;
-        removed = true; return QVariantMap{};
-    }
-    if (type != QLatin1String("split")) return node;
-    bool remFirst = false;
-    const QVariantMap nextFirst = removeGroupFromLayoutTree(node.value(QStringLiteral("first")).toMap(), groupId, remFirst);
-    if (remFirst) {
-        removed = true;
-        if (nextFirst.isEmpty()) return node.value(QStringLiteral("second")).toMap();
-        QVariantMap copy = node; copy.insert(QStringLiteral("first"), nextFirst); return copy;
-    }
-    bool remSecond = false;
-    const QVariantMap nextSecond = removeGroupFromLayoutTree(node.value(QStringLiteral("second")).toMap(), groupId, remSecond);
-    if (remSecond) {
-        removed = true;
-        if (nextSecond.isEmpty()) return node.value(QStringLiteral("first")).toMap();
-        QVariantMap copy = node; copy.insert(QStringLiteral("second"), nextSecond); return copy;
-    }
-    return node;
-}
-
 } // namespace
 
 WorkspaceLayoutStore::WorkspaceLayoutStore(const QString &dataDir, QObject *parent)
@@ -473,53 +448,9 @@ QString WorkspaceLayoutStore::openFileTab(const QString &filePath, const QString
 {
     const QString normPath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
     if (normPath.isEmpty()) return QString();
-    for (const QVariant &v : m_allTabs) {
-        const QVariantMap m = v.toMap();
-        if (m.value(QStringLiteral("filePath")).toString() != normPath) continue;
-        const QString existingId = m.value(QStringLiteral("id")).toString(); const QString existingGrp = castor::storage::findLayoutGroupContainingTab(m_rootNode, existingId);
-        if (existingGrp.isEmpty()) continue;
-        const bool promoted = !preview && promotePreviewTabInternal(existingId, false);
-        activateTab(existingGrp, existingId);
-        if (promoted) emit allTabsChanged();
-        return existingId;
-    }
-    QString destGrp = groupId.isEmpty() ? m_activeGroupId : groupId;
-    if (destGrp.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, destGrp)) destGrp = castor::storage::firstLayoutGroupId(m_rootNode);
     const QString label = title.trimmed().isEmpty() ? QFileInfo(normPath).fileName() : title.trimmed();
-    const QString tabId = QStringLiteral("tab_file_%1").arg(++m_nextId);
-    const QVariantMap tabMeta{
-        {QStringLiteral("id"), tabId}, {QStringLiteral("kind"), QStringLiteral("file")}, {QStringLiteral("title"), label},
-        {QStringLiteral("icon"), iconForTab(QStringLiteral("file"), normPath)}, {QStringLiteral("filePath"), normPath},
-        {QStringLiteral("sessionId"), QString()}, {QStringLiteral("projectPath"), projectPath}, {QStringLiteral("isPreview"), preview},
-    };
-    if (preview && !destGrp.isEmpty()) {
-        const QVariantList grpTabIds = castor::storage::findLayoutGroup(m_rootNode, destGrp).value(QStringLiteral("tabIds")).toList();
-        for (const QVariant &tv : grpTabIds) {
-            const QString candId = tv.toString();
-            if (!tabInfo(candId).value(QStringLiteral("isPreview")).toBool()) continue;
-            bool replaced = false;
-            m_rootNode = castor::storage::replaceTabIdInLayoutGroup(m_rootNode, destGrp, candId, tabId, replaced);
-            if (!replaced) continue;
-            for (int i = 0; i < m_allTabs.size(); ++i) {
-                if (m_allTabs[i].toMap().value(QStringLiteral("id")).toString() == candId) { m_allTabs.removeAt(i); break; }
-            }
-            const bool clearedDirty = m_dirtyTabs.remove(candId);
-            if (clearedDirty) ++m_dirtyRevision;
-            m_allTabs.append(tabMeta);
-            m_activeGroupId = destGrp;
-            ++m_layoutRevision; saveNow();
-            if (clearedDirty) emit dirtyTabsChanged();
-            emit allTabsChanged(); emit layoutChanged();
-            return tabId;
-        }
-    }
-    m_allTabs.append(tabMeta);
-    if (destGrp.isEmpty()) { m_rootNode = makeGroup(QStringLiteral("grp-1"), QVariantList{tabId}, tabId); destGrp = QStringLiteral("grp-1"); }
-    else { bool added = false; m_rootNode = castor::storage::addTabToLayoutGroup(m_rootNode, destGrp, tabId, added); }
-    m_activeGroupId = destGrp;
-    ++m_layoutRevision; saveNow();
-    emit allTabsChanged(); emit layoutChanged();
-    return tabId;
+    return openPreviewTab(QStringLiteral("file"), normPath, label, groupId, preview, projectPath,
+                          iconForTab(QStringLiteral("file"), normPath));
 }
 QString WorkspaceLayoutStore::findOrFocusSessionTab(const QString &sessionId)
 {
@@ -583,28 +514,6 @@ void WorkspaceLayoutStore::closeTab(const QString &tabId) {
     if (clearedDirty) emit dirtyTabsChanged();
     emit allTabsChanged(); emit layoutChanged();
 }
-void WorkspaceLayoutStore::closeGroup(const QString &groupId) {
-    const QString target = groupId.trimmed();
-    if (target.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, target)) return;
-    QSet<QString> removedIds;
-    for (const QVariant &v : castor::storage::findLayoutGroup(m_rootNode, target).value(QStringLiteral("tabIds")).toList())
-        removedIds.insert(v.toString());
-    bool removed = false;
-    const QVariantMap nextRoot = removeGroupFromLayoutTree(m_rootNode, target, removed);
-    if (!removed) return;
-    m_rootNode = nextRoot.isEmpty() ? makeGroup(QStringLiteral("grp-1"), QVariantList{}, QString()) : nextRoot;
-    for (int i = m_allTabs.size() - 1; i >= 0; --i)
-        if (removedIds.contains(m_allTabs[i].toMap().value(QStringLiteral("id")).toString())) m_allTabs.removeAt(i);
-    if (!castor::storage::layoutHasGroup(m_rootNode, m_activeGroupId))
-        m_activeGroupId = castor::storage::firstLayoutGroupId(m_rootNode);
-    sanitizeZoomedGroup();
-    const bool clearedDirty = !removedIds.isEmpty() && m_dirtyTabs.intersects(removedIds);
-    if (clearedDirty) { m_dirtyTabs.subtract(removedIds); ++m_dirtyRevision; }
-    ++m_layoutRevision; saveNow();
-    if (clearedDirty) emit dirtyTabsChanged();
-    if (!removedIds.isEmpty()) emit allTabsChanged();
-    emit layoutChanged();
-}
 void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone)
 {
     if (tabId.isEmpty() || targetGroupId.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, targetGroupId)) return;
@@ -613,6 +522,7 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
     const int sourceTabCount = castor::storage::findLayoutGroup(m_rootNode, sourceGroupId).value(QStringLiteral("tabIds")).toList().size();
     if (zone == QLatin1String("center")) {
         if (sourceGroupId == targetGroupId) { activateTab(targetGroupId, tabId); return; }
+        const bool promoted = promotePreviewTabInternal(tabId, false);
         bool removed = false;
         QVariantMap nextRoot = castor::storage::removeTabFromLayoutTree(m_rootNode, tabId, true, removed);
         if (!removed) return;
@@ -626,10 +536,12 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
         m_activeGroupId = targetGroupId;
         sanitizeZoomedGroup();
         ++m_layoutRevision; saveNow();
+        if (promoted) emit allTabsChanged();
         emit layoutChanged();
         return;
     }
     if (sourceGroupId == targetGroupId && sourceTabCount <= 1) return;
+    const bool promoted = promotePreviewTabInternal(tabId, false);
     const QString orientation = (zone == QLatin1String("top") || zone == QLatin1String("bottom"))
         ? QStringLiteral("vertical") : QStringLiteral("horizontal");
     const bool placeFirst = (zone == QLatin1String("left") || zone == QLatin1String("top"));
@@ -648,6 +560,7 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
     m_rootNode = nextRoot;
     m_activeGroupId = newGroupId; sanitizeZoomedGroup();
     ++m_layoutRevision; saveNow();
+    if (promoted) emit allTabsChanged();
     emit layoutChanged();
 }
 bool WorkspaceLayoutStore::swapGroup(const QString &groupId, const QString &directionOrTarget) {

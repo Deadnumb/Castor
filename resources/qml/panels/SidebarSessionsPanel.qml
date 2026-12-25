@@ -618,7 +618,7 @@ Item {
                                                             const ppath = wsWrap.wsPath.length > 0 ? wsWrap.wsPath : projGroup.projectPath
                                                             const wss = projGroup.projectWorkspaces || []
                                                             const menuItems = [
-                                                                { id: "sess_open", label: "打开会话", icon: "messageSquare", action: function() {
+                                                                { id: "sess_open", label: "切换至此会话", icon: "messageSquare", action: function() {
                                                                     panel.activateWorkspace(wsWrap.wsId)
                                                                     agentBridge.selectSession(sid)
                                                                     panel.openSessionRequested(sid, title)
@@ -634,6 +634,7 @@ Item {
                                                                     const otherWs = wss[i]
                                                                     if (!otherWs || !otherWs.id || otherWs.id === wsWrap.wsId) continue
                                                                     menuItems.push({ id: "sess_move_" + otherWs.id, label: "移至 " + (otherWs.name || ""), icon: "layers", action: function() {
+                                                                        layoutStore.closeSessionTabs(sid)
                                                                         agentBridge.moveSessionToWorkspace(sid, otherWs.id)
                                                                     } })
                                                                 }

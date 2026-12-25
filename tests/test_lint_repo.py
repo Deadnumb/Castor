@@ -878,6 +878,41 @@ class TestLintRepo(unittest.TestCase):
         cfg_hits = [x for x in good if "[markdown-style-config]" in x]
         self.assertEqual(cfg_hits, [], good)
 
+    def test_catches_static_pane_divider_without_sash_or_reason(self) -> None:
+        bad = self._run_on_tree({
+            "resources/qml/panels/DemoPane.qml": (
+                "import QtQuick\nimport QtQuick.Layouts\nimport \"../ui\"\n"
+                "ColumnLayout {\n"
+                "    CastorDivider { Layout.fillWidth: true; soft: true }\n"
+                "    RowLayout {\n"
+                "        CastorDivider { vertical: true; Layout.fillHeight: true }\n"
+                "    }\n"
+                "    Rectangle {\n"
+                "        CastorDivider { anchors { left: parent.left; right: parent.right; top: parent.top } }\n"
+                "    }\n"
+                "}\n"
+            ),
+        })
+        self.assertTrue(any("DemoPane.qml:5 [qml-static-pane-divider]" in x for x in bad), bad)
+        self.assertTrue(any("DemoPane.qml:7 [qml-static-pane-divider]" in x for x in bad), bad)
+        self.assertTrue(any("DemoPane.qml:10 [qml-static-pane-divider]" in x for x in bad), bad)
+
+        good = self._run_on_tree({
+            "resources/qml/panels/DemoPane.qml": (
+                "import QtQuick\nimport QtQuick.Layouts\nimport \"../ui\"\n"
+                "ColumnLayout {\n"
+                "    Rectangle {\n"
+                "        CastorDivider { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }\n"
+                "    }\n"
+                "    CastorSplitSash { Layout.fillWidth: true }\n"
+                "    // static-divider: fixed 4-item settings nav rail\n"
+                "    CastorDivider { vertical: true; Layout.fillHeight: true }\n"
+                "}\n"
+            ),
+        })
+        hits = [x for x in good if "[qml-static-pane-divider]" in x]
+        self.assertEqual(hits, [], good)
+
 
 if __name__ == "__main__":
     unittest.main()

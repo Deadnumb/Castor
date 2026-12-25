@@ -52,8 +52,8 @@ CastorPopup {
         const oldId = wsId
         close()
         agentBridge.removeWorkspace(oldId, true)
-        layoutStore.removeWorkspaceLayout(oldId)
         if (agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
+        layoutStore.removeWorkspaceLayout(oldId)
     }
 
     function saveSettings() {

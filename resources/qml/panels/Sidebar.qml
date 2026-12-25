@@ -46,6 +46,9 @@ Rectangle {
     signal fileActivated(string title, string filePath)
     signal fileDoubleClicked(string title, string filePath)
     signal openGitGraphRequested()
+    signal commitActivated(string commitHash, string shortHash, string subject)
+    signal commitDoubleClicked(string commitHash, string shortHash, string subject)
+    signal commitSplitRight(string commitHash, string shortHash, string subject)
 
     Component.onCompleted: _ready = true
 
@@ -101,15 +104,31 @@ Rectangle {
                 anchors.rightMargin: Math.round(6 * Theme.uiScale)
                 spacing: Math.round(8 * Theme.uiScale)
 
-                VectorIcon {
+                Row {
                     objectName: "brand_logo_icon"
                     Accessible.role: Accessible.Graphic
                     Accessible.name: "Castor"
-                    Layout.preferredWidth: Math.round(100 * Theme.uiScale)
-                    Layout.preferredHeight: Math.round(20 * Theme.uiScale)
                     Layout.alignment: Qt.AlignVCenter
-                    name: "castorLockup"
-                    color: Theme.textPrimary
+                    spacing: Math.round(7 * Theme.uiScale)
+
+                    VectorIcon {
+                        width: Math.round(31 * Theme.uiScale)
+                        height: Math.round(18 * Theme.uiScale)
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "beaverMark"
+                        color: Theme.textPrimary
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Castor"
+                        font.family: Theme.uiFont
+                        font.pixelSize: Math.round(16 * Theme.uiScale)
+                        font.weight: Font.Bold
+                        font.letterSpacing: -0.35
+                        color: Theme.textPrimary
+                        renderType: Text.NativeRendering
+                    }
                 }
 
                 Item { Layout.fillWidth: true }
@@ -202,10 +221,14 @@ Rectangle {
                 function onFileActivated(title, filePath) { sidebar.fileActivated(title, filePath) }
                 function onFileDoubleClicked(title, filePath) { sidebar.fileDoubleClicked(title, filePath) }
                 function onOpenGitGraphRequested() { sidebar.openGitGraphRequested() }
+                function onCommitActivated(commitHash, shortHash, subject) { sidebar.commitActivated(commitHash, shortHash, subject) }
+                function onCommitDoubleClicked(commitHash, shortHash, subject) { sidebar.commitDoubleClicked(commitHash, shortHash, subject) }
+                function onCommitSplitRight(commitHash, shortHash, subject) { sidebar.commitSplitRight(commitHash, shortHash, subject) }
                 function onFocusFilesRequested() { sidebar.activatePanel("files") }
             }
         }
 
+        // static-divider: fixed 38px sidebar action footer strip
         CastorDivider { Layout.fillWidth: true; soft: true }
 
         // SidebarFooter: compact settings gear + circular-ripple theme toggle.
@@ -250,6 +273,7 @@ Rectangle {
         }
     }
 
+    // static-divider: resized interactively by SidebarResizeSash (leftSash) in Main.qml
     CastorDivider {
         vertical: true
         anchors.top: parent.top

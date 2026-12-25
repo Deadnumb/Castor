@@ -122,15 +122,19 @@ QString installLogHandler(const QString &dataDir) {
 
 void applyAppUiFont(QGuiApplication &app, const QString &primary) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Prefer static system CJK faces ahead of Noto Sans SC so Windows DirectWrite
+    // does not collapse DemiBold/italic fallback glyphs to NotoSansSC-VF weight 100.
     QFontDatabase::setApplicationFallbackFontFamilies(
         QChar::Script_Han,
-        {QStringLiteral("Noto Sans SC"),
-         QStringLiteral("Microsoft YaHei UI"),
-         QStringLiteral("PingFang SC")});
+        {QStringLiteral("Microsoft YaHei UI"),
+         QStringLiteral("PingFang SC"),
+         QStringLiteral("Noto Sans CJK SC"),
+         QStringLiteral("Noto Sans SC")});
 #endif
     const QStringList cjkSubstitutions = {
-        QStringLiteral("Noto Sans SC"),
         QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("PingFang SC"),
+        QStringLiteral("Noto Sans SC"),
     };
     const QStringList latinAndMonoFamilies = {
         QStringLiteral("Segoe UI Variable Text"),
@@ -154,7 +158,7 @@ void applyAppUiFont(QGuiApplication &app, const QString &primary) {
     }
     uiFont.setFamilies(families);
     uiFont.setPixelSize(14);
-    uiFont.setHintingPreference(QFont::PreferNoHinting);
+    uiFont.setHintingPreference(QFont::PreferDefaultHinting);
     app.setFont(uiFont);
 }
 

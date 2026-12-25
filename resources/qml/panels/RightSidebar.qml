@@ -87,6 +87,9 @@ Rectangle {
     signal fileActivated(string title, string filePath)
     signal fileDoubleClicked(string title, string filePath)
     signal openGitGraphRequested()
+    signal commitActivated(string commitHash, string shortHash, string subject)
+    signal commitDoubleClicked(string commitHash, string shortHash, string subject)
+    signal commitSplitRight(string commitHash, string shortHash, string subject)
 
     Connections {
         target: agentBridge
@@ -144,6 +147,7 @@ Rectangle {
         }
     }
 
+    // static-divider: resized interactively by SidebarResizeSash (rightSash) in Main.qml
     CastorDivider {
         vertical: true
         anchors.top: parent.top
@@ -276,6 +280,9 @@ Rectangle {
                 function onFileActivated(title, filePath) { rightBar.fileActivated(title, filePath) }
                 function onFileDoubleClicked(title, filePath) { rightBar.fileDoubleClicked(title, filePath) }
                 function onOpenGitGraphRequested() { rightBar.openGitGraphRequested() }
+                function onCommitActivated(commitHash, shortHash, subject) { rightBar.commitActivated(commitHash, shortHash, subject) }
+                function onCommitDoubleClicked(commitHash, shortHash, subject) { rightBar.commitDoubleClicked(commitHash, shortHash, subject) }
+                function onCommitSplitRight(commitHash, shortHash, subject) { rightBar.commitSplitRight(commitHash, shortHash, subject) }
                 function onFocusFilesRequested() { rightBar.activatePanel("files") }
             }
         }

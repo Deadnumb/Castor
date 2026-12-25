@@ -979,6 +979,53 @@ def check_no_fake_input_chrome(rel: str, text: str) -> list[str]:
     return violations
 
 
+STATIC_DIVIDER_EXEMPT_RE = re.compile(r"//\s*static-divider\s*:\s*\S+")
+CASTOR_DIVIDER_HEADER_RE = re.compile(r"(?:^|[\s:;])CastorDivider\s*\{")
+CASTOR_POPUP_ROOT_RE = re.compile(r"^\s*CastorPopup\s*\{", re.MULTILINE)
+
+
+def check_qml_static_pane_divider(rel: str, text: str) -> list[str]:
+    """Require pane-splitting dividers under resources/qml/panels/ to use CastorSplitSash.
+
+    Static CastorDivider hairlines remain allowed for fixed toolbar/header bottom borders,
+    inset card-row rules, transient popup menu separators, or lines carrying an explicit
+    `// static-divider: <reason>` justification when resizing is genuinely unreasonable.
+    """
+    if not rel.startswith("resources/qml/panels/"):
+        return []
+    is_popup = bool(CASTOR_POPUP_ROOT_RE.search(text))
+    violations: list[str] = []
+    lines = text.splitlines()
+    for idx, raw in enumerate(lines):
+        code = strip_line_comment(raw)
+        if "component " in code and "CastorDivider" in code:
+            continue
+        m = CASTOR_DIVIDER_HEADER_RE.search(code)
+        if not m:
+            continue
+        open_col = code.find("{", m.start())
+        block = _qml_block_text(lines, idx, open_col)
+        # Exempt fixed toolbar/header bottom hairlines and inset card-row rules.
+        if re.search(r"\b(?:anchors\.)?bottom\s*:\s*parent\.bottom\b", block):
+            continue
+        if re.search(r"\bLayout\.(?:leftMargin|rightMargin|topMargin|bottomMargin)\s*:", block):
+            continue
+        is_vertical = bool(re.search(r"\bvertical\s*:\s*true\b", block))
+        is_top_split = bool(re.search(r"\b(?:anchors\.)?top\s*:\s*parent\.top\b", block)) and not is_vertical
+        is_full_layout_split = (not is_popup) and bool(re.search(r"\bLayout\.fillWidth\s*:\s*true\b", block))
+        if not (is_vertical or is_top_split or is_full_layout_split):
+            continue
+        prev_line = lines[idx - 1] if idx > 0 else ""
+        if STATIC_DIVIDER_EXEMPT_RE.search(raw) or STATIC_DIVIDER_EXEMPT_RE.search(prev_line):
+            continue
+        violations.append(
+            f"{rel}:{idx + 1} [qml-static-pane-divider] Static CastorDivider separates sibling panes "
+            f"without interactive resizing; replace with CastorSplitSash (resources/qml/ui/CastorSplitSash.qml) "
+            f"or add `// static-divider: <reason>` when resizing is genuinely unreasonable."
+        )
+    return violations
+
+
 def check_qml_accessibility(path: Path, rel: str, lines: list[str]) -> list[str]:
     """Ensure interactive QML blocks expose objectName + accessible naming."""
     violations: list[str] = []
@@ -2138,6 +2185,7 @@ def lint_repo(root: Path) -> list[str]:
             violations.extend(check_qml_idle_gpu_burn(rel, text))
             violations.extend(check_qml_timer_animation(rel, text))
             violations.extend(check_no_fake_input_chrome(rel, text))
+            violations.extend(check_qml_static_pane_divider(rel, text))
             violations.extend(check_qml_shader_registered(root, rel, text, registered_shaders))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
             violations.extend(check_internal_jargon(rel, text, comment_style="c"))

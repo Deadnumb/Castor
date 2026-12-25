@@ -375,7 +375,59 @@ int runWorkspaceLifecycleSelfTest()
     layout.closeSessionTabs(QStringLiteral("sess_4"));
     WS_LIFECYCLE_CHECK(layout.allTabs().isEmpty());
 
-    std::fprintf(stdout, "PASS workspace lifecycle suite (workspace/session CRUD + swap/ensure/split/reset tabs)\n");
+    // Strict 1:1 workspace session sync: materializes missing sessions, prunes stale/duplicates,
+    // updates titles in place, preserves terminals, and migrates chat tabs when closing a split.
+    layout.switchWorkspace(QStringLiteral("ws-sync"));
+    const QString termTab = layout.openTab(QStringLiteral("terminal"), QStringLiteral("pwsh 7"), QString(), QString(), repoDir);
+    WS_LIFECYCLE_CHECK(!termTab.isEmpty());
+    const QVariantList wsSessions = {
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("sa")}, {QStringLiteral("title"), QStringLiteral("Alpha")}, {QStringLiteral("projectPath"), repoDir}, {QStringLiteral("vendor"), QStringLiteral("openai")}},
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("sb")}, {QStringLiteral("title"), QStringLiteral("Beta")}, {QStringLiteral("projectPath"), repoDir}, {QStringLiteral("vendor"), QStringLiteral("anthropic")}},
+    };
+    layout.syncWorkspaceSessionTabs(QStringLiteral("ws-sync"), wsSessions);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 3);
+    WS_LIFECYCLE_CHECK(layout.activeTabId() == termTab); // does not steal focus from active terminal
+    // Idempotent re-sync produces zero duplicates.
+    layout.syncWorkspaceSessionTabs(QStringLiteral("ws-sync"), wsSessions);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 3);
+    // Title rename & session removal keep non-chat terminal intact.
+    const QVariantList renamedSessions = {
+        QVariantMap{{QStringLiteral("id"), QStringLiteral("sa")}, {QStringLiteral("title"), QStringLiteral("Alpha Renamed")}, {QStringLiteral("projectPath"), repoDir}, {QStringLiteral("vendor"), QStringLiteral("openai")}},
+    };
+    layout.syncWorkspaceSessionTabs(QStringLiteral("ws-sync"), renamedSessions);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 2);
+    const QString saTab = layout.findOrFocusSessionTab(QStringLiteral("sa"));
+    WS_LIFECYCLE_CHECK(!saTab.isEmpty());
+    WS_LIFECYCLE_CHECK(layout.tabInfo(saTab).value(QStringLiteral("title")).toString() == QLatin1String("Alpha Renamed"));
+    // Closing a split pane migrates its 1:1 chat tab back to the surviving pane.
+    layout.moveOrSplitTab(saTab, layout.activeGroupId(), QStringLiteral("right"));
+    const QString rightGrp = layout.groupIdForTab(saTab);
+    WS_LIFECYCLE_CHECK(layout.groupCount() == 2 && !rightGrp.isEmpty());
+    layout.closeGroup(rightGrp);
+    WS_LIFECYCLE_CHECK(layout.groupCount() == 1);
+    WS_LIFECYCLE_CHECK(!layout.findOrFocusSessionTab(QStringLiteral("sa")).isEmpty());
+
+    // Unified preview tab ("dummy tab") across files and Git commit diffs:
+    // single-click replaces in place; double-click or drag promotes so two diffs coexist side by side.
+    layout.switchWorkspace(QStringLiteral("ws-preview"));
+    const QString diffA = layout.openPreviewTab(QStringLiteral("git-diff"), QStringLiteral("sha_aaa"), QStringLiteral("aaa · First"), QString(), true, repoDir);
+    WS_LIFECYCLE_CHECK(!diffA.isEmpty() && layout.tabInfo(diffA).value(QStringLiteral("isPreview")).toBool());
+    const QString diffB = layout.openPreviewTab(QStringLiteral("git-diff"), QStringLiteral("sha_bbb"), QStringLiteral("bbb · Second"), QString(), true, repoDir);
+    WS_LIFECYCLE_CHECK(diffB != diffA && layout.allTabs().size() == 1);
+    // Double-click promotes diffB to pinned; next single-click diffC opens alongside it.
+    WS_LIFECYCLE_CHECK(layout.openPreviewTab(QStringLiteral("git-diff"), QStringLiteral("sha_bbb"), QStringLiteral("bbb · Second"), QString(), false, repoDir) == diffB);
+    WS_LIFECYCLE_CHECK(!layout.tabInfo(diffB).value(QStringLiteral("isPreview")).toBool());
+    const QString diffC = layout.openPreviewTab(QStringLiteral("git-diff"), QStringLiteral("sha_ccc"), QStringLiteral("ccc · Third"), QString(), true, repoDir);
+    WS_LIFECYCLE_CHECK(layout.allTabs().size() == 2 && layout.tabInfo(diffC).value(QStringLiteral("isPreview")).toBool());
+    // Dragging a preview tab into a split automatically promotes it to pinned.
+    layout.moveOrSplitTab(diffC, layout.activeGroupId(), QStringLiteral("right"));
+    WS_LIFECYCLE_CHECK(layout.groupCount() == 2 && !layout.tabInfo(diffC).value(QStringLiteral("isPreview")).toBool());
+    // Singleton git-graph deduplicates by repo key.
+    const QString gg1 = layout.openPreviewTab(QStringLiteral("git-graph"), repoDir, QStringLiteral("Git Graph"), QString(), false, repoDir);
+    const QString gg2 = layout.openPreviewTab(QStringLiteral("git-graph"), repoDir, QStringLiteral("Git Graph"), QString(), true, repoDir);
+    WS_LIFECYCLE_CHECK(!gg1.isEmpty() && gg1 == gg2);
+
+    std::fprintf(stdout, "PASS workspace lifecycle suite (workspace/session CRUD + 1:1 sync + preview tabs + swap/ensure/split/reset tabs)\n");
     return 0;
 #undef WS_LIFECYCLE_CHECK
 }

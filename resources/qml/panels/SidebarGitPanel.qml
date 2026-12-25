@@ -12,6 +12,7 @@ ColumnLayout {
     property var contextMenuHost: null
     property bool changesExpanded: agentBridge.gitDirtyCount > 0
     property bool graphExpanded: true
+    property real changesHeightRatio: 0.36
     property string gitFeedback: ""
 
     readonly property int laneWidthPx: Math.round(13 * Theme.uiScale)
@@ -27,6 +28,9 @@ ColumnLayout {
     signal fileActivated(string title, string filePath)
     signal fileDoubleClicked(string title, string filePath)
     signal openGitGraphRequested()
+    signal commitActivated(string commitHash, string shortHash, string subject)
+    signal commitDoubleClicked(string commitHash, string shortHash, string subject)
+    signal commitSplitRight(string commitHash, string shortHash, string subject)
     signal focusFilesRequested()
 
     spacing: 0
@@ -89,8 +93,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: !panel.graphExpanded
         Layout.preferredHeight: panel.graphExpanded
-            ? Math.min(Math.round(panel.height * 0.36),
-                       Math.round((112 + Math.max(1, gitChangesList.count) * 26) * Theme.uiScale))
+            ? Math.max(Math.round(112 * Theme.uiScale),
+                       Math.min(Math.round(panel.height * 0.72), Math.round(panel.height * panel.changesHeightRatio)))
             : 100
         spacing: Math.round(6 * Theme.uiScale)
 
@@ -288,7 +292,17 @@ ColumnLayout {
         }
     }
 
-    CastorDivider { Layout.fillWidth: true; soft: true }
+    CastorSplitSash {
+        objectName: "sash_sidebar_git_split"
+        accessibleLabel: "Resize Changes and Commit Graph"
+        Layout.fillWidth: true
+        soft: true
+        enabled: panel.changesExpanded && panel.graphExpanded
+        onDragDelta: function(delta) {
+            const avail = Math.max(200, panel.height)
+            panel.changesHeightRatio = Math.max(0.16, Math.min(0.72, panel.changesHeightRatio + delta / avail))
+        }
+    }
 
     CastorSectionHeader {
         toggleObjectName: "btn_git_graph_toggle"
@@ -531,7 +545,10 @@ ColumnLayout {
                                 const shortSha = commitRow.shortHash || ""
                                 const subj = commitRow.subject || ""
                                 panel.contextMenuHost.openContextMenu(commitMa, mouse.x, mouse.y, [
-                                    { id: "commit_open_diff", label: "打开提交图 Diff", icon: "gitBrand", action: function() { gitGraphModel.selectCommit(fullSha); panel.openGitGraphRequested() } },
+                                    { id: "commit_preview_diff", label: "预览提交 Diff", icon: "gitBrand", action: function() { gitGraphModel.selectCommit(fullSha); panel.commitActivated(fullSha, shortSha, subj) } },
+                                    { id: "commit_pin_diff", label: "固定打开提交 Diff", icon: "check", action: function() { gitGraphModel.selectCommit(fullSha); panel.commitDoubleClicked(fullSha, shortSha, subj) } },
+                                    { id: "commit_split_diff", label: "在右侧分屏对比 Diff", icon: "splitV", action: function() { gitGraphModel.selectCommit(fullSha); panel.commitSplitRight(fullSha, shortSha, subj) } },
+                                    { separator: true },
                                     { id: "commit_copy_short", label: "复制短 SHA (" + shortSha + ")", icon: "copy", enabled: shortSha.length > 0, action: function() { gitGraphModel.copyToClipboard(shortSha) } },
                                     { id: "commit_copy_sha", label: "复制完整 SHA", icon: "copy", enabled: fullSha.length > 0, action: function() { gitGraphModel.copyToClipboard(fullSha) } },
                                     { id: "commit_copy_msg", label: "复制提交说明", icon: "doc", enabled: subj.length > 0, action: function() { gitGraphModel.copyToClipboard(subj) } },
@@ -541,7 +558,12 @@ ColumnLayout {
                                 return
                             }
                             gitGraphModel.selectCommit(commitRow.commitHash)
-                            panel.openGitGraphRequested()
+                            panel.commitActivated(commitRow.commitHash, commitRow.shortHash, commitRow.subject)
+                        }
+                        onDoubleClicked: function(mouse) {
+                            if (mouse.button !== Qt.LeftButton) return
+                            gitGraphModel.selectCommit(commitRow.commitHash)
+                            panel.commitDoubleClicked(commitRow.commitHash, commitRow.shortHash, commitRow.subject)
                         }
                     }
                 }

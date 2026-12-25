@@ -249,7 +249,7 @@ Rectangle {
                                     readonly property string tabIcon: {
                                         if (tabKind === "chat") return vendorInfo.icon
                                         if (tabKind === "terminal") return "terminal"
-                                        if (tabKind === "git-graph") return "gitBrand"
+                                        if (tabKind === "git-graph" || tabKind === "git-diff") return "gitBrand"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
                                     readonly property color tabIconColor: {
@@ -311,6 +311,7 @@ Rectangle {
                                             }
 
                                             Item {
+                                                visible: tabSlot.tabKind !== "chat"
                                                 Layout.preferredWidth: Math.round(18 * Theme.uiScale)
                                                 Layout.preferredHeight: Math.round(18 * Theme.uiScale)
 
@@ -353,7 +354,7 @@ Rectangle {
                                             id: tabMa
                                             anchors.fill: parent
                                             z: -1
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             preventStealing: true
                                             cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
@@ -362,31 +363,28 @@ Rectangle {
                                             property bool dragging: false
 
                                             onPressed: function(mouse) {
-                                                if (mouse.button === Qt.MiddleButton) {
-                                                    if (groupRoot.dragHost && groupRoot.dragHost.requestCloseTab) {
-                                                        groupRoot.dragHost.requestCloseTab(tabSlot.modelData)
-                                                    } else {
-                                                        Qt.callLater(function() { layoutStore.closeTab(tabSlot.modelData) })
-                                                    }
-                                                    return
-                                                }
                                                 if (groupRoot.groupId.length > 0) layoutStore.activeGroupId = groupRoot.groupId
                                                 if (mouse.button === Qt.RightButton) {
                                                     if (groupRoot.dragHost) {
                                                         const tid = tabSlot.modelData
                                                         const gid = groupRoot.groupId
+                                                        const isChat = tabSlot.tabKind === "chat"
+                                                        const sid = (tabSlot.meta && tabSlot.meta.sessionId) ? String(tabSlot.meta.sessionId) : ""
                                                         const canCloseOthers = groupRoot.tabIds.length > 1
                                                         const canMoveSplit = groupRoot.tabIds.length > 1
-                                                        const tabMenuItems = [
-                                                            { id: "tab_split_right", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
-                                                                if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "right")
-                                                                else layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
-                                                            } },
-                                                            { id: "tab_split_down", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
-                                                                if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "bottom")
-                                                                else layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
-                                                            } }
-                                                        ]
+                                                        const tabMenuItems = []
+                                                        if (tabSlot.isPreview) {
+                                                            tabMenuItems.push({ id: "tab_pin_preview", label: "固定选项卡", icon: "check", action: function() { layoutStore.promotePreviewTab(tid) } })
+                                                            tabMenuItems.push({ separator: true })
+                                                        }
+                                                        tabMenuItems.push({ id: "tab_split_right", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() {
+                                                            if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "right")
+                                                            else layoutStore.splitGroupNewTab(gid, "horizontal", "terminal", agentBridge.workspacePath)
+                                                        } })
+                                                        tabMenuItems.push({ id: "tab_split_down", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() {
+                                                            if (canMoveSplit) layoutStore.moveOrSplitTab(tid, gid, "bottom")
+                                                            else layoutStore.splitGroupNewTab(gid, "vertical", "terminal", agentBridge.workspacePath)
+                                                        } })
                                                         if (layoutStore.groupCount > 1 || layoutStore.isGroupZoomed) {
                                                             const zoomedHere = layoutStore.isGroupZoomed && layoutStore.zoomedGroupId === gid
                                                             tabMenuItems.push({ id: "tab_zoom_group", label: zoomedHere ? "退出放大" : "放大此窗格", icon: zoomedHere ? "restore" : "maximize", shortcut: "Ctrl+Shift+M", action: function() { layoutStore.toggleZoomGroup(gid) } })
@@ -399,9 +397,13 @@ Rectangle {
                                                             tabMenuItems.push({ id: "tab_swap_down", label: "向下互换窗格", icon: "chevronDown", shortcut: "Alt+Shift+↓", action: function() { layoutStore.swapGroup(gid, "down") } })
                                                         }
                                                         tabMenuItems.push({ separator: true })
-                                                        tabMenuItems.push({ id: "tab_close_others", label: "关闭其他选项卡", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } })
+                                                        tabMenuItems.push({ id: "tab_close_others", label: "关闭其他非会话标签", icon: "layers", enabled: canCloseOthers, action: function() { groupRoot.dragHost.closeOtherTabs(gid, tid) } })
                                                         tabMenuItems.push({ separator: true })
-                                                        tabMenuItems.push({ id: "tab_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { groupRoot.dragHost.requestCloseTab(tid) } })
+                                                        if (isChat && sid.length > 0) {
+                                                            tabMenuItems.push({ id: "tab_delete_session", label: "删除会话", icon: "close", danger: true, action: function() { groupRoot.dragHost.deleteAgentSession(sid) } })
+                                                        } else {
+                                                            tabMenuItems.push({ id: "tab_close", label: "关闭选项卡", icon: "close", shortcut: "Ctrl+W", danger: true, action: function() { groupRoot.dragHost.requestCloseTab(tid) } })
+                                                        }
                                                         groupRoot.dragHost.openContextMenu(tabMa, mouse.x, mouse.y, tabMenuItems)
                                                     }
                                                     return

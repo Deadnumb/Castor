@@ -15,9 +15,9 @@ QStringList platformUiFallbackFonts()
 {
     return {
         QStringLiteral("Segoe UI Variable Text"),
-        QStringLiteral("Noto Sans SC"),
         QStringLiteral("Microsoft YaHei UI"),
         QStringLiteral("Segoe UI"),
+        QStringLiteral("Noto Sans SC"),
     };
 }
 

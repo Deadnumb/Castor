@@ -95,10 +95,15 @@ Item {
         visible: !root.useMaterialSymbol && root.name.length > 0
         anchors.fill: parent
         smooth: true
-        mipmap: true
+        mipmap: false
         fillMode: Image.PreserveAspectFit
-        // Fixed raster target decouples brand SVG uploads from live uiScale zoom ticks.
-        sourceSize: Qt.size(48, 48)
+        readonly property real dpr: Screen.devicePixelRatio || 1.0
+        // Request exact physical pixel dimensions (4x supersampled in CastorIconProvider)
+        // so brand marks and vendor icons blit 1:1 without mipmap blur.
+        sourceSize: Qt.size(
+            Math.max(16, Math.round((root.width > 0 ? root.width : root.implicitWidth) * dpr)),
+            Math.max(16, Math.round((root.height > 0 ? root.height : root.implicitHeight) * dpr))
+        )
         source: (!root.useMaterialSymbol && root.name.length > 0)
                 ? ("image://castor-icon/" + root.name + "?c=" + encodeURIComponent(root.color.toString()) + "&s=" + root.strokeWidth)
                 : ""

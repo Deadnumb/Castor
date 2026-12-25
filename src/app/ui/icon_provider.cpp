@@ -72,29 +72,38 @@ bool renderBundledSvg(const IconAsset &asset, const QColor &tintColor,
         const QSizeF natural = renderer.defaultSize();
         if (natural.width() > 0.0 && natural.height() > 0.0) {
             const qreal aspect = natural.width() / natural.height();
-            if (aspect >= 1.0) {
-                imgW = qMax(imgW, qRound(imgH * aspect));
+            // Fit within the requested physical bounding box while preserving natural aspect.
+            const qreal boxAspect = static_cast<qreal>(imgW) / qMax(1, imgH);
+            if (aspect >= boxAspect) {
                 imgH = qMax(1, qRound(imgW / aspect));
             } else {
-                imgH = qMax(imgH, qRound(imgW / aspect));
                 imgW = qMax(1, qRound(imgH * aspect));
             }
         }
     }
 
-    outImg = QImage(imgW, imgH, QImage::Format_ARGB32_Premultiplied);
-    outImg.fill(Qt::transparent);
+    // 4x supersampled SVG rasterization downsampled smoothly for crisp edges at any DPI.
+    const int scale = (qMax(imgW, imgH) <= 256) ? 4 : 2;
+    const int hiW = qMax(1, imgW * scale);
+    const int hiH = qMax(1, imgH * scale);
+    QImage hiImg(hiW, hiH, QImage::Format_ARGB32_Premultiplied);
+    hiImg.fill(Qt::transparent);
 
-    QPainter painter(&outImg);
+    QPainter painter(&hiImg);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     if (asset.tintCurrentColor && tintColor.alpha() < 255) {
         painter.setOpacity(tintColor.alphaF());
     }
-    const qreal marginX = outImg.width() * asset.marginRatio;
-    const qreal marginY = outImg.height() * asset.marginRatio;
-    renderer.render(&painter, QRectF(marginX, marginY, outImg.width() - 2.0 * marginX,
-                                     outImg.height() - 2.0 * marginY));
+    const qreal marginX = hiImg.width() * asset.marginRatio;
+    const qreal marginY = hiImg.height() * asset.marginRatio;
+    renderer.render(&painter, QRectF(marginX, marginY, hiImg.width() - 2.0 * marginX,
+                                     hiImg.height() - 2.0 * marginY));
+    painter.end();
+
+    outImg = (scale > 1)
+        ? hiImg.scaled(imgW, imgH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+        : std::move(hiImg);
     return true;
 }
 

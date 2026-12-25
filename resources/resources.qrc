@@ -32,6 +32,7 @@
         <file>qml/ui/CastorSectionHeader.qml</file>
         <file>qml/ui/CastorSegmentedControl.qml</file>
         <file>qml/ui/CastorSplitHandle.qml</file>
+        <file>qml/ui/CastorSplitSash.qml</file>
         <file>qml/ui/CastorSpringList.qml</file>
         <file>qml/ui/CastorSurface.qml</file>
         <file>qml/ui/CastorTextField.qml</file>

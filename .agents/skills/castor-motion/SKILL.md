@@ -21,8 +21,8 @@ Do not memorize or copy token values into docs or panels. Read the live definiti
 
 Keep UI code strictly layered so visual craft scales without duplicating animation plumbing:
 
-1. **Tokens (`resources/qml/Theme.qml`)**: Single source for live Material 3 HCT colors (`Qcm.Material` `MD.Token.color`, `PaletteNeutral`, seed `#4E5B6E`), typography stacks (`Segoe UI Variable Text` + `Noto Sans SC`), spacing, radii, z-layers, durations, easing curves, spring constants, and global `motionScale`.
-2. **UI & Motion Primitives (`resources/qml/ui/`, `resources/qml/components/VectorIcon.qml`)**: Reusable controls wrapping `Qcm.Material` (`MD.Ripple` Skia state layers, `MD.Clickable`, `MD.ElevationRectangle` analytic 9-patch GPU shadows, `MD.Icon` Material Symbols Rounded) plus motion containers (`CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`, `CastorPopup`, `CastorSegmentedControl`, `CastorButton`, `CastorIconButton`, `CastorScrollBar`).
+1. **Tokens (`resources/qml/Theme.qml`)**: Single source for live Material 3 HCT colors (`Qcm.Material` `MD.Token.color`, `PaletteNeutral`, seed `#4E5B6E`), typography stacks (`Segoe UI Variable Text` + `Microsoft YaHei UI`), spacing, radii, z-layers, durations, easing curves, spring constants, and global `motionScale`.
+2. **UI & Motion Primitives (`resources/qml/ui/`, `resources/qml/components/VectorIcon.qml`)**: Reusable controls wrapping `Qcm.Material` (`MD.Ripple` Skia state layers, `MD.Clickable`, `MD.ElevationRectangle` analytic 9-patch GPU shadows, `MD.Icon` Material Symbols Rounded) plus motion containers (`CastorSurface`, `CastorPresence`, `CastorFloatingHighlight`, `CastorSpringList`, `CastorExpandable`, `CastorSplitSash`, `CastorPopup`, `CastorSegmentedControl`, `CastorButton`, `CastorIconButton`, `CastorScrollBar`).
 3. **RHI Shaders (`resources/shaders/`)**: Compiled via Qt `qsb` to cross-backend `.qsb` bytecode (GLSL, HLSL, MSL) for crisp SDF geometry and zero-jank GPU effects where QML rectangles fall short.
 4. **Feature Panels via Slots (`resources/qml/panels/`, `resources/qml/components/`)**: Compose primitives using `default property alias contentData` slots. Panels never `import Qcm.Material` directly (`[qml-m3-layering]`); standard M3 chrome and motion live inside `Theme.qml`, `VectorIcon.qml`, and `resources/qml/ui/`.
 
@@ -185,5 +185,5 @@ When building a custom fragment or vertex shader under `resources/shaders/`:
 
 ## Verification Before Finishing
 
-1. Run `python tests/lint_repo.py` and confirm zero violations across `qmllint`, token rules, `[qml-m3-layering]`, `[qml-m3-foundation]`, `[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, and `[skill-ref-drift]`.
+1. Run `python tests/lint_repo.py` and confirm zero violations across `qmllint`, token rules, `[qml-m3-layering]`, `[qml-m3-foundation]`, `[qml-static-pane-divider]`, `[qml-no-idle-gpu-burn]`, `[qml-no-timer-animation]`, `[qml-shader-registered]`, and `[skill-ref-drift]`.
 2. Verify visual feel and GPU stillness using `.agents/skills/verify/SKILL.md` (capture PNG + MP4 proof for state transitions, inspect frames for clipping or dark-mode border contrast, and confirm zero idle animation loops when quiet).

@@ -81,6 +81,9 @@ public:
     Q_INVOKABLE void selectCommit(const QString &commitHash);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void selectFile(const QString &filePath);
+    // Stateless per-tab commit inspection so multiple pinned commit diff tabs stay independent.
+    Q_INVOKABLE QVariantMap loadCommitSnapshot(const QString &repoPath, const QString &commitHash) const;
+    Q_INVOKABLE QVariantList loadCommitFileDiff(const QString &repoPath, const QString &commitHash, const QString &filePath) const;
     Q_INVOKABLE bool checkoutRef(const QString &refOrHash);
     Q_INVOKABLE bool createBranch(const QString &branchName, const QString &targetHash);
     Q_INVOKABLE void copyToClipboard(const QString &text) const;

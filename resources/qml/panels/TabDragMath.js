@@ -31,3 +31,38 @@ function computeDropTarget(groupRegistry, windowRoot, tabBarHeight, wx, wy) {
     }
     return { groupId: "", zone: "", previewRect: Qt.rect(0, 0, 0, 0) }
 }
+
+// Collects ordered agent sessions owned by workspace wsId for strict 1:1 tab synchronization.
+function collectWorkspaceSessions(projects, wsId, projectWorkspacesFn) {
+    const target = (wsId || "").trim()
+    if (target.length === 0 || !projects) return []
+    for (let i = 0; i < projects.length; ++i) {
+        const p = projects[i]
+        if (!p || !p.id) continue
+        const wss = (typeof projectWorkspacesFn === "function")
+            ? (projectWorkspacesFn(p.id) || [])
+            : (p.workspaces || [])
+        let wsObj = null
+        for (let j = 0; j < wss.length; ++j) {
+            if (wss[j] && wss[j].id === target) { wsObj = wss[j]; break }
+        }
+        if (!wsObj) continue
+        const raw = p.sessions || []
+        const out = []
+        for (let k = 0; k < raw.length; ++k) {
+            const s = raw[k]
+            if (!s || !s.id) continue
+            const sw = (s.workspaceId || "").trim()
+            if ((sw.length > 0 && sw === target) || (sw.length === 0 && wsObj.isDefault)) {
+                out.push({
+                    id: s.id,
+                    title: s.title || "新对话",
+                    projectPath: wsObj.path || p.path || "",
+                    vendor: s.vendor || ""
+                })
+            }
+        }
+        return out
+    }
+    return []
+}

@@ -46,15 +46,15 @@ QtObject {
     readonly property var activePalette: dark ? Palette.DARK : Palette.LIGHT
 
     // Default sans-serif UI and monospace stacks (decoupled from terminalPrefs.fontFamily).
-    readonly property var defaultUiFontFamilies: ["Segoe UI Variable Text", "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI"]
+    readonly property var defaultUiFontFamilies: ["Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", "Noto Sans SC"]
     readonly property var defaultMonoFontFamilies: ["Cascadia Mono", "JetBrains Mono", "Consolas"]
     // Typography families (populated at startup; terminal font stays isolated to TerminalPane).
     property string uiFont: "Segoe UI Variable Text"
     property string monoFont: "Cascadia Mono"
     property string codeFont: "Cascadia Mono"
     // Full fallback stacks so QML Text/TextEdit preserves crisp CJK + Latin glyphs on Windows.
-    readonly property var uiFontFamilies: [uiFont, "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI"]
-    readonly property var monoFontFamilies: [monoFont, "Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei UI"]
+    readonly property var uiFontFamilies: [uiFont, "Microsoft YaHei UI", "Segoe UI", "Noto Sans SC"]
+    readonly property var monoFontFamilies: [monoFont, "Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Noto Sans SC"]
 
     // Scaled typography tokens
     readonly property int fontXs: Math.max(10, Math.round(12 * uiScale))

@@ -357,6 +357,7 @@ CastorPopup {
                 }
             }
 
+            // static-divider: transient 2-column agent/model picker popover
             CastorDivider {
                 Layout.fillHeight: true
                 vertical: true

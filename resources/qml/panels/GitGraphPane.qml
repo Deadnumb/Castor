@@ -14,13 +14,43 @@ Rectangle {
 
     property string paneId: ""
     property string repoPath: ""
+    property string pinnedCommitHash: ""
     property string zoomCategory: "code"
     property bool isActivePane: true
     property var contextMenuHost: null
     signal paneActivated()
 
-    onActiveFocusChanged: if (activeFocus) paneActivated()
+    readonly property bool isCommitDiffMode: pinnedCommitHash.length > 0
+    property real inspectorRatio: 0.42
+    property real filesPaneRatio: 0.30
+    property string localShortHash: ""
+    property string localSubject: ""
+    property string localAuthor: ""
+    property string localDate: ""
+    property var localFiles: []
+    property string localFilePath: ""
+    property var localDiffLines: []
 
+    readonly property bool inspectorOpen: isCommitDiffMode || gitGraphModel.selectedCommitHash.length > 0
+    property real inspectorProgress: inspectorOpen ? 1.0 : 0.0
+    Behavior on inspectorProgress {
+        enabled: !pane.isCommitDiffMode && !castorHeadlessCheck && Theme.motionScale > 0 && !gitInspectorHSash.dragging
+        NumberAnimation {
+            duration: Math.round((pane.inspectorOpen ? Theme.motionNormalMs : Theme.motionFastMs) * Theme.motionScale)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: pane.inspectorOpen ? Theme.easeOutExpoCurve : Theme.easeSnappyCloseCurve
+        }
+    }
+
+    readonly property string activeShortHash: isCommitDiffMode ? localShortHash : gitGraphModel.selectedCommitShortHash
+    readonly property string activeSubject: isCommitDiffMode ? localSubject : gitGraphModel.selectedCommitSubject
+    readonly property string activeAuthor: isCommitDiffMode ? localAuthor : gitGraphModel.selectedCommitAuthor
+    readonly property string activeDate: isCommitDiffMode ? localDate : gitGraphModel.selectedCommitDate
+    readonly property var activeCommitFiles: isCommitDiffMode ? localFiles : gitGraphModel.selectedCommitFiles
+    readonly property string activeFilePath: isCommitDiffMode ? localFilePath : gitGraphModel.selectedFilePath
+    readonly property var activeDiffLines: isCommitDiffMode ? localDiffLines : gitGraphModel.selectedFileDiffLines
+
+    onActiveFocusChanged: if (activeFocus) paneActivated()
     PointHandler {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onActiveChanged: if (active) { pane.paneActivated(); pane.forceActiveFocus() }
@@ -28,65 +58,46 @@ Rectangle {
 
     property string branchDialogTargetHash: ""
     property string branchDialogTargetShort: ""
-
     readonly property string effectiveRepoPath: repoPath.length > 0 ? repoPath : agentBridge.workspacePath
     readonly property int laneWidthPx: Math.round(14 * Theme.uiScale)
     readonly property int graphRowHeightPx: Math.round(28 * Theme.uiScale)
-    readonly property int graphCanvasWidthPx: Math.max(
-        Math.round(28 * Theme.uiScale),
-        Math.min(Math.round(260 * Theme.uiScale), (gitGraphModel.maxColumns + 1) * laneWidthPx + Math.round(10 * Theme.uiScale))
-    )
-    readonly property var lanePalette: [
-        Theme.effortGrad0, Theme.effortGrad1, Theme.effortGrad2, Theme.effortGrad3,
-        Theme.gitLaneBranch, Theme.syntaxNumber, Theme.syntaxType, Theme.vendorClaude
-    ]
+    readonly property int graphCanvasWidthPx: Math.max(Math.round(28 * Theme.uiScale), Math.min(Math.round(260 * Theme.uiScale), (gitGraphModel.maxColumns + 1) * laneWidthPx + Math.round(10 * Theme.uiScale)))
+    readonly property var lanePalette: [Theme.effortGrad0, Theme.effortGrad1, Theme.effortGrad2, Theme.effortGrad3, Theme.gitLaneBranch, Theme.syntaxNumber, Theme.syntaxType, Theme.vendorClaude]
 
-    function laneColor(idx) {
-        return lanePalette[Math.abs(Number(idx || 0)) % lanePalette.length]
-    }
-
-    function fileStatusColor(code) {
-        if (code === "A" || code === "C") return Theme.statusGreen
-        if (code === "D") return Theme.statusFailed
-        if (code === "R" || code === "T") return Theme.syntaxType
-        return Theme.statusAmber
-    }
-
+    function laneColor(idx) { return lanePalette[Math.abs(Number(idx || 0)) % lanePalette.length] }
+    function fileStatusColor(code) { if (code === "A" || code === "C") return Theme.statusGreen; if (code === "D") return Theme.statusFailed; if (code === "R" || code === "T") return Theme.syntaxType; return Theme.statusAmber }
     function primaryRefForCheckout(refs, fallbackHash) {
         if (!refs || refs.length === 0) return fallbackHash
-        for (let i = 0; i < refs.length; ++i) {
-            if (refs[i].kind === "local") return refs[i].name
-        }
-        for (let j = 0; j < refs.length; ++j) {
-            if (refs[j].kind === "tag") return refs[j].name
-        }
+        for (let i = 0; i < refs.length; ++i) if (refs[i].kind === "local") return refs[i].name
+        for (let j = 0; j < refs.length; ++j) if (refs[j].kind === "tag") return refs[j].name
         return fallbackHash
     }
-
+    function loadPinnedSnapshot() {
+        if (!isCommitDiffMode || effectiveRepoPath.length === 0) return
+        const snap = gitGraphModel.loadCommitSnapshot(effectiveRepoPath, pinnedCommitHash)
+        localShortHash = snap.shortHash || pinnedCommitHash.slice(0, 7)
+        localSubject = snap.subject || ""
+        localAuthor = snap.author || ""
+        localDate = snap.relativeDate || ""
+        localFiles = snap.files || []
+        localFilePath = snap.firstFilePath || ""
+        localDiffLines = snap.firstFileDiffLines || []
+    }
+    function selectInspectorFile(path) {
+        if (!path || path.length === 0) return
+        if (isCommitDiffMode) { localFilePath = path; localDiffLines = gitGraphModel.loadCommitFileDiff(effectiveRepoPath, pinnedCommitHash, path) }
+        else gitGraphModel.selectFile(path)
+    }
     function syncRepo() {
-        if (effectiveRepoPath.length > 0 && gitGraphModel.repoPath !== effectiveRepoPath) {
-            gitGraphModel.repoPath = effectiveRepoPath
-        }
+        if (effectiveRepoPath.length > 0 && gitGraphModel.repoPath !== effectiveRepoPath) gitGraphModel.repoPath = effectiveRepoPath
+        if (isCommitDiffMode) loadPinnedSnapshot()
     }
-
-    function openCreateBranchDialog(commitHash, shortHash) {
-        branchDialogTargetHash = commitHash
-        branchDialogTargetShort = shortHash || commitHash.slice(0, 7)
-        newBranchInput.text = ""
-        createBranchPopup.open()
-        Qt.callLater(function() { newBranchInput.focusInput() })
-    }
-
-    function submitCreateBranch() {
-        const name = newBranchInput.text.trim()
-        if (name.length === 0 || branchDialogTargetHash.length === 0) return
-        if (gitGraphModel.createBranch(name, branchDialogTargetHash)) {
-            createBranchPopup.close()
-        }
-    }
+    function openCreateBranchDialog(commitHash, shortHash) { branchDialogTargetHash = commitHash; branchDialogTargetShort = shortHash || commitHash.slice(0, 7); newBranchInput.text = ""; createBranchPopup.open(); Qt.callLater(function() { newBranchInput.focusInput() }) }
+    function submitCreateBranch() { const name = newBranchInput.text.trim(); if (name.length === 0 || branchDialogTargetHash.length === 0) return; if (gitGraphModel.createBranch(name, branchDialogTargetHash)) createBranchPopup.close() }
 
     Component.onCompleted: syncRepo()
     onEffectiveRepoPathChanged: syncRepo()
+    onPinnedCommitHashChanged: loadPinnedSnapshot()
     onIsActivePaneChanged: { if (isActivePane) syncRepo() }
 
     Connections {
@@ -98,9 +109,10 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Top compact toolbar
+        // Top compact toolbar (hidden in standalone commit-diff tab mode)
         Rectangle {
             objectName: "git_graph_toolbar"
+            visible: !pane.isCommitDiffMode
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(42 * Theme.uiScale)
             color: Theme.paneHeaderBg
@@ -220,8 +232,9 @@ Rectangle {
             CastorDivider { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } soft: true }
         }
 
-        // Main virtualized commit graph list
+        // Main virtualized commit graph list (hidden in standalone commit-diff tab mode)
         Item {
+            visible: !pane.isCommitDiffMode
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: Math.round(120 * Theme.uiScale)
@@ -477,20 +490,39 @@ Rectangle {
             }
         }
 
-        // Collapsible bottom commit inspector split (changed files + unified diff)
+        // Interactive horizontal sash resizing the commit graph vs bottom diff inspector.
+        CastorSplitSash {
+            id: gitInspectorHSash
+            objectName: "git_inspector_h_sash"
+            accessibleLabel: "Resize Commit Diff Inspector Height"
+            visible: !pane.isCommitDiffMode && pane.inspectorProgress > 0.05
+            Layout.fillWidth: true
+            onDragDelta: function(delta) {
+                const avail = Math.max(220, pane.height)
+                pane.inspectorRatio = Math.max(0.18, Math.min(0.78, pane.inspectorRatio - delta / avail))
+            }
+        }
+
+        // Animated bottom commit inspector (rises smoothly on open, sinks on close; full height in commit-diff mode).
         Rectangle {
             objectName: "git_graph_inspector"
-            visible: gitGraphModel.selectedCommitHash.length > 0
+            visible: pane.isCommitDiffMode || pane.inspectorProgress > 0.005
+            clip: true
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(Math.round(180 * Theme.uiScale), Math.round(pane.height * 0.40))
+            Layout.fillHeight: pane.isCommitDiffMode
+            Layout.preferredHeight: pane.isCommitDiffMode
+                ? 200
+                : Math.round(Math.max(Math.round(140 * Theme.uiScale), pane.height * pane.inspectorRatio) * pane.inspectorProgress)
             color: Theme.rightSidebarBg
 
-            CastorDivider { anchors { left: parent.left; right: parent.right; top: parent.top } }
-
-            ColumnLayout {
+            Item {
                 anchors.fill: parent
-                anchors.topMargin: 1
-                spacing: 0
+                opacity: pane.isCommitDiffMode ? 1.0 : Math.min(1.0, pane.inspectorProgress * 1.35)
+                transform: Translate { y: pane.isCommitDiffMode ? 0 : Math.round((1.0 - pane.inspectorProgress) * 18) }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
 
                 Rectangle {
                     Layout.fillWidth: true
@@ -504,7 +536,7 @@ Rectangle {
                         spacing: Math.round(8 * Theme.uiScale)
 
                         Text {
-                            text: gitGraphModel.selectedCommitShortHash
+                            text: pane.activeShortHash
                             font.family: Theme.monoFont
                             font.pixelSize: Theme.fontXs
                             font.weight: Font.DemiBold
@@ -513,7 +545,7 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: gitGraphModel.selectedCommitSubject
+                            text: pane.activeSubject
                             font.family: Theme.uiFont
                             font.pixelSize: Theme.fontSm
                             color: Theme.textPrimary
@@ -521,20 +553,21 @@ Rectangle {
                             renderType: Text.NativeRendering
                         }
                         Text {
-                            text: gitGraphModel.selectedCommitAuthor
+                            text: pane.activeAuthor
                             font.family: Theme.uiFont
                             font.pixelSize: Theme.fontXs
                             color: Theme.textSecondary
                             renderType: Text.NativeRendering
                         }
                         Text {
-                            text: gitGraphModel.selectedCommitDate
+                            text: pane.activeDate
                             font.family: Theme.uiFont
                             font.pixelSize: Theme.fontXs
                             color: Theme.textMuted
                             renderType: Text.NativeRendering
                         }
                         CastorIconButton {
+                            visible: !pane.isCommitDiffMode
                             objectName: "btn_git_inspector_close"
                             accessibleName: "Close Commit Inspector"
                             iconName: "close"
@@ -556,18 +589,18 @@ Rectangle {
                     ListView {
                         id: changedFilesList
                         objectName: "git_graph_changed_files"
-                        Layout.preferredWidth: Math.min(Math.round(280 * Theme.uiScale), Math.round(pane.width * 0.34))
+                        Layout.preferredWidth: Math.max(Math.round(150 * Theme.uiScale), Math.min(Math.round(pane.width * 0.60), Math.round(pane.width * pane.filesPaneRatio)))
                         Layout.fillHeight: true
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
-                        model: gitGraphModel.selectedCommitFiles
+                        model: pane.activeCommitFiles
                         ScrollBar.vertical: CastorScrollBar {}
 
                         delegate: Rectangle {
                             id: fileRow
                             required property var modelData
                             required property int index
-                            readonly property bool isSelectedFile: gitGraphModel.selectedFilePath === modelData.path
+                            readonly property bool isSelectedFile: pane.activeFilePath === modelData.path
                             objectName: "git_graph_file_" + index
                             Accessible.role: Accessible.ListItem
                             Accessible.name: modelData.path || ""
@@ -581,40 +614,10 @@ Rectangle {
                                 anchors.rightMargin: Math.round(8 * Theme.uiScale)
                                 spacing: Math.round(6 * Theme.uiScale)
 
-                                Text {
-                                    Layout.preferredWidth: Math.round(12 * Theme.uiScale)
-                                    text: modelData.status || "M"
-                                    font.family: Theme.monoFont
-                                    font.pixelSize: Theme.fontXs
-                                    font.weight: Font.DemiBold
-                                    color: pane.fileStatusColor(modelData.status)
-                                    renderType: Text.NativeRendering
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.name || modelData.path || ""
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: Theme.fontXs
-                                    color: isSelectedFile ? Theme.textPrimary : Theme.textSecondary
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
-                                }
-                                Text {
-                                    visible: (modelData.additions || 0) > 0
-                                    text: "+" + modelData.additions
-                                    font.family: Theme.monoFont
-                                    font.pixelSize: Theme.fontXs
-                                    color: Theme.diffAddFg
-                                    renderType: Text.NativeRendering
-                                }
-                                Text {
-                                    visible: (modelData.deletions || 0) > 0
-                                    text: "-" + modelData.deletions
-                                    font.family: Theme.monoFont
-                                    font.pixelSize: Theme.fontXs
-                                    color: Theme.diffDelFg
-                                    renderType: Text.NativeRendering
-                                }
+                                Text { Layout.preferredWidth: Math.round(12 * Theme.uiScale); text: modelData.status || "M"; font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; font.weight: Font.DemiBold; color: pane.fileStatusColor(modelData.status); renderType: Text.NativeRendering }
+                                Text { Layout.fillWidth: true; text: modelData.name || modelData.path || ""; font.family: Theme.uiFont; font.pixelSize: Theme.fontXs; color: isSelectedFile ? Theme.textPrimary : Theme.textSecondary; elide: Text.ElideRight; renderType: Text.NativeRendering }
+                                Text { visible: (modelData.additions || 0) > 0; text: "+" + modelData.additions; font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.diffAddFg; renderType: Text.NativeRendering }
+                                Text { visible: (modelData.deletions || 0) > 0; text: "-" + modelData.deletions; font.family: Theme.monoFont; font.pixelSize: Theme.fontXs; color: Theme.diffDelFg; renderType: Text.NativeRendering }
                             }
 
                             MouseArea {
@@ -625,12 +628,23 @@ Rectangle {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: gitGraphModel.selectFile(fileRow.modelData.path)
+                                onClicked: pane.selectInspectorFile(fileRow.modelData.path)
                             }
                         }
                     }
 
-                    CastorDivider { vertical: true; Layout.fillHeight: true; soft: true }
+                    CastorSplitSash {
+                        id: gitInspectorVSash
+                        objectName: "git_inspector_v_sash"
+                        accessibleLabel: "Resize Changed Files and Diff Viewer"
+                        vertical: true
+                        soft: true
+                        Layout.fillHeight: true
+                        onDragDelta: function(delta) {
+                            const avail = Math.max(240, pane.width)
+                            pane.filesPaneRatio = Math.max(0.16, Math.min(0.60, pane.filesPaneRatio + delta / avail))
+                        }
+                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -643,7 +657,7 @@ Rectangle {
                             anchors.fill: parent
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
-                            model: gitGraphModel.selectedFileDiffLines
+                            model: pane.activeDiffLines
                             ScrollBar.vertical: CastorScrollBar {}
 
                             delegate: Rectangle {
@@ -711,7 +725,7 @@ Rectangle {
                         Text {
                             visible: diffListView.count === 0
                             anchors.centerIn: parent
-                            text: gitGraphModel.selectedCommitFiles.length === 0 ? "无文件改动" : "选择文件查看 diff"
+                            text: pane.activeCommitFiles.length === 0 ? "无文件改动" : "选择文件查看 diff"
                             font.family: Theme.uiFont
                             font.pixelSize: Theme.fontXs
                             color: Theme.textMuted
@@ -722,6 +736,7 @@ Rectangle {
             }
         }
     }
+}
 
     // Compact modal dialog to create a new branch at the selected commit
     CastorPopup {

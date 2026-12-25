@@ -17,12 +17,6 @@ Rectangle {
     signal backRequested()
 
     readonly property color cardBg: Theme.pure ? Theme.centerSubtleBg : Theme.activePalette.card
-    readonly property string previewUiFont: (layoutStore.uiFont && layoutStore.uiFont.length > 0)
-        ? layoutStore.resolvedUiFont
-        : Theme.uiFont
-    readonly property string previewMonoFont: (terminalPrefs.fontFamily && terminalPrefs.fontFamily.length > 0)
-        ? terminalPrefs.fontFamily
-        : Theme.monoFont
     readonly property var navItems: [
         { id: "appearance", label: "外观", accessible: "Appearance Settings", icon: "sun" },
         { id: "typography", label: "字体", accessible: "Typography Settings", icon: "doc" },
@@ -282,6 +276,7 @@ Rectangle {
                     Item { Layout.fillHeight: true }
                 }
 
+                // static-divider: fixed 4-item settings category navigation rail
                 CastorDivider {
                     vertical: true
                     anchors.top: parent.top
@@ -557,57 +552,6 @@ Rectangle {
                                         selectedFont: terminalPrefs.fontFamily
                                         fontList: terminalPrefs.availableMonoFonts
                                         onFontSelected: function(family) { terminalPrefs.fontFamily = family }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                objectName: "font_preview_card"
-                                Layout.fillWidth: true
-                                implicitHeight: previewCol.implicitHeight + Math.round(28 * Theme.uiScale)
-                                radius: Theme.radiusCard
-                                color: settingsView.cardBg
-                                border.width: 1
-                                border.color: Theme.border
-
-                                ColumnLayout {
-                                    id: previewCol
-                                    anchors.fill: parent
-                                    anchors.margins: Math.round(14 * Theme.uiScale)
-                                    spacing: Math.round(10 * Theme.uiScale)
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "敏捷的棕色狐狸跳过懒狗 — Castor Workspace 0123456789"
-                                        font.family: settingsView.previewUiFont
-                                        font.pixelSize: Theme.fontMd
-                                        color: Theme.textPrimary
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Rectangle {
-                                        Layout.fillWidth: true
-                                        implicitHeight: codeSample.implicitHeight + Math.round(14 * Theme.uiScale)
-                                        radius: Theme.radiusControl
-                                        color: Theme.codeCardBg
-                                        border.width: 1
-                                        border.color: Theme.borderSoft
-
-                                        Text {
-                                            id: codeSample
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.leftMargin: Math.round(10 * Theme.uiScale)
-                                            anchors.rightMargin: Math.round(10 * Theme.uiScale)
-                                            text: "const count = items.filter(x => x.active).length; // 0123 Il1 O0"
-                                            font.family: settingsView.previewMonoFont
-                                            font.pixelSize: Math.max(12, Math.min(20, Math.round(terminalPrefs.fontSizePx * Theme.uiScale)))
-                                            color: Theme.codeText
-                                            elide: Text.ElideRight
-                                            renderType: Text.NativeRendering
-                                        }
                                     }
                                 }
                             }

@@ -92,44 +92,28 @@ Window {
     }
 
     function syncSkinState() {
-        Theme.skin = layoutStore.skin
-        Theme.syncMaterialPalette()
-        Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0)
-                              ? layoutStore.terminalTheme : "dark"
-        Theme.uiScale = layoutStore.uiScale
-        Theme.terminalScale = layoutStore.terminalScale
-        Theme.chatScale = layoutStore.chatScale
-        Theme.markdownScale = layoutStore.markdownScale
-        Theme.codeScale = layoutStore.codeScale
-        Theme.sidebarScale = layoutStore.sidebarScale
+        Theme.skin = layoutStore.skin; Theme.syncMaterialPalette()
+        Theme.terminalTheme = (layoutStore.terminalTheme !== undefined && layoutStore.terminalTheme.length > 0) ? layoutStore.terminalTheme : "dark"
+        Theme.uiScale = layoutStore.uiScale; Theme.terminalScale = layoutStore.terminalScale
+        Theme.chatScale = layoutStore.chatScale; Theme.markdownScale = layoutStore.markdownScale
+        Theme.codeScale = layoutStore.codeScale; Theme.sidebarScale = layoutStore.sidebarScale
         Theme.uiFont = layoutStore.resolvedUiFont
         // Keep UI monospace decoupled from terminalPrefs.fontFamily so personal terminal fonts never leak into chrome.
         const defaultMono = pickFontFamily(Theme.defaultMonoFontFamilies, layoutStore.resolvedCodeFont)
-        Theme.monoFont = defaultMono
-        Theme.codeFont = defaultMono
-        Theme.windowActive = windowHost.windowActive
+        Theme.monoFont = defaultMono; Theme.codeFont = defaultMono; Theme.windowActive = windowHost.windowActive
         windowHost.darkMode = Theme.dark
         if (windowHost.pureAcrylic !== undefined) windowHost.pureAcrylic = Theme.pure
         agentBridge.darkMode = Theme.dark
     }
-
     function requestSkinChange(skinId, px, py) {
         if (layoutStore.skin === skinId) return
-        if (castorHeadlessCheck || castorVerifyOffscreen) {
-            layoutStore.skin = skinId
-            return
-        }
+        if (castorHeadlessCheck || castorVerifyOffscreen) { layoutStore.skin = skinId; return }
         themeReveal.startReveal(px, py, function() { layoutStore.skin = skinId })
     }
-
     function requestCycleSkin(px, py) {
-        if (castorHeadlessCheck || castorVerifyOffscreen) {
-            layoutStore.cycleSkin()
-            return
-        }
+        if (castorHeadlessCheck || castorVerifyOffscreen) { layoutStore.cycleSkin(); return }
         themeReveal.startReveal(px, py, function() { layoutStore.cycleSkin() })
     }
-
     function isMarkdownFilePath(filePath) {
         if (!filePath) return false
         const lower = String(filePath).toLowerCase()
@@ -185,6 +169,20 @@ Window {
         else openWorkspaceDialog(targetGroupId)
     }
 
+    function syncActiveWorkspaceSessions() {
+        const wsId = agentBridge.activeWorkspaceId || ""
+        if (wsId.length === 0) return
+        if (layoutStore.activeWorkspaceId !== wsId) layoutStore.switchWorkspace(wsId)
+        const list = TabDragMath.collectWorkspaceSessions(
+            agentBridge.projects || [], wsId,
+            function(pid) { return (typeof agentBridge.projectWorkspaces === "function") ? agentBridge.projectWorkspaces(pid) : [] })
+        layoutStore.syncWorkspaceSessionTabs(wsId, list)
+    }
+    function deleteAgentSession(sessionId) {
+        if (!sessionId || sessionId.length === 0) return
+        layoutStore.closeSessionTabs(sessionId); agentBridge.deleteSession(sessionId)
+    }
+
     function confirmWorkspaceLaunch(pid, gid, agentId, modelId, modelLabel, effort, openMode, wsTitle) {
         if (openMode === "terminal" || agentId === "terminal") {
             const title = (wsTitle && wsTitle.length > 0) ? wsTitle : "pwsh 7"
@@ -197,11 +195,15 @@ Window {
             if (agentBridge.projects.length === 0) return
         }
         const chosenProvider = agentId || agentBridge.activeProvider || "codex"
-        // Draft chat: no sidebar session until the first prompt materializes it.
-        agentBridge.prepareDraftChat(pid || "", chosenProvider)
+        // Strict 1:1 model: materialize the agent session immediately and bind its tab in target group.
+        const sid = agentBridge.startNewTask(pid || "", chosenProvider)
+        if (!sid || sid.length === 0) return
+        if (wsTitle && wsTitle.trim().length > 0) agentBridge.renameSession(sid, wsTitle.trim())
         if (modelId && modelId.length > 0) agentBridge.selectModelConfig(chosenProvider, modelId, modelLabel || "", effort || "")
         else if (effort && effort.length > 0) agentBridge.activeEffort = effort
-        layoutStore.openTab("chat", (wsTitle && wsTitle.length > 0) ? wsTitle : "新对话", "", "", agentBridge.workspacePath, gid || "")
+        const tabLabel = (wsTitle && wsTitle.trim().length > 0) ? wsTitle.trim() : (agentBridge.activeSessionTitle || "新对话")
+        layoutStore.ensureSessionTab(sid, tabLabel, agentBridge.workspacePath, gid || layoutStore.activeGroupId)
+        syncActiveWorkspaceSessions()
     }
 
     // New workspaces activate and switch immediately, then mount their initial tab.
@@ -227,11 +229,14 @@ Window {
         return items
     }
     function requestCloseTab(tabId) {
+        if (!tabId || tabId.length === 0) return
+        const info = layoutStore.tabInfo(tabId)
+        // Strict 1:1 agent chat tabs cannot be casually closed via Ctrl+W; delete via context menu.
+        if (info && info.kind === "chat") return
         const pane = livePanes[tabId]
         if (pane && pane.isDirty === true) {
             const gid = layoutStore.groupIdForTab(tabId)
             if (gid && gid.length > 0) layoutStore.activateTab(gid, tabId)
-            const info = layoutStore.tabInfo(tabId)
             unsavedChangesDialog.openForTab(tabId, (pane.displayFileName && pane.displayFileName.length > 0) ? pane.displayFileName : ((info && info.title) ? info.title : tabId))
             return
         }
@@ -250,8 +255,8 @@ Window {
         const tabs = layoutStore.allTabs || []
         const toClose = []
         for (let i = 0; i < tabs.length; ++i) {
-            const tid = tabs[i].id
-            if (tid !== keepTabId && layoutStore.groupIdForTab(tid) === groupId) toClose.push(tid)
+            const m = tabs[i]
+            if (m && m.kind !== "chat" && m.id !== keepTabId && layoutStore.groupIdForTab(m.id) === groupId) toClose.push(m.id)
         }
         for (let j = 0; j < toClose.length; ++j) {
             const tid = toClose[j]
@@ -336,9 +341,23 @@ Window {
         if (livePanes[tid]) _dispatchPendingBridgeActions(); else schedulePaneSync()
     }
 
-    function openOrFocusSession(sessionId, title) { layoutStore.ensureSessionTab(sessionId, title, agentBridge.workspacePath, layoutStore.activeGroupId) }
+    function openOrFocusSession(sessionId, title) {
+        syncActiveWorkspaceSessions()
+        if (layoutStore.findOrFocusSessionTab(sessionId).length === 0) layoutStore.ensureSessionTab(sessionId, title, agentBridge.workspacePath, layoutStore.activeGroupId)
+    }
     function openFileFromSidebar(title, filePath, preview) { layoutStore.openFileTab(filePath, title, layoutStore.activeGroupId, preview, agentBridge.workspacePath) }
-    function openGitGraphTab() { layoutStore.openTab("git-graph", "Git Graph", "", "", agentBridge.workspacePath, layoutStore.activeGroupId) }
+    function openGitGraphTab() { layoutStore.openPreviewTab("git-graph", agentBridge.workspacePath || "git-graph", "Git Graph", layoutStore.activeGroupId, false, agentBridge.workspacePath, "gitBrand") }
+    function openCommitDiff(commitHash, shortHash, subject, preview) {
+        if (!commitHash || commitHash.length === 0) return
+        const label = (shortHash && shortHash.length > 0 ? shortHash : commitHash.slice(0, 7)) + (subject ? (" · " + subject) : "")
+        layoutStore.openPreviewTab("git-diff", commitHash, label, layoutStore.activeGroupId, preview, agentBridge.workspacePath, "gitBrand")
+    }
+    function splitCommitDiffRight(commitHash, shortHash, subject) {
+        if (!commitHash || commitHash.length === 0) return
+        const label = (shortHash && shortHash.length > 0 ? shortHash : commitHash.slice(0, 7)) + (subject ? (" · " + subject) : "")
+        const tid = layoutStore.openPreviewTab("git-diff", commitHash, label, layoutStore.activeGroupId, false, agentBridge.workspacePath, "gitBrand")
+        if (tid && tid.length > 0) { const gid = layoutStore.groupIdForTab(tid); if (gid) layoutStore.moveOrSplitTab(tid, gid, "right") }
+    }
     function beginPanelDrag(panelId, iconName, label, sceneX, sceneY) { panelDragId = panelId; panelDragIcon = iconName || "layers"; panelDragLabel = label || panelId; panelDragActive = true; updatePanelDrag(sceneX, sceneY) }
     function updatePanelDrag(sceneX, sceneY) { panelDragX = sceneX; panelDragY = sceneY; panelDragTargetSide = (sceneX < windowRoot.width * 0.5) ? "left" : "right" }
     function endPanelDrag(panelId, sceneX, sceneY) { const pid = (panelId && panelId.length > 0) ? panelId : panelDragId; const side = (sceneX < windowRoot.width * 0.5) ? "left" : "right"; cancelPanelDrag(); if (pid.length > 0) Qt.callLater(function() { layoutStore.movePanel(pid, side, -1) }) }
@@ -381,7 +400,8 @@ Window {
                 let props = { paneId: tid, sessionId: meta.sessionId || "", zoomCategory: "chat", contextMenuHost: mainWindow }
                 if (meta.kind === "terminal") { comp = termPaneComp; props = { paneId: tid, projectPath: meta.projectPath || "", runtimeSessionId: meta.sessionId || "", zoomCategory: "terminal", contextMenuHost: mainWindow } }
                 else if (meta.kind === "markdown" || (meta.kind === "file" && isMarkdownFilePath(meta.filePath))) { comp = filePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "markdown", contextMenuHost: mainWindow } }
-                else if (meta.kind === "git-graph") { comp = gitGraphPaneComp; props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, zoomCategory: "code", contextMenuHost: mainWindow } }
+                else if (meta.kind === "git-graph") { comp = gitGraphPaneComp; props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, pinnedCommitHash: "", zoomCategory: "code", contextMenuHost: mainWindow } }
+                else if (meta.kind === "git-diff") { comp = gitGraphPaneComp; props = { paneId: tid, repoPath: meta.projectPath || agentBridge.workspacePath, pinnedCommitHash: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow } }
                 else if (meta.kind === "file") { comp = codePaneComp; props = { paneId: tid, filePath: meta.filePath || "", zoomCategory: "code", contextMenuHost: mainWindow } }
                 const obj = comp.createObject(paneStage, props)
                 if (obj) {
@@ -434,8 +454,7 @@ Window {
 
     Component.onCompleted: {
         if (!castorHeadlessCheck && castorVerifyOffscreen) { width = 1440; height = 880; x = -3200; y = 100 }
-        if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
-        syncSkinState(); schedulePaneSync()
+        syncActiveWorkspaceSessions(); syncSkinState(); schedulePaneSync()
     }
 
     Connections {
@@ -444,13 +463,11 @@ Window {
         function onSkinChanged() { mainWindow.syncSkinState() }
         function onTerminalThemeChanged() { mainWindow.syncSkinState() }
         function onUiFontChanged() { Theme.uiFont = layoutStore.resolvedUiFont }
-        function onUiScaleChanged() {
-            Theme.uiScale = layoutStore.uiScale
-            mainWindow.schedulePaneSync()
-        }
+        function onUiScaleChanged() { Theme.uiScale = layoutStore.uiScale; mainWindow.schedulePaneSync() }
         function onCategoryScalesChanged() { mainWindow.syncSkinState() }
         function onSidebarChanged() { mainWindow.schedulePaneSync() }
         function onZoomedGroupChanged() { mainWindow.schedulePaneSync() }
+        function onActiveWorkspaceChanged() { mainWindow.syncActiveWorkspaceSessions(); mainWindow.schedulePaneSync() }
         function onLayoutChanged() { mainWindow.schedulePaneSync() }
         function onAllTabsChanged() { mainWindow.schedulePaneSync() }
     }
@@ -458,18 +475,9 @@ Window {
     Connections {
         target: agentBridge
         ignoreUnknownSignals: true
-        function onActiveWorkspaceChanged() {
-            if (agentBridge.activeWorkspaceId && agentBridge.activeWorkspaceId.length > 0) layoutStore.switchWorkspace(agentBridge.activeWorkspaceId)
-        }
-        // A draft chat's first prompt created its session: bind the tab and adopt the prompt title.
-        function onDraftSessionMaterialized(sid, title) {
-            const isDraft = (m) => m && m.kind === "chat" && (!m.sessionId || m.sessionId.length === 0)
-            const activeId = layoutStore.activeTabId
-            let tabId = (activeId.length > 0 && isDraft(layoutStore.tabInfo(activeId))) ? activeId : ""
-            for (let i = 0; tabId.length === 0 && i < layoutStore.allTabs.length; ++i) { if (isDraft(layoutStore.allTabs[i])) tabId = layoutStore.allTabs[i].id }
-            if (tabId.length === 0) return
-            if (title && title.length > 0) layoutStore.updateTabTitle(tabId, title); if (livePanes[tabId]) livePanes[tabId].sessionId = sid
-        }
+        function onActiveWorkspaceChanged() { mainWindow.syncActiveWorkspaceSessions() }
+        function onProjectsChanged() { mainWindow.syncActiveWorkspaceSessions() }
+        function onWorkspacesChanged() { mainWindow.syncActiveWorkspaceSessions() }
     }
 
     Connections {
@@ -563,6 +571,9 @@ Window {
                     onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
                     onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
                     onOpenGitGraphRequested: mainWindow.openGitGraphTab()
+                    onCommitActivated: function(h, s, t) { mainWindow.openCommitDiff(h, s, t, true) }
+                    onCommitDoubleClicked: function(h, s, t) { mainWindow.openCommitDiff(h, s, t, false) }
+                    onCommitSplitRight: function(h, s, t) { mainWindow.splitCommitDiffRight(h, s, t) }
 
                     Behavior on Layout.preferredWidth {
                         enabled: !leftSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
@@ -615,6 +626,9 @@ Window {
                     onFileActivated: function(title, path) { mainWindow.openFileFromSidebar(title, path, true) }
                     onFileDoubleClicked: function(title, path) { mainWindow.openFileFromSidebar(title, path, false) }
                     onOpenGitGraphRequested: mainWindow.openGitGraphTab()
+                    onCommitActivated: function(h, s, t) { mainWindow.openCommitDiff(h, s, t, true) }
+                    onCommitDoubleClicked: function(h, s, t) { mainWindow.openCommitDiff(h, s, t, false) }
+                    onCommitSplitRight: function(h, s, t) { mainWindow.splitCommitDiffRight(h, s, t) }
 
                     Behavior on Layout.preferredWidth {
                         enabled: !rightSash.dragging && !castorHeadlessCheck && !castorVerifyOffscreen
