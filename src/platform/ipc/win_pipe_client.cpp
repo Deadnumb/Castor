@@ -586,22 +586,30 @@ RpcCallResult WinPipeClient::rpcCall(std::string_view method,
         if (frame->type == castor::protocol::FrameType::RpcResponse) {
             auto parsedDoc = castor::json::parseJson(frame->payloadAsString());
             castor::json::JsonValue &parsed = parsedDoc.value;
-            if (!parsed.isObject()) {
+            // Reads go through a const reference: the mutable operator[] inserts a null member,
+            // which would add "error": null to every clean reply and replace a result that is not
+            // an object (an array, a scalar, null) with {"error": null}.
+            const castor::json::JsonValue &doc = parsed;
+            if (!doc.isObject()) {
                 res.errorMessage = "Malformed JSON in RpcResponse frame";
                 return res;
             }
-            if (!parsed["id"].isNull() && !idsMatch(parsed["id"], reqId)) {
+            if (!doc["id"].isNull() && !idsMatch(doc["id"], reqId)) {
                 continue;
             }
-            if (parsed["error"].isObject()) {
-                populateRpcError(res, parsed["error"]);
+            if (doc["error"].isObject()) {
+                populateRpcError(res, doc["error"]);
                 return res;
             }
             if (castor::json::JsonValue *result = parsed.find("result")) {
-                // Handle handlers that wrap domain errors in result.error.
-                if ((*result)["error"].isObject()) {
-                    populateRpcError(res, (*result)["error"]);
-                    return res;
+                // Handle handlers that wrap domain errors in result.error. Only an object can
+                // hold that member; any other result kind reaches the caller untouched.
+                if (result->isObject()) {
+                    const castor::json::JsonValue *nested = result->find("error");
+                    if (nested && nested->isObject()) {
+                        populateRpcError(res, *nested);
+                        return res;
+                    }
                 }
                 res.ok = true;
                 res.result = std::move(*result);
