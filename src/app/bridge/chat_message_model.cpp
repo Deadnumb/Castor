@@ -153,6 +153,11 @@ void ChatMessageModel::setRenderContext(bool darkMode, const QString &baseDir)
     rebuildAllParsedBlocks();
 }
 
+void ChatMessageModel::refreshMarkdownStyle()
+{
+    rebuildAllParsedBlocks();
+}
+
 void ChatMessageModel::clear()
 {
     if (m_entries.empty()) return;

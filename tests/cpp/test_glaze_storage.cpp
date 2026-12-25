@@ -1,5 +1,6 @@
 #include "core/json/agent_wire.h"
 #include "core/json/json_value.h"
+#include "core/json/markdown_style_docs.h"
 #include "core/json/runtime_docs.h"
 #include "core/json/storage_docs.h"
 
@@ -617,6 +618,60 @@ int testJsonValueContainersAndText()
     return 0;
 }
 
+int testMarkdownStyleCodecAndOverride()
+{
+    const auto repoRoot = findRepoSchemaDir().parent_path();
+    std::ifstream in(repoRoot / "resources" / "themes" / "markdown-style.json", std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string raw = ss.str();
+    GLZ_CHECK(!raw.empty());
+
+    castor::json::MarkdownStyleDoc doc;
+    GLZ_CHECK(castor::json::decodeMarkdownStyleJson(raw, doc).ok);
+    GLZ_CHECK(doc.version == 1);
+    GLZ_CHECK(doc.preset == "compact");
+    GLZ_CHECK(doc.typography.lineHeightPercent == 148);
+    GLZ_CHECK(!doc.palettes.dark.heading.empty() && !doc.palettes.light.heading.empty());
+    GLZ_CHECK(!doc.palettes.dark.syntax.keyword.empty() && !doc.palettes.light.syntax.keyword.empty());
+
+    // Partial user override switches preset, overrides one gap, overrides one dark color, and clamps extremes.
+    const std::string overrideRaw = R"({
+      "version": 1,
+      "preset": "relaxed",
+      "typography": {
+        "paragraphGapDocPx": 18,
+        "inlineCodeCornerRadiusPx": 99.0
+      },
+      "palettes": {
+        "dark": {
+          "link": "#93C5FD"
+        }
+      }
+    })";
+    castor::json::MarkdownStyleOverrideDoc patch;
+    GLZ_CHECK(castor::json::decodeMarkdownStyleOverrideJson(overrideRaw, patch).ok);
+    const std::string origBody = doc.palettes.dark.body;
+    const std::string origLightLink = doc.palettes.light.link;
+
+    castor::json::applyMarkdownStyleOverride(doc, patch);
+    GLZ_CHECK(doc.preset == "relaxed");
+    GLZ_CHECK(doc.typography.lineHeightPercent == 172);
+    GLZ_CHECK(doc.typography.paragraphGapDocPx == 18);
+    GLZ_CHECK(doc.typography.inlineCodeCornerRadiusPx == 12.0);
+    GLZ_CHECK(doc.palettes.dark.link == "#93C5FD");
+    GLZ_CHECK(doc.palettes.dark.body == origBody);
+    GLZ_CHECK(doc.palettes.light.link == origLightLink);
+
+    // Override round-trip keeps only the patched fields cleanly.
+    const std::string encodedOverride = castor::json::encodeMarkdownStyleOverrideJson(patch, true);
+    castor::json::MarkdownStyleOverrideDoc patchBack;
+    GLZ_CHECK(castor::json::decodeMarkdownStyleOverrideJson(encodedOverride, patchBack).ok);
+    GLZ_CHECK(patchBack.preset.value_or("") == "relaxed");
+    GLZ_CHECK(patchBack.typography && patchBack.typography->paragraphGapDocPx.value_or(0) == 18);
+    return 0;
+}
+
 } // namespace
 
 int runGlazeStorageTests()
@@ -626,6 +681,7 @@ int runGlazeStorageTests()
     if (testAgentWireCodecs() != 0) return 1;
     if (testJsonValueScalarsAndFidelity() != 0) return 1;
     if (testJsonValueContainersAndText() != 0) return 1;
-    std::fprintf(stdout, "PASS glaze_storage suite (storage docs + schemas + runtime/git + codex/claude wire + JsonValue)\n");
+    if (testMarkdownStyleCodecAndOverride() != 0) return 1;
+    std::fprintf(stdout, "PASS glaze_storage suite (storage docs + schemas + runtime/git + codex/claude wire + JsonValue + markdown_style)\n");
     return 0;
 }

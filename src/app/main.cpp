@@ -8,6 +8,7 @@
 #include "app/ui/transcript_selection_area.h"
 #include "app/viewer/code_document_model.h"
 #include "core/storage/workspace_layout.h"
+#include "core/text/markdown_style.h"
 #include "platform/desktop/system_tray.h"
 #include "platform/desktop/window_backdrop.h"
 #include "platform/desktop/window_host.h"
@@ -67,7 +68,10 @@ int main(int argc, char *argv[]) {
 
     castor::platform::WindowHost windowHost;
     castor::platform::SystemTray systemTray;
+    castor::text::MarkdownStyleController markdownStyle(opts.dataDir);
     AgentBridge agentBridge(opts.dataDir);
+    QObject::connect(&markdownStyle, &castor::text::MarkdownStyleController::styleChanged,
+                     &agentBridge, &AgentBridge::refreshMarkdownStyle);
     GitGraphModel gitGraphModel;
     TerminalProfile terminalPrefs(opts.dataDir);
     WorkspaceLayoutStore layoutStore(opts.dataDir);
@@ -104,6 +108,7 @@ int main(int argc, char *argv[]) {
     engine.addImportPath(QStringLiteral("qrc:/"));
     engine.addImageProvider(QStringLiteral("castor-icon"), new CastorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHost"), &windowHost);
+    engine.rootContext()->setContextProperty(QStringLiteral("markdownStyle"), &markdownStyle);
     engine.rootContext()->setContextProperty(QStringLiteral("agentBridge"), &agentBridge);
     engine.rootContext()->setContextProperty(QStringLiteral("gitGraphModel"), &gitGraphModel);
     engine.rootContext()->setContextProperty(QStringLiteral("terminalPrefs"), &terminalPrefs);

@@ -379,6 +379,30 @@ void MarkdownRichDecor::setCornerRadius(qreal r) {
     update();
 }
 
+void MarkdownRichDecor::setCodePadX(qreal px) {
+    const qreal clamped = std::max<qreal>(0.0, px);
+    if (qFuzzyCompare(m_codePadX, clamped)) return;
+    m_codePadX = clamped;
+    emit styleChanged();
+    scheduleRebuild();
+}
+
+void MarkdownRichDecor::setCodePadTop(qreal px) {
+    const qreal clamped = std::max<qreal>(0.0, px);
+    if (qFuzzyCompare(m_codePadTop, clamped)) return;
+    m_codePadTop = clamped;
+    emit styleChanged();
+    scheduleRebuild();
+}
+
+void MarkdownRichDecor::setCodePadBottom(qreal px) {
+    const qreal clamped = std::max<qreal>(0.0, px);
+    if (qFuzzyCompare(m_codePadBottom, clamped)) return;
+    m_codePadBottom = clamped;
+    emit styleChanged();
+    scheduleRebuild();
+}
+
 void MarkdownRichDecor::setUiScale(qreal s) {
     const qreal clamped = std::max<qreal>(0.5, s);
     if (qFuzzyCompare(m_uiScale, clamped)) return;
@@ -428,9 +452,9 @@ void MarkdownRichDecor::updatePolish() {
     const qreal padLeft = m_targetText->property("leftPadding").toReal();
     const qreal padTop = m_targetText->property("topPadding").toReal();
     const qreal maxW = std::max<qreal>(width(), m_targetText->width());
-    const qreal padX = 4.2 * m_uiScale;
-    const qreal padTopY = 1.6 * m_uiScale;
-    const qreal padBotY = 1.4 * m_uiScale;
+    const qreal padX = m_codePadX * m_uiScale;
+    const qreal padTopY = m_codePadTop * m_uiScale;
+    const qreal padBotY = m_codePadBottom * m_uiScale;
 
     QFont baseFont = doc->defaultFont();
     if (const QVariant fv = m_targetText->property("font"); fv.canConvert<QFont>()) {

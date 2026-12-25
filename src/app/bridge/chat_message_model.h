@@ -81,6 +81,7 @@ public:
     int count() const { return static_cast<int>(m_entries.size()); }
 
     void setRenderContext(bool darkMode, const QString &baseDir);
+    void refreshMarkdownStyle();
     void clear();
     void resetFromMessages(const QVariantList &messages);
     int appendMessage(const QVariantMap &msg, bool streaming = false);

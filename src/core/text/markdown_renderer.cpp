@@ -1,5 +1,6 @@
 #include "markdown_renderer.h"
 #include "markdown_helpers.h"
+#include "markdown_style.h"
 #include "syntax_html.h"
 #include "treesitter_highlighter.h"
 
@@ -67,10 +68,8 @@ struct Md4cCollector {
 
     bool dark = false;
     const QString &baseDir;
+    castor::text::MarkdownRenderStyle style;
     QVariantList blocks;
-
-    QString hColor, bodyColor, quoteColor, strongColor, codeBg, codeFg;
-    QString linkColor, borderCol, thBg, markerColor, nestedMarkerColor, taskCheckedColor, taskUncheckedColor;
 
     int depth = 0, headingLevel = 1, emittedParaCount = 0, nestedQuoteDepth = 0;
     QString topKind, codeLang, rawCode, htmlBuf, plainBuf;
@@ -94,20 +93,9 @@ struct Md4cCollector {
     QString imageRawSrc, imageTitle, imageAlt;
 
     Md4cCollector(bool isDark, const QString &docBaseDir)
-        : dark(isDark), baseDir(docBaseDir)
-        , hColor(isDark ? QStringLiteral("#E4E2E3") : QStringLiteral("#1B1B1D"))
-        , bodyColor(isDark ? QStringLiteral("#C8C6C7") : QStringLiteral("#3F3E40"))
-        , quoteColor(isDark ? QStringLiteral("#A8A6A8") : QStringLiteral("#58575A"))
-        , strongColor(isDark ? QStringLiteral("#E4E2E3") : QStringLiteral("#1B1B1D"))
-        , codeBg(isDark ? QStringLiteral("#212124") : QStringLiteral("#F0EDEE"))
-        , codeFg(isDark ? QStringLiteral("#E4E2E3") : QStringLiteral("#1B1B1D"))
-        , linkColor(isDark ? QStringLiteral("#BFC7D5") : QStringLiteral("#575F6B"))
-        , borderCol(isDark ? QStringLiteral("#2A2A2D") : QStringLiteral("#E2E0E2"))
-        , thBg(isDark ? QStringLiteral("#1B1B1D") : QStringLiteral("#F5F3F4"))
-        , markerColor(isDark ? QStringLiteral("#A8A6A8") : QStringLiteral("#58575A"))
-        , nestedMarkerColor(isDark ? QStringLiteral("#807F82") : QStringLiteral("#767578"))
-        , taskCheckedColor(isDark ? QStringLiteral("#22C55E") : QStringLiteral("#16A34A"))
-        , taskUncheckedColor(isDark ? QStringLiteral("#7A797C") : QStringLiteral("#8C8B8E")) {}
+        : dark(isDark)
+        , baseDir(docBaseDir)
+        , style(castor::text::MarkdownStyleRegistry::activeStyle(isDark)) {}
 
     static QString attrToString(const MD_ATTRIBUTE &a)
     {
@@ -137,7 +125,7 @@ struct Md4cCollector {
 
     QString activeTextColor() const
     {
-        return (topKind == QLatin1String("quote")) ? quoteColor : bodyColor;
+        return (topKind == QLatin1String("quote")) ? style.quote : style.body;
     }
 
     bool inTopParagraph() const { return topKind == QLatin1String("paragraph") && depth == 1; }
@@ -162,8 +150,10 @@ struct Md4cCollector {
     {
         if (!inCodeBlock && !inTableCell && !liStack.isEmpty() && !liStack.last().pOpen) {
             const int contIndent = liStack.last().indentPx + liStack.last().hangPx;
-            targetBuf() += QStringLiteral("<p style=\"margin:6px 0 0 %1px;line-height:172%;color:%2;\">")
+            targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:%3%;color:%4;\">")
+                               .arg(style.typography.listItemGapPx)
                                .arg(contIndent)
+                               .arg(style.typography.lineHeightPercent)
                                .arg(activeTextColor());
             liStack.last().pOpen = true;
             liStack.last().awaitingFirstP = false;
@@ -203,7 +193,9 @@ struct Md4cCollector {
                 emitHtmlBlock(QStringLiteral("paragraph"), QStringLiteral("</p>"));
             }
             blocks.append(imgBlock);
-            htmlBuf = QStringLiteral("<p style=\"margin:0;line-height:172%;color:%1;\">").arg(bodyColor);
+            htmlBuf = QStringLiteral("<p style=\"margin:0;line-height:%1%;color:%2;\">")
+                          .arg(style.typography.lineHeightPercent)
+                          .arg(style.body);
             plainBuf.clear();
             for (const OpenSpan &span : openSpans) htmlBuf += span.openHtml;
             paragraphHasContent = false;
@@ -238,7 +230,9 @@ struct Md4cCollector {
                 topKind = QStringLiteral("heading");
                 auto *hd = static_cast<MD_BLOCK_H_DETAIL *>(detail);
                 headingLevel = hd ? qBound(1, static_cast<int>(hd->level), 4) : 1;
-                htmlBuf += QStringLiteral("<p style=\"margin:0;line-height:138%;color:%1;\">").arg(hColor);
+                htmlBuf += QStringLiteral("<p style=\"margin:0;line-height:%1%;color:%2;\">")
+                               .arg(style.typography.headingLineHeightPercent)
+                               .arg(style.heading);
                 break;
             }
             case MD_BLOCK_CODE: {
@@ -250,18 +244,18 @@ struct Md4cCollector {
             }
             case MD_BLOCK_QUOTE:
                 topKind = QStringLiteral("quote");
-                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(quoteColor);
+                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(style.quote);
                 break;
             case MD_BLOCK_UL:
                 topKind = QStringLiteral("list");
                 listStack.push_back(ListFrame{false, 1});
-                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(bodyColor);
+                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(style.body);
                 break;
             case MD_BLOCK_OL: {
                 topKind = QStringLiteral("list");
                 auto *od = static_cast<MD_BLOCK_OL_DETAIL *>(detail);
                 listStack.push_back(ListFrame{true, od ? static_cast<int>(od->start) : 1});
-                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(bodyColor);
+                htmlBuf += QStringLiteral("<div style=\"color:%1;\">").arg(style.body);
                 break;
             }
             case MD_BLOCK_TABLE:
@@ -273,7 +267,9 @@ struct Md4cCollector {
                 break;
             default:
                 topKind = QStringLiteral("paragraph");
-                htmlBuf += QStringLiteral("<p style=\"margin:0;line-height:172%;color:%1;\">").arg(bodyColor);
+                htmlBuf += QStringLiteral("<p style=\"margin:0;line-height:%1%;color:%2;\">")
+                               .arg(style.typography.lineHeightPercent)
+                               .arg(style.body);
                 break;
             }
         } else {
@@ -286,10 +282,12 @@ struct Md4cCollector {
                 closeOpenListParagraph();
                 inCodeBlock = true;
                 if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
-                const int indent = liStack.isEmpty() ? 0 : (liStack.last().indentPx + 16);
-                targetBuf() += QStringLiteral("<pre style=\"margin:6px 0 4px %1px;font-family:'Cascadia Mono','Consolas',monospace;background-color:%2;color:%3;white-space:pre-wrap;\">")
+                const int indent = liStack.isEmpty() ? 0 : (liStack.last().indentPx + style.typography.listHangPx);
+                targetBuf() += QStringLiteral("<pre style=\"margin:%1px 0 %2px %3px;font-family:'Cascadia Mono','Consolas',monospace;background-color:%4;color:%5;white-space:pre-wrap;\">")
+                                   .arg(style.typography.quoteTopGapPx)
+                                   .arg(style.typography.listItemGapPx)
                                    .arg(indent)
-                                   .arg(codeBg, codeFg);
+                                   .arg(style.codeBg, style.codeFg);
                 break;
             }
             case MD_BLOCK_QUOTE:
@@ -298,10 +296,14 @@ struct Md4cCollector {
                 break;
             case MD_BLOCK_H: {
                 closeOpenListParagraph();
-                const int topMargin = (emittedParaCount == 0) ? 0 : 8;
-                targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 3px 0;line-height:135%;font-weight:700;color:%2;\">")
+                const int topMargin = (emittedParaCount == 0) ? 0 : style.typography.headingTopGapChatPx[3];
+                const int botMargin = style.typography.headingBottomGapChatPx[3];
+                targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 %2px 0;line-height:%3%;font-weight:%4;color:%5;\">")
                                    .arg(topMargin)
-                                   .arg(hColor);
+                                   .arg(botMargin)
+                                   .arg(style.typography.headingLineHeightPercent)
+                                   .arg(style.typography.headingWeight)
+                                   .arg(style.heading);
                 ++emittedParaCount;
                 break;
             }
@@ -319,46 +321,51 @@ struct Md4cCollector {
                 closeOpenListParagraph();
                 auto *ld = static_cast<MD_BLOCK_LI_DETAIL *>(detail);
                 const int listDepth = qMax(1, static_cast<int>(listStack.size()));
-                const int indentPx = (listDepth - 1) * 18 + qMax(0, nestedQuoteDepth) * 12;
+                const int indentPx = (listDepth - 1) * style.typography.listIndentStepPx
+                                     + qMax(0, nestedQuoteDepth) * style.typography.quoteNestedIndentPx;
                 const int plainIndent = (listDepth - 1) * 2 + qMax(0, nestedQuoteDepth) * 2;
-                const int topMargin = (emittedParaCount == 0) ? 0 : 5;
-                int hangPx = 16;
+                const int topMargin = (emittedParaCount == 0) ? 0 : style.typography.listItemGapPx;
+                int hangPx = style.typography.listHangPx;
 
                 QString markerHtml;
                 QString markerPlain;
                 if (ld && ld->is_task) {
-                    hangPx = 22;
+                    hangPx = style.typography.taskHangPx;
                     // Transparent anchor reserves horizontal layout while MarkdownRichDecor draws
                     // a crisp vector Material 3 rounded checkbox aligned to body cap-height.
                     if (ld->task_mark == 'x' || ld->task_mark == 'X') {
-                        markerHtml = QStringLiteral("<span style=\"color:rgba(0,0,0,0);font-size:15px;\">&#x2611;</span>&nbsp;&nbsp;");
+                        markerHtml = QStringLiteral("<span style=\"color:transparent;font-size:%1px;\">&#x2611;</span>&nbsp;&nbsp;")
+                                         .arg(style.typography.taskAnchorFontPx);
                         markerPlain = QStringLiteral("[x] ");
                     } else {
-                        markerHtml = QStringLiteral("<span style=\"color:rgba(0,0,0,0);font-size:15px;\">&#x2610;</span>&nbsp;&nbsp;");
+                        markerHtml = QStringLiteral("<span style=\"color:transparent;font-size:%1px;\">&#x2610;</span>&nbsp;&nbsp;")
+                                         .arg(style.typography.taskAnchorFontPx);
                         markerPlain = QStringLiteral("[ ] ");
                     }
                 } else if (!listStack.isEmpty() && listStack.last().ordered) {
                     const int num = listStack.last().counter++;
-                    hangPx = (num >= 10) ? 24 : 18;
+                    hangPx = (num >= 10) ? style.typography.orderedHangLargePx : style.typography.orderedHangSmallPx;
                     markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:600;\">%2.</span>&nbsp;&nbsp;")
-                                     .arg(nestedMarkerColor).arg(num);
+                                     .arg(style.nestedMarker).arg(num);
                     markerPlain = QStringLiteral("%1. ").arg(num);
                 } else if (listDepth == 1) {
-                    hangPx = 16;
-                    markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:700;\">&bull;</span>&nbsp;&nbsp;")
-                                     .arg(markerColor);
+                    hangPx = style.typography.listHangPx;
+                    markerHtml = QStringLiteral("<span style=\"color:%1;font-weight:%2;\">&bull;</span>&nbsp;&nbsp;")
+                                     .arg(style.marker).arg(style.typography.strongWeight);
                     markerPlain = QStringLiteral("- ");
                 } else {
-                    hangPx = 16;
+                    hangPx = style.typography.listHangPx;
                     const QString bullet = (listDepth == 2) ? QStringLiteral("&#x25E6;") : QStringLiteral("&#x25AA;");
                     markerHtml = QStringLiteral("<span style=\"color:%1;\">%2</span>&nbsp;&nbsp;")
-                                     .arg(nestedMarkerColor, bullet);
+                                     .arg(style.nestedMarker, bullet);
                     markerPlain = QStringLiteral("- ");
                 }
 
                 const int textLeftPx = indentPx + hangPx;
-                targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;text-indent:-%3px;line-height:172%;color:%4;\">%5")
-                                   .arg(topMargin).arg(textLeftPx).arg(hangPx).arg(activeTextColor(), markerHtml);
+                targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;text-indent:-%3px;line-height:%4%;color:%5;\">%6")
+                                   .arg(topMargin).arg(textLeftPx).arg(hangPx)
+                                   .arg(style.typography.lineHeightPercent)
+                                   .arg(activeTextColor(), markerHtml);
                 if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
                 plainBuf += QString(plainIndent, QLatin1Char(' ')) + markerPlain;
                 liStack.push_back(ListItemFrame{true, true, false, indentPx, hangPx, plainIndent});
@@ -374,8 +381,11 @@ struct Md4cCollector {
                     } else {
                         closeOpenListParagraph();
                         const int contIndent = liStack.last().indentPx + liStack.last().hangPx;
-                        targetBuf() += QStringLiteral("<p style=\"margin:6px 0 0 %1px;line-height:172%;color:%2;\">")
-                                           .arg(contIndent).arg(activeTextColor());
+                        targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:%3%;color:%4;\">")
+                                           .arg(style.typography.listItemGapPx)
+                                           .arg(contIndent)
+                                           .arg(style.typography.lineHeightPercent)
+                                           .arg(activeTextColor());
                         if (!plainBuf.isEmpty()) {
                             plainBuf += QLatin1Char('\n') + QString(liStack.last().plainIndent + 2, QLatin1Char(' '));
                         }
@@ -385,10 +395,12 @@ struct Md4cCollector {
                         ++emittedParaCount;
                     }
                 } else if (topKind == QLatin1String("quote")) {
-                    const int topMargin = (emittedParaCount == 0) ? 0 : 6;
-                    const int leftMargin = qMax(0, nestedQuoteDepth) * 12;
-                    targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:172%;color:%3;\">")
-                                       .arg(topMargin).arg(leftMargin).arg(quoteColor);
+                    const int topMargin = (emittedParaCount == 0) ? 0 : style.typography.quoteTopGapPx;
+                    const int leftMargin = qMax(0, nestedQuoteDepth) * style.typography.quoteNestedIndentPx;
+                    targetBuf() += QStringLiteral("<p style=\"margin:%1px 0 0 %2px;line-height:%3%;color:%4;\">")
+                                       .arg(topMargin).arg(leftMargin)
+                                       .arg(style.typography.lineHeightPercent)
+                                       .arg(style.quote);
                     if (!plainBuf.isEmpty()) plainBuf += QLatin1Char('\n');
                     plainBuf += quotePlainPrefix();
                     ++emittedParaCount;
@@ -396,7 +408,7 @@ struct Md4cCollector {
                 break;
             case MD_BLOCK_TABLE:
                 closeOpenListParagraph();
-                targetBuf() += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse:collapse;border:1px solid %1;\">").arg(borderCol);
+                targetBuf() += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse:collapse;border:1px solid %1;\">").arg(style.border);
                 break;
             case MD_BLOCK_THEAD:
                 if (collectingTopTable) inTableHead = true;
@@ -420,8 +432,9 @@ struct Md4cCollector {
                     while (tableAlignments.size() <= currentTableCol) tableAlignments.append(QStringLiteral("left"));
                     tableAlignments[currentTableCol] = align;
                 } else {
-                    htmlBuf += QStringLiteral("<th align=\"%1\" style=\"background:%2;border:1px solid %3;color:%4;font-weight:700;\">")
-                                   .arg(align, thBg, borderCol, hColor);
+                    htmlBuf += QStringLiteral("<th align=\"%1\" style=\"background:%2;border:1px solid %3;color:%4;font-weight:%5;\">")
+                                   .arg(align, style.tableHeaderBg, style.border, style.heading)
+                                   .arg(style.typography.headingWeight);
                 }
                 break;
             }
@@ -433,7 +446,7 @@ struct Md4cCollector {
                     if (currentTableCol >= tableAlignments.size()) tableAlignments.append(align);
                 } else {
                     htmlBuf += QStringLiteral("<td align=\"%1\" style=\"border:1px solid %2;color:%3;\">")
-                                   .arg(align, borderCol, bodyColor);
+                                   .arg(align, style.border, style.body);
                 }
                 break;
             }
@@ -617,18 +630,22 @@ struct Md4cCollector {
         QString closeHtml;
         switch (type) {
         case MD_SPAN_STRONG:
-            openHtml = QStringLiteral("<strong style=\"font-weight:700;color:%1;\">").arg(strongColor);
+            openHtml = QStringLiteral("<strong style=\"font-weight:%1;color:%2;\">")
+                           .arg(style.typography.strongWeight)
+                           .arg(style.strong);
             closeHtml = QStringLiteral("</strong>");
             break;
         case MD_SPAN_EM: openHtml = QStringLiteral("<i>"); closeHtml = QStringLiteral("</i>"); break;
         case MD_SPAN_DEL: openHtml = QStringLiteral("<s>"); closeHtml = QStringLiteral("</s>"); break;
         case MD_SPAN_CODE:
             inInlineCode = true;
-            // Symmetric non-breaking thin spacers sit outside <code> so copied code stays clean
+            // Symmetric non-breaking spacers sit outside <code> so copied code stays clean
             // while MarkdownRichDecor paints rounded, tightly-framed pills behind the glyphs.
-            openHtml = QStringLiteral("<span style=\"font-size:10px;\">&nbsp;</span><code style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;color:%1;\">")
-                           .arg(codeFg);
-            closeHtml = QStringLiteral("</code><span style=\"font-size:10px;\">&nbsp;</span>");
+            openHtml = QStringLiteral("<span style=\"font-size:%1px;\">&nbsp;</span><code style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;color:%2;\">")
+                           .arg(style.typography.inlineCodeSpacerPx)
+                           .arg(style.codeFg);
+            closeHtml = QStringLiteral("</code><span style=\"font-size:%1px;\">&nbsp;</span>")
+                            .arg(style.typography.inlineCodeSpacerPx);
             break;
         case MD_SPAN_A: {
             auto *ad = static_cast<MD_SPAN_A_DETAIL *>(detail);
@@ -637,7 +654,7 @@ struct Md4cCollector {
                 rawHref.prepend(QStringLiteral("https://"));
             }
             const QString href = rawHref.toHtmlEscaped();
-            openHtml = QStringLiteral("<a href=\"%1\" style=\"color:%2;text-decoration:underline;\">").arg(href, linkColor);
+            openHtml = QStringLiteral("<a href=\"%1\" style=\"color:%2;text-decoration:underline;\">").arg(href, style.link);
             closeHtml = QStringLiteral("</a>");
             break;
         }
@@ -661,7 +678,11 @@ struct Md4cCollector {
         case MD_SPAN_STRONG: targetBuf() += QStringLiteral("</strong>"); break;
         case MD_SPAN_EM: targetBuf() += QStringLiteral("</i>"); break;
         case MD_SPAN_DEL: targetBuf() += QStringLiteral("</s>"); break;
-        case MD_SPAN_CODE: inInlineCode = false; targetBuf() += QStringLiteral("</code><span style=\"font-size:10px;\">&nbsp;</span>"); break;
+        case MD_SPAN_CODE:
+            inInlineCode = false;
+            targetBuf() += QStringLiteral("</code><span style=\"font-size:%1px;\">&nbsp;</span>")
+                               .arg(style.typography.inlineCodeSpacerPx);
+            break;
         case MD_SPAN_A: targetBuf() += QStringLiteral("</a>"); break;
         default: break;
         }

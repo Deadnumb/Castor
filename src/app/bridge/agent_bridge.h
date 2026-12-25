@@ -97,6 +97,7 @@ public:
 
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool dark);
+    Q_INVOKABLE void refreshMarkdownStyle();
 
     bool streaming() const;
     QVariantList projects() const;

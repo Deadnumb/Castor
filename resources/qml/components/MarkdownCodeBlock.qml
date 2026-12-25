@@ -301,7 +301,7 @@ Rectangle {
                 persistentSelection: true
                 wrapMode: codeCard.wrapLines ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                 textFormat: TextEdit.RichText
-                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:158%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
+                text: "<pre style=\"margin:0;white-space:" + (codeCard.wrapLines ? "pre-wrap" : "pre") + ";line-height:" + (markdownStyle ? markdownStyle.codeLineHeightPercent : 152) + "%;\">" + ((codeCard.block && codeCard.block.html) || "") + "</pre>"
                 font: codeCard.codeFont
                 color: Theme.codeText
                 selectionColor: Theme.accentSelection

@@ -89,6 +89,10 @@ Item {
                 checkFillColor: Theme.m3Primary
                 checkGlyphColor: Theme.m3PrimaryFg
                 uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                 uiScale: Theme.uiScale
             }
 
@@ -147,10 +151,11 @@ Item {
             readonly property int level: (root.block && root.block.level) ? root.block.level : 2
             readonly property int topGap: {
                 if (root.blockIndex <= 0) return 0
-                if (level === 1) return Math.round((root.compact ? 20 : 24) * Theme.uiScale)
-                if (level === 2) return Math.round((root.compact ? 18 : 22) * Theme.uiScale)
-                if (level === 3) return Math.round((root.compact ? 14 : 18) * Theme.uiScale)
-                return Math.round((root.compact ? 10 : 14) * Theme.uiScale)
+                const gaps = root.compact
+                    ? (markdownStyle ? markdownStyle.headingTopGapsChat : [16, 14, 11, 8])
+                    : (markdownStyle ? markdownStyle.headingTopGapsDoc : [22, 18, 14, 10])
+                const idx = Math.max(0, Math.min(3, level - 1))
+                return Math.round(Number(gaps[idx] || 10) * Theme.uiScale)
             }
 
             ColumnLayout {
@@ -198,6 +203,10 @@ Item {
                         checkFillColor: Theme.m3Primary
                         checkGlyphColor: Theme.m3PrimaryFg
                         uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                         uiScale: Theme.uiScale
                     }
 
@@ -244,6 +253,10 @@ Item {
                 checkFillColor: Theme.m3Primary
                 checkGlyphColor: Theme.m3PrimaryFg
                 uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                 uiScale: Theme.uiScale
             }
 
@@ -465,6 +478,10 @@ Item {
                         checkFillColor: Theme.m3Primary
                         checkGlyphColor: Theme.m3PrimaryFg
                         uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                         uiScale: Theme.uiScale
                     }
 

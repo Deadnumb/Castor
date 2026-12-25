@@ -10,7 +10,9 @@ ColumnLayout {
     property bool compact: false
     signal runInTerminalRequested(string commandText)
 
-    spacing: Math.round((compact ? 6 : 12) * Theme.uiScale)
+    spacing: Math.round((compact
+        ? (markdownStyle ? markdownStyle.blockSpacingChat : 6)
+        : (markdownStyle ? markdownStyle.blockSpacingDoc : 10)) * Theme.uiScale)
 
     Repeater {
         model: root.blocks || []

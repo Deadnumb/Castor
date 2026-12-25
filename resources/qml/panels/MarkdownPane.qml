@@ -26,7 +26,7 @@ Rectangle {
     readonly property int effectiveSidePad: docList.width < Math.round(160 * Theme.uiScale)
         ? Math.round(14 * Theme.uiScale)
         : sidePad
-    readonly property int maxMeasure: Math.round(840 * Theme.uiScale)
+    readonly property int maxMeasure: Math.round((markdownStyle ? markdownStyle.docMaxWidth : 840) * Theme.uiScale)
     readonly property int availableW: Math.max(40, docList.width - effectiveSidePad * 2)
     readonly property int contentMeasureW: (docData && docData.isMarkdown === false)
                                            ? availableW
@@ -46,6 +46,11 @@ Rectangle {
     Connections {
         target: agentBridge
         function onDarkModeChanged() { docPane.reload() }
+    }
+
+    Connections {
+        target: markdownStyle
+        function onStyleChanged() { docPane.reload() }
     }
 
     TranscriptSelectionArea {
@@ -70,7 +75,7 @@ Rectangle {
             clip: true
             interactive: false
             model: (docPane.docData && docPane.docData.blocks) ? docPane.docData.blocks : []
-            spacing: Math.round(12 * Theme.uiScale)
+            spacing: Math.round((markdownStyle ? markdownStyle.blockSpacingDoc : 10) * Theme.uiScale)
             cacheBuffer: 120
             boundsBehavior: Flickable.StopAtBounds
             flickDeceleration: 3200

@@ -85,6 +85,7 @@ void DesktopSessionAdapter::setRenderContext(bool darkMode, const QString &baseD
 {
     m_messageModel.setRenderContext(darkMode, baseDir);
 }
+void DesktopSessionAdapter::refreshMarkdownStyle() { m_messageModel.refreshMarkdownStyle(); }
 void DesktopSessionAdapter::setApprovalPolicy(const QString &policy)
 {
     const std::string utf8 = toStdUtf8(policy);

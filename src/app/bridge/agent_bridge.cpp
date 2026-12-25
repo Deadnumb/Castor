@@ -307,6 +307,11 @@ void AgentBridge::setDarkMode(bool dark)
     emit darkModeChanged();
 }
 
+void AgentBridge::refreshMarkdownStyle()
+{
+    m_runtime->refreshMarkdownStyle();
+}
+
 bool AgentBridge::streaming() const { return m_runtime->streaming(); }
 QVariantList AgentBridge::projects() const { return m_projectStore->projects(); }
 QVariantList AgentBridge::messages() const { return m_runtime->messages(); }

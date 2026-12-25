@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://castor.dev/schema/markdown-style.v1.schema.json",
+  "title": "CastorMarkdownStyle",
+  "description": "Config-driven Markdown typography, spacing presets, and dark/light prose + syntax palettes for Castor.",
+  "type": "object",
+  "required": ["version", "preset", "typography", "palettes"],
+  "properties": {
+    "version": { "const": 1 },
+    "preset": { "enum": ["compact", "standard", "relaxed"] },
+    "typography": { "$ref": "#/$defs/typography" },
+    "presets": {
+      "type": "object",
+      "properties": {
+        "compact": { "$ref": "#/$defs/typographyPatch" },
+        "standard": { "$ref": "#/$defs/typographyPatch" },
+        "relaxed": { "$ref": "#/$defs/typographyPatch" }
+      },
+      "additionalProperties": false
+    },
+    "palettes": {
+      "type": "object",
+      "required": ["dark", "light"],
+      "properties": {
+        "dark": { "$ref": "#/$defs/palette" },
+        "light": { "$ref": "#/$defs/palette" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+    },
+    "cssColor": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|rgba\\(\\s*[0-9]{1,3}\\s*,\\s*[0-9]{1,3}\\s*,\\s*[0-9]{1,3}\\s*,\\s*(0(\\.[0-9]+)?|1(\\.0+)?)\\s*\\))$"
+    },
+    "headingScaleKeyword": {
+      "enum": ["xx-large", "x-large", "large", "medium", "small"]
+    },
+    "typography": {
+      "type": "object",
+      "required": [
+        "lineHeightPercent",
+        "headingLineHeightPercent",
+        "codeLineHeightPercent",
+        "paragraphGapDocPx",
+        "paragraphGapChatPx",
+        "listItemGapPx",
+        "listIndentStepPx",
+        "listHangPx",
+        "orderedHangSmallPx",
+        "orderedHangLargePx",
+        "taskHangPx",
+        "taskAnchorFontPx",
+        "quoteTopGapPx",
+        "quoteNestedIndentPx",
+        "ruleVerticalGapDocPx",
+        "ruleVerticalGapChatPx",
+        "headingTopGapDocPx",
+        "headingTopGapChatPx",
+        "headingBottomGapDocPx",
+        "headingBottomGapChatPx",
+        "headingScale",
+        "headingWeight",
+        "strongWeight",
+        "inlineCodeSpacerPx",
+        "inlineCodeCornerRadiusPx",
+        "inlineCodePadXPx",
+        "inlineCodePadTopPx",
+        "inlineCodePadBottomPx",
+        "blockSpacingDocPx",
+        "blockSpacingChatPx",
+        "docMaxWidthPx"
+      ],
+      "properties": {
+        "lineHeightPercent": { "type": "integer", "minimum": 115, "maximum": 220 },
+        "headingLineHeightPercent": { "type": "integer", "minimum": 105, "maximum": 180 },
+        "codeLineHeightPercent": { "type": "integer", "minimum": 115, "maximum": 200 },
+        "paragraphGapDocPx": { "type": "integer", "minimum": 4, "maximum": 36 },
+        "paragraphGapChatPx": { "type": "integer", "minimum": 4, "maximum": 32 },
+        "listItemGapPx": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "listIndentStepPx": { "type": "integer", "minimum": 10, "maximum": 36 },
+        "listHangPx": { "type": "integer", "minimum": 10, "maximum": 32 },
+        "orderedHangSmallPx": { "type": "integer", "minimum": 12, "maximum": 32 },
+        "orderedHangLargePx": { "type": "integer", "minimum": 16, "maximum": 40 },
+        "taskHangPx": { "type": "integer", "minimum": 16, "maximum": 36 },
+        "taskAnchorFontPx": { "type": "integer", "minimum": 10, "maximum": 24 },
+        "quoteTopGapPx": { "type": "integer", "minimum": 2, "maximum": 24 },
+        "quoteNestedIndentPx": { "type": "integer", "minimum": 6, "maximum": 28 },
+        "ruleVerticalGapDocPx": { "type": "integer", "minimum": 4, "maximum": 32 },
+        "ruleVerticalGapChatPx": { "type": "integer", "minimum": 4, "maximum": 28 },
+        "headingTopGapDocPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 4, "maximum": 48 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingTopGapChatPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 4, "maximum": 40 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingBottomGapDocPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 24 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingBottomGapChatPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 20 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingScale": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/headingScaleKeyword" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingWeight": { "type": "integer", "minimum": 400, "maximum": 900 },
+        "strongWeight": { "type": "integer", "minimum": 500, "maximum": 900 },
+        "inlineCodeSpacerPx": { "type": "integer", "minimum": 4, "maximum": 18 },
+        "inlineCodeCornerRadiusPx": { "type": "number", "minimum": 0, "maximum": 12 },
+        "inlineCodePadXPx": { "type": "number", "minimum": 1, "maximum": 12 },
+        "inlineCodePadTopPx": { "type": "number", "minimum": 0, "maximum": 8 },
+        "inlineCodePadBottomPx": { "type": "number", "minimum": 0, "maximum": 8 },
+        "blockSpacingDocPx": { "type": "integer", "minimum": 4, "maximum": 28 },
+        "blockSpacingChatPx": { "type": "integer", "minimum": 2, "maximum": 24 },
+        "docMaxWidthPx": { "type": "integer", "minimum": 520, "maximum": 1400 }
+      },
+      "additionalProperties": false
+    },
+    "typographyPatch": {
+      "type": "object",
+      "properties": {
+        "lineHeightPercent": { "type": "integer", "minimum": 115, "maximum": 220 },
+        "headingLineHeightPercent": { "type": "integer", "minimum": 105, "maximum": 180 },
+        "codeLineHeightPercent": { "type": "integer", "minimum": 115, "maximum": 200 },
+        "paragraphGapDocPx": { "type": "integer", "minimum": 4, "maximum": 36 },
+        "paragraphGapChatPx": { "type": "integer", "minimum": 4, "maximum": 32 },
+        "listItemGapPx": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "ruleVerticalGapDocPx": { "type": "integer", "minimum": 4, "maximum": 32 },
+        "ruleVerticalGapChatPx": { "type": "integer", "minimum": 4, "maximum": 28 },
+        "headingTopGapDocPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 4, "maximum": 48 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingTopGapChatPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 4, "maximum": 40 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingBottomGapDocPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 24 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "headingBottomGapChatPx": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 20 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "blockSpacingDocPx": { "type": "integer", "minimum": 4, "maximum": 28 },
+        "blockSpacingChatPx": { "type": "integer", "minimum": 2, "maximum": 24 },
+        "docMaxWidthPx": { "type": "integer", "minimum": 520, "maximum": 1400 }
+      },
+      "additionalProperties": false
+    },
+    "syntaxPalette": {
+      "type": "object",
+      "required": [
+        "text",
+        "keyword",
+        "type",
+        "string",
+        "number",
+        "comment",
+        "function",
+        "operator",
+        "property",
+        "constant",
+        "punctuation"
+      ],
+      "properties": {
+        "text": { "$ref": "#/$defs/hexColor" },
+        "keyword": { "$ref": "#/$defs/hexColor" },
+        "type": { "$ref": "#/$defs/hexColor" },
+        "string": { "$ref": "#/$defs/hexColor" },
+        "number": { "$ref": "#/$defs/hexColor" },
+        "comment": { "$ref": "#/$defs/hexColor" },
+        "function": { "$ref": "#/$defs/hexColor" },
+        "operator": { "$ref": "#/$defs/hexColor" },
+        "property": { "$ref": "#/$defs/hexColor" },
+        "constant": { "$ref": "#/$defs/hexColor" },
+        "punctuation": { "$ref": "#/$defs/hexColor" }
+      },
+      "additionalProperties": false
+    },
+    "palette": {
+      "type": "object",
+      "required": [
+        "heading",
+        "body",
+        "quote",
+        "strong",
+        "codeBg",
+        "codeFg",
+        "link",
+        "border",
+        "borderSoft",
+        "borderStrong",
+        "tableHeaderBg",
+        "marker",
+        "nestedMarker",
+        "taskChecked",
+        "taskUnchecked",
+        "syntax"
+      ],
+      "properties": {
+        "heading": { "$ref": "#/$defs/hexColor" },
+        "body": { "$ref": "#/$defs/hexColor" },
+        "quote": { "$ref": "#/$defs/hexColor" },
+        "strong": { "$ref": "#/$defs/hexColor" },
+        "codeBg": { "$ref": "#/$defs/hexColor" },
+        "codeFg": { "$ref": "#/$defs/hexColor" },
+        "link": { "$ref": "#/$defs/hexColor" },
+        "border": { "$ref": "#/$defs/cssColor" },
+        "borderSoft": { "$ref": "#/$defs/cssColor" },
+        "borderStrong": { "$ref": "#/$defs/cssColor" },
+        "tableHeaderBg": { "$ref": "#/$defs/hexColor" },
+        "marker": { "$ref": "#/$defs/hexColor" },
+        "nestedMarker": { "$ref": "#/$defs/hexColor" },
+        "taskChecked": { "$ref": "#/$defs/hexColor" },
+        "taskUnchecked": { "$ref": "#/$defs/hexColor" },
+        "syntax": { "$ref": "#/$defs/syntaxPalette" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

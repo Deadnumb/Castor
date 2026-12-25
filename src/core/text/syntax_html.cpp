@@ -1,4 +1,5 @@
 #include "core/text/syntax_html.h"
+#include "core/text/markdown_style.h"
 
 #include <QByteArray>
 
@@ -28,35 +29,7 @@ QString wrapPreSpan(const QString &inner) {
 } // namespace
 
 SyntaxPalette SyntaxPalette::forTheme(bool dark) {
-    // Material 3 editorial syntax palette calibrated for calm dark/light contrast.
-    if (dark) {
-        return SyntaxPalette{
-            QStringLiteral("#E4E2E3"), // text
-            QStringLiteral("#C792EA"), // keyword
-            QStringLiteral("#7FD4E6"), // type / class
-            QStringLiteral("#8BE098"), // string
-            QStringLiteral("#F7B977"), // number
-            QStringLiteral("#6B7485"), // comment
-            QStringLiteral("#82AAFF"), // function
-            QStringLiteral("#C792EA"), // operator
-            QStringLiteral("#7FD4E6"), // property / attribute
-            QStringLiteral("#F7B977"), // constant
-            QStringLiteral("#9CA3AF"), // punctuation
-        };
-    }
-    return SyntaxPalette{
-        QStringLiteral("#1B1B1D"), // text
-        QStringLiteral("#7C3AED"), // keyword
-        QStringLiteral("#0E7490"), // type / class
-        QStringLiteral("#15803D"), // string
-        QStringLiteral("#C2410C"), // number
-        QStringLiteral("#6E7781"), // comment
-        QStringLiteral("#1D4ED8"), // function
-        QStringLiteral("#7C3AED"), // operator
-        QStringLiteral("#0E7490"), // property / attribute
-        QStringLiteral("#C2410C"), // constant
-        QStringLiteral("#58575A"), // punctuation
-    };
+    return MarkdownStyleRegistry::activeStyle(dark).syntax;
 }
 
 SyntaxPalette SyntaxPalette::fromVariantMap(const QVariantMap &colors) {

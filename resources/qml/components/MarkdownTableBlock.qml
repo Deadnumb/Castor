@@ -164,6 +164,10 @@ Item {
                                     checkFillColor: Theme.m3Primary
                                     checkGlyphColor: Theme.m3PrimaryFg
                                     uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                    cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                    codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                    codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                    codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                                     uiScale: Theme.uiScale
                                 }
 
@@ -251,6 +255,10 @@ Item {
                                         checkFillColor: Theme.m3Primary
                                         checkGlyphColor: Theme.m3PrimaryFg
                                         uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
                                         uiScale: Theme.uiScale
                                     }
 

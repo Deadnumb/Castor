@@ -4,6 +4,7 @@
         <file>qml/ThemePalette.js</file>
         <file>qml/Theme.qml</file>
         <file>qml/Main.qml</file>
+        <file>themes/markdown-style.json</file>
         <file>qml/components/VectorIcon.qml</file>
         <file>qml/components/ChatToolCallList.qml</file>
         <file>qml/components/ChatMessageRow.qml</file>

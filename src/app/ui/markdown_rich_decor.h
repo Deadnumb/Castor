@@ -27,6 +27,9 @@ class MarkdownRichDecor : public QQuickItem {
     Q_PROPERTY(QColor checkGlyphColor READ checkGlyphColor WRITE setCheckGlyphColor NOTIFY styleChanged)
     Q_PROPERTY(QColor uncheckedBorderColor READ uncheckedBorderColor WRITE setUncheckedBorderColor NOTIFY styleChanged)
     Q_PROPERTY(qreal cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY styleChanged)
+    Q_PROPERTY(qreal codePadX READ codePadX WRITE setCodePadX NOTIFY styleChanged)
+    Q_PROPERTY(qreal codePadTop READ codePadTop WRITE setCodePadTop NOTIFY styleChanged)
+    Q_PROPERTY(qreal codePadBottom READ codePadBottom WRITE setCodePadBottom NOTIFY styleChanged)
     Q_PROPERTY(qreal uiScale READ uiScale WRITE setUiScale NOTIFY styleChanged)
 
 public:
@@ -53,6 +56,15 @@ public:
 
     qreal cornerRadius() const { return m_cornerRadius; }
     void setCornerRadius(qreal r);
+
+    qreal codePadX() const { return m_codePadX; }
+    void setCodePadX(qreal px);
+
+    qreal codePadTop() const { return m_codePadTop; }
+    void setCodePadTop(qreal px);
+
+    qreal codePadBottom() const { return m_codePadBottom; }
+    void setCodePadBottom(qreal px);
 
     qreal uiScale() const { return m_uiScale; }
     void setUiScale(qreal s);
@@ -91,6 +103,9 @@ private:
     QColor m_checkGlyphColor{0x29, 0x31, 0x3C, 255};
     QColor m_uncheckedBorderColor{0x92, 0x90, 0x92, 255};
     qreal m_cornerRadius = 4.5;
+    qreal m_codePadX = 4.2;
+    qreal m_codePadTop = 1.6;
+    qreal m_codePadBottom = 1.4;
     qreal m_uiScale = 1.0;
 
     std::vector<CodePill> m_pills;

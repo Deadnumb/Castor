@@ -1,5 +1,6 @@
 #include "core/text/markdown_display_units.h"
 #include "core/text/markdown_renderer.h"
+#include "core/text/markdown_style.h"
 
 #include <QRegularExpression>
 #include <QString>
@@ -32,46 +33,23 @@ QString stripOuterDiv(const QString &html)
     return m.hasMatch() ? m.captured(1) : html;
 }
 
-QString headingFontKeyword(int level, bool compact)
-{
-    // Qt QTextHtmlParser ignores percentage font-size; CSS size keywords scale
-    // responsively with the surrounding TextEdit pixelSize (x-large ~1.44x, large ~1.20x).
-    if (compact) {
-        switch (level) {
-        case 1: return QStringLiteral("x-large");
-        case 2: return QStringLiteral("large");
-        case 3: return QStringLiteral("medium");
-        default: return QStringLiteral("small");
-        }
-    }
-    switch (level) {
-    case 1: return QStringLiteral("x-large");
-    case 2: return QStringLiteral("large");
-    case 3: return QStringLiteral("medium");
-    default: return QStringLiteral("small");
-    }
-}
-
-QString headingToProseHtml(const QVariantMap &blk, bool isFirst, bool compact)
+QString headingToProseHtml(const QVariantMap &blk,
+                           bool isFirst,
+                           bool compact,
+                           const MarkdownRenderStyle &style)
 {
     const int rawLevel = blk.value(QStringLiteral("level")).toInt();
-    const int lvl = (rawLevel >= 1 && rawLevel <= 4) ? rawLevel : 2;
-    int topGap = 0;
-    if (!isFirst) {
-        if (lvl == 1) topGap = compact ? 20 : 26;
-        else if (lvl == 2) topGap = compact ? 18 : 22;
-        else if (lvl == 3) topGap = compact ? 14 : 18;
-        else topGap = compact ? 10 : 14;
-    }
-    const int botGap = compact ? (lvl <= 2 ? 6 : 4) : (lvl <= 2 ? 8 : 5);
-    const int weight = 700;
-    const QString sz = headingFontKeyword(lvl, compact);
+    const int idx = ((rawLevel >= 1 && rawLevel <= 4) ? rawLevel : 2) - 1;
+    const auto &t = style.typography;
+    const int topGap = isFirst ? 0 : (compact ? t.headingTopGapChatPx[idx] : t.headingTopGapDocPx[idx]);
+    const int botGap = compact ? t.headingBottomGapChatPx[idx] : t.headingBottomGapDocPx[idx];
+    const QString sz = QString::fromStdString(t.headingScale[idx]);
     const QString html = blk.value(QStringLiteral("html")).toString();
     const QString extra = QStringLiteral("margin:%1px 0 %2px 0;font-size:%3;font-weight:%4;")
                               .arg(topGap)
                               .arg(botGap)
                               .arg(sz)
-                              .arg(weight);
+                              .arg(t.headingWeight);
     const QString marginZero = QStringLiteral("margin:0;");
     const qsizetype pos = html.indexOf(marginZero);
     if (pos >= 0) {
@@ -79,21 +57,23 @@ QString headingToProseHtml(const QVariantMap &blk, bool isFirst, bool compact)
         out.replace(pos, marginZero.size(), extra);
         return out;
     }
-    return QStringLiteral("<p style=\"%1line-height:135%;\">%2</p>").arg(extra, html);
+    return QStringLiteral("<p style=\"%1line-height:%2%;\">%3</p>")
+        .arg(extra)
+        .arg(t.headingLineHeightPercent)
+        .arg(html);
 }
 
 QString blockToProseHtml(const QVariantMap &blk,
                          bool isFirst,
                          bool compact,
-                         const QString &borderSoftCss,
-                         const QString &borderStrongCss,
-                         const QString &quoteColorCss)
+                         const MarkdownRenderStyle &style)
 {
     const QString kind = blk.value(QStringLiteral("kind")).toString();
-    const int blockGap = compact ? 10 : 12;
+    const auto &t = style.typography;
+    const int blockGap = compact ? t.paragraphGapChatPx : t.paragraphGapDocPx;
 
     if (kind == QLatin1String("heading")) {
-        return headingToProseHtml(blk, isFirst, compact);
+        return headingToProseHtml(blk, isFirst, compact, style);
     }
     if (kind == QLatin1String("paragraph")) {
         QString html = blk.value(QStringLiteral("html")).toString();
@@ -128,21 +108,23 @@ QString blockToProseHtml(const QVariantMap &blk,
         const int topGap = isFirst ? 0 : blockGap;
         return QStringLiteral(
                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
-                   "style=\"margin-top:%1px;margin-bottom:2px;\">"
-                   "<tr><td width=\"2\" bgcolor=\"%2\"></td><td width=\"12\"></td>"
-                   "<td style=\"color:%3;\">%4</td></tr></table>")
+                   "style=\"margin-top:%1px;margin-bottom:%2px;\">"
+                   "<tr><td width=\"2\" bgcolor=\"%3\"></td><td width=\"%4\"></td>"
+                   "<td style=\"color:%5;\">%6</td></tr></table>")
             .arg(topGap)
-            .arg(borderStrongCss, quoteColorCss, inner);
+            .arg(t.headingBottomGapChatPx[3])
+            .arg(style.borderStrong)
+            .arg(t.quoteNestedIndentPx)
+            .arg(style.quote, inner);
     }
     if (kind == QLatin1String("rule")) {
-        const int vGap = compact ? 12 : 16;
+        const int vGap = compact ? t.ruleVerticalGapChatPx : t.ruleVerticalGapDocPx;
         return QStringLiteral(
                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
                    "style=\"margin-top:%1px;margin-bottom:%1px;\">"
-                   "<tr><td height=\"1\" bgcolor=\"%2\" "
-                   "style=\"font-size:1px;line-height:1px;\"></td></tr></table>")
+                   "<tr><td height=\"1\" bgcolor=\"%2\"></td></tr></table>")
             .arg(vGap)
-            .arg(borderSoftCss);
+            .arg(style.borderSoft);
     }
     return {};
 }
@@ -171,9 +153,7 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
         return {};
     }
 
-    const QString borderSoftCss = dark ? QStringLiteral("rgba(255,255,255,0.075)") : QStringLiteral("#E4E2E4");
-    const QString borderStrongCss = dark ? QStringLiteral("#474648") : QStringLiteral("#C8C6C7");
-    const QString quoteColorCss = dark ? QStringLiteral("#A8A6A8") : QStringLiteral("#58575A");
+    const MarkdownRenderStyle style = MarkdownStyleRegistry::activeStyle(dark);
 
     QVariantList out;
     out.reserve(rawBlocks.size());
@@ -202,8 +182,7 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
             QStringList plainParts;
             plainParts.reserve(proseBuf.size());
             for (qsizetype j = 0; j < proseBuf.size(); ++j) {
-                html += blockToProseHtml(proseBuf[j].map, j == 0, compact,
-                                         borderSoftCss, borderStrongCss, quoteColorCss);
+                html += blockToProseHtml(proseBuf[j].map, j == 0, compact, style);
                 const QString part = plainTextForBlock(proseBuf[j].map);
                 if (!part.isEmpty()) {
                     plainParts.append(part);

@@ -61,6 +61,7 @@ public:
     QString messageTextAt(int row) const;
 
     void setRenderContext(bool darkMode, const QString &baseDir);
+    void refreshMarkdownStyle();
     void setApprovalPolicy(const QString &policy);
     void restoreActiveSession();
     void setActiveModel(const QString &model);

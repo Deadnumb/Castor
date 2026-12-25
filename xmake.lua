@@ -177,6 +177,7 @@ target("castor_json")
     add_files(
         "src/core/json/json_value.cpp",
         "src/core/json/storage_codec.cpp",
+        "src/core/json/markdown_style_codec.cpp",
         "src/core/json/session_domain_codec.cpp",
         "src/core/json/runtime_codec.cpp",
         "src/core/json/agent_wire.cpp",
@@ -354,6 +355,7 @@ target("castor")
     add_files("src/app/terminal/runtime_terminal_transport.h", "src/app/terminal/runtime_terminal_transport.cpp")
     add_files("src/app/viewer/code_document_model.h", "src/app/viewer/code_document_model.cpp")
     add_files("src/core/text/syntax_html.h", "src/core/text/syntax_html.cpp")
+    add_files("src/core/text/markdown_style.h", "src/core/text/markdown_style.cpp")
     add_files("src/core/text/markdown_helpers.h", "src/core/text/markdown_helpers.cpp")
     add_files("src/core/text/markdown_renderer.h", "src/core/text/markdown_renderer.cpp")
     add_files("src/core/text/markdown_display_units.h", "src/core/text/markdown_display_units.cpp")
