@@ -631,8 +631,10 @@ int testMarkdownStyleCodecAndOverride()
     GLZ_CHECK(castor::json::decodeMarkdownStyleJson(raw, doc).ok);
     GLZ_CHECK(doc.version == 1);
     GLZ_CHECK(doc.preset == "compact");
-    GLZ_CHECK(doc.typography.lineHeightPercent == 148);
+    GLZ_CHECK(doc.typography.lineHeightPercent == 108);
+    GLZ_CHECK(doc.typography.italicWeight >= 300 && doc.typography.italicWeight <= 700);
     GLZ_CHECK(!doc.palettes.dark.heading.empty() && !doc.palettes.light.heading.empty());
+    GLZ_CHECK(!doc.palettes.dark.italic.empty() && !doc.palettes.light.italic.empty());
     GLZ_CHECK(!doc.palettes.dark.syntax.keyword.empty() && !doc.palettes.light.syntax.keyword.empty());
 
     // Partial user override switches preset, overrides one gap, overrides one dark color, and clamps extremes.
@@ -656,7 +658,7 @@ int testMarkdownStyleCodecAndOverride()
 
     castor::json::applyMarkdownStyleOverride(doc, patch);
     GLZ_CHECK(doc.preset == "relaxed");
-    GLZ_CHECK(doc.typography.lineHeightPercent == 172);
+    GLZ_CHECK(doc.typography.lineHeightPercent == 126);
     GLZ_CHECK(doc.typography.paragraphGapDocPx == 18);
     GLZ_CHECK(doc.typography.inlineCodeCornerRadiusPx == 12.0);
     GLZ_CHECK(doc.palettes.dark.link == "#93C5FD");

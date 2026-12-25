@@ -111,6 +111,7 @@ void applyTypographyPatch(MarkdownTypographyDoc &dst, const MarkdownTypographyPa
     if (p.headingScale) dst.headingScale = *p.headingScale;
     if (p.headingWeight) dst.headingWeight = *p.headingWeight;
     if (p.strongWeight) dst.strongWeight = *p.strongWeight;
+    if (p.italicWeight) dst.italicWeight = *p.italicWeight;
     if (p.inlineCodeSpacerPx) dst.inlineCodeSpacerPx = *p.inlineCodeSpacerPx;
     if (p.inlineCodeCornerRadiusPx) dst.inlineCodeCornerRadiusPx = *p.inlineCodeCornerRadiusPx;
     if (p.inlineCodePadXPx) dst.inlineCodePadXPx = *p.inlineCodePadXPx;
@@ -123,9 +124,9 @@ void applyTypographyPatch(MarkdownTypographyDoc &dst, const MarkdownTypographyPa
 
 void clampTypography(MarkdownTypographyDoc &t)
 {
-    t.lineHeightPercent = std::clamp(t.lineHeightPercent, 115, 220);
-    t.headingLineHeightPercent = std::clamp(t.headingLineHeightPercent, 105, 180);
-    t.codeLineHeightPercent = std::clamp(t.codeLineHeightPercent, 115, 200);
+    t.lineHeightPercent = std::clamp(t.lineHeightPercent, 95, 220);
+    t.headingLineHeightPercent = std::clamp(t.headingLineHeightPercent, 95, 180);
+    t.codeLineHeightPercent = std::clamp(t.codeLineHeightPercent, 100, 200);
     t.paragraphGapDocPx = std::clamp(t.paragraphGapDocPx, 4, 36);
     t.paragraphGapChatPx = std::clamp(t.paragraphGapChatPx, 4, 32);
     t.listItemGapPx = std::clamp(t.listItemGapPx, 0, 20);
@@ -145,7 +146,8 @@ void clampTypography(MarkdownTypographyDoc &t)
     for (int &v : t.headingBottomGapChatPx) v = std::clamp(v, 0, 20);
     t.headingWeight = std::clamp(t.headingWeight, 400, 900);
     t.strongWeight = std::clamp(t.strongWeight, 500, 900);
-    t.inlineCodeSpacerPx = std::clamp(t.inlineCodeSpacerPx, 4, 18);
+    t.italicWeight = std::clamp(t.italicWeight, 300, 700);
+    t.inlineCodeSpacerPx = std::clamp(t.inlineCodeSpacerPx, 0, 18);
     t.inlineCodeCornerRadiusPx = std::clamp(t.inlineCodeCornerRadiusPx, 0.0, 12.0);
     t.inlineCodePadXPx = std::clamp(t.inlineCodePadXPx, 1.0, 12.0);
     t.inlineCodePadTopPx = std::clamp(t.inlineCodePadTopPx, 0.0, 8.0);
@@ -182,6 +184,7 @@ void applyPalettePatch(MarkdownPaletteDoc &dst, const MarkdownPalettePatchDoc &p
     assignIfNonEmpty(dst.body, p.body);
     assignIfNonEmpty(dst.quote, p.quote);
     assignIfNonEmpty(dst.strong, p.strong);
+    assignIfNonEmpty(dst.italic, p.italic);
     assignIfNonEmpty(dst.codeBg, p.codeBg);
     assignIfNonEmpty(dst.codeFg, p.codeFg);
     assignIfNonEmpty(dst.link, p.link);

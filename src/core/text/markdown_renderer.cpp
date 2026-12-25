@@ -635,16 +635,21 @@ struct Md4cCollector {
                            .arg(style.strong);
             closeHtml = QStringLiteral("</strong>");
             break;
-        case MD_SPAN_EM: openHtml = QStringLiteral("<i>"); closeHtml = QStringLiteral("</i>"); break;
+        case MD_SPAN_EM:
+            // Prefer static CJK faces for italic so Windows DirectWrite does not drop NotoSansSC-VF to weight 100.
+            openHtml = QStringLiteral("<em style=\"font-style:italic;font-weight:%1;font-family:'PingFang SC','Microsoft YaHei UI','Noto Sans CJK SC','Noto Sans SC',sans-serif;color:%2;\">")
+                           .arg(style.typography.italicWeight)
+                           .arg(style.italic);
+            closeHtml = QStringLiteral("</em>");
+            break;
         case MD_SPAN_DEL: openHtml = QStringLiteral("<s>"); closeHtml = QStringLiteral("</s>"); break;
         case MD_SPAN_CODE:
             inInlineCode = true;
-            // Symmetric non-breaking spacers sit outside <code> so copied code stays clean
-            // while MarkdownRichDecor paints rounded, tightly-framed pills behind the glyphs.
-            openHtml = QStringLiteral("<span style=\"font-size:%1px;\">&nbsp;</span><code style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;color:%2;\">")
+            // Inherit font size with configurable letter-spacing so pill padding + outer gap never collide with prose.
+            openHtml = QStringLiteral("<span style=\"letter-spacing:%1px;\">&nbsp;</span><code style=\"font-size:small;font-weight:400;font-family:'Cascadia Mono','Consolas',monospace;color:%2;\">")
                            .arg(style.typography.inlineCodeSpacerPx)
                            .arg(style.codeFg);
-            closeHtml = QStringLiteral("</code><span style=\"font-size:%1px;\">&nbsp;</span>")
+            closeHtml = QStringLiteral("</code><span style=\"letter-spacing:%1px;\">&nbsp;</span>")
                             .arg(style.typography.inlineCodeSpacerPx);
             break;
         case MD_SPAN_A: {
@@ -676,11 +681,11 @@ struct Md4cCollector {
         if (inTopParagraph() && !openSpans.isEmpty() && openSpans.last().type == type) openSpans.removeLast();
         switch (type) {
         case MD_SPAN_STRONG: targetBuf() += QStringLiteral("</strong>"); break;
-        case MD_SPAN_EM: targetBuf() += QStringLiteral("</i>"); break;
+        case MD_SPAN_EM: targetBuf() += QStringLiteral("</em>"); break;
         case MD_SPAN_DEL: targetBuf() += QStringLiteral("</s>"); break;
         case MD_SPAN_CODE:
             inInlineCode = false;
-            targetBuf() += QStringLiteral("</code><span style=\"font-size:%1px;\">&nbsp;</span>")
+            targetBuf() += QStringLiteral("</code><span style=\"letter-spacing:%1px;\">&nbsp;</span>")
                                .arg(style.typography.inlineCodeSpacerPx);
             break;
         case MD_SPAN_A: targetBuf() += QStringLiteral("</a>"); break;

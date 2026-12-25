@@ -106,6 +106,7 @@ MarkdownRenderStyle buildRenderStyle(const castor::json::MarkdownStyleDoc &doc, 
     out.body = qs(p.body);
     out.quote = qs(p.quote);
     out.strong = qs(p.strong);
+    out.italic = p.italic.empty() ? out.body : qs(p.italic);
     out.codeBg = qs(p.codeBg);
     out.codeFg = qs(p.codeFg);
     out.link = qs(p.link);

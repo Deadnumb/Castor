@@ -17,6 +17,7 @@ struct MarkdownRenderStyle {
     QString body;
     QString quote;
     QString strong;
+    QString italic;
     QString codeBg;
     QString codeFg;
     QString link;

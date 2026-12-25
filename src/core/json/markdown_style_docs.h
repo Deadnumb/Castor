@@ -12,12 +12,12 @@ namespace castor::json {
 
 // Typography & spacing metrics for Markdown rendering (schema/markdown-style.schema.json).
 struct MarkdownTypographyDoc {
-    int lineHeightPercent = 148;
-    int headingLineHeightPercent = 132;
-    int codeLineHeightPercent = 152;
-    int paragraphGapDocPx = 12;
-    int paragraphGapChatPx = 10;
-    int listItemGapPx = 4;
+    int lineHeightPercent = 108;
+    int headingLineHeightPercent = 108;
+    int codeLineHeightPercent = 136;
+    int paragraphGapDocPx = 14;
+    int paragraphGapChatPx = 11;
+    int listItemGapPx = 5;
     int listIndentStepPx = 18;
     int listHangPx = 16;
     int orderedHangSmallPx = 18;
@@ -26,23 +26,24 @@ struct MarkdownTypographyDoc {
     int taskAnchorFontPx = 15;
     int quoteTopGapPx = 6;
     int quoteNestedIndentPx = 12;
-    int ruleVerticalGapDocPx = 14;
-    int ruleVerticalGapChatPx = 10;
-    std::array<int, 4> headingTopGapDocPx = {22, 18, 14, 10};
-    std::array<int, 4> headingTopGapChatPx = {16, 14, 11, 8};
-    std::array<int, 4> headingBottomGapDocPx = {6, 5, 4, 3};
-    std::array<int, 4> headingBottomGapChatPx = {5, 4, 3, 2};
+    int ruleVerticalGapDocPx = 16;
+    int ruleVerticalGapChatPx = 12;
+    std::array<int, 4> headingTopGapDocPx = {26, 20, 16, 12};
+    std::array<int, 4> headingTopGapChatPx = {18, 15, 12, 9};
+    std::array<int, 4> headingBottomGapDocPx = {8, 6, 5, 4};
+    std::array<int, 4> headingBottomGapChatPx = {6, 5, 4, 3};
     std::array<std::string, 4> headingScale = {"x-large", "large", "medium", "small"};
     int headingWeight = 700;
     int strongWeight = 700;
-    int inlineCodeSpacerPx = 9;
+    int italicWeight = 400;
+    int inlineCodeSpacerPx = 6;
     double inlineCodeCornerRadiusPx = 4.5;
-    double inlineCodePadXPx = 4.2;
-    double inlineCodePadTopPx = 1.6;
-    double inlineCodePadBottomPx = 1.4;
-    int blockSpacingDocPx = 10;
-    int blockSpacingChatPx = 6;
-    int docMaxWidthPx = 840;
+    double inlineCodePadXPx = 5.0;
+    double inlineCodePadTopPx = 1.8;
+    double inlineCodePadBottomPx = 1.6;
+    int blockSpacingDocPx = 12;
+    int blockSpacingChatPx = 8;
+    int docMaxWidthPx = 800;
 };
 
 // Partial typography override for presets or user `<dataDir>/markdown-style.json`.
@@ -70,6 +71,7 @@ struct MarkdownTypographyPatchDoc {
     std::optional<std::array<std::string, 4>> headingScale;
     std::optional<int> headingWeight;
     std::optional<int> strongWeight;
+    std::optional<int> italicWeight;
     std::optional<int> inlineCodeSpacerPx;
     std::optional<double> inlineCodeCornerRadiusPx;
     std::optional<double> inlineCodePadXPx;
@@ -113,6 +115,7 @@ struct MarkdownPaletteDoc {
     std::string body;
     std::string quote;
     std::string strong;
+    std::string italic;
     std::string codeBg;
     std::string codeFg;
     std::string link;
@@ -132,6 +135,7 @@ struct MarkdownPalettePatchDoc {
     std::optional<std::string> body;
     std::optional<std::string> quote;
     std::optional<std::string> strong;
+    std::optional<std::string> italic;
     std::optional<std::string> codeBg;
     std::optional<std::string> codeFg;
     std::optional<std::string> link;
