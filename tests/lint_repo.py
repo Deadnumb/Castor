@@ -169,6 +169,13 @@ QML_RAW_MENU_RE = re.compile(r"(?<![A-Za-z0-9_])Menu\s*\{")
 QML_RAW_SCRIM_RE = re.compile(r"\bcolor\s*:\s*Theme\.modalScrim\b")
 QML_MATERIAL_IMPORT_RE = re.compile(r"^\s*import\s+Qcm\.Material\b")
 
+# Hardcoded aesthetic colors and inline CSS spacing literals in C++ sources outside theme/style JSON.
+CPP_HEX_COLOR_RE = re.compile(r"""["']#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})["']""")
+CPP_CSS_RGBA_RE = re.compile(r"""\brgba\s*\(\s*\d+\s*,\s*\d+\s*,\s*\d+""")
+CPP_CSS_METRIC_RE = re.compile(
+    r"""(?:\bline-height\s*:\s*\d+%|\bmargin(?:-(?:top|bottom|left|right))?\s*:\s*[1-9]\d*px|\bfont-size\s*:\s*\d+(?:px|%)|\bpadding(?:-(?:top|bottom|left|right))?\s*:\s*[1-9]\d*px)"""
+)
+
 # Fake editable-input chrome: read-only display blocks must never mimic editable fields.
 FAKE_INPUT_COLOR_RE = re.compile(r"^\s*color\s*:[^;]*\bTheme\.inputBg\b")
 FAKE_INPUT_BORDER_RE = re.compile(r"\bborder\.width\s*:\s*1\b")
@@ -773,6 +780,83 @@ def check_qml_panel_manifest(root: Path) -> list[str]:
         for panel in sorted(panels_dir.glob("*.qml"))
         if panel.name not in APPROVED_QML_PANELS
     ]
+
+
+def check_cpp_aesthetic_hardcoding(rel: str, text: str) -> list[str]:
+    """Enforce config-driven styling in C++ renderers: zero hardcoded UI colors or CSS spacing."""
+    if not rel.startswith("src/") or rel.startswith("src/testing/"):
+        return []
+    violations: list[str] = []
+    for idx, raw in enumerate(text.splitlines(), 1):
+        code = strip_line_comment(raw)
+        if CPP_HEX_COLOR_RE.search(code) or CPP_CSS_RGBA_RE.search(code):
+            violations.append(
+                f"{rel}:{idx} [cpp-no-hardcoded-ui-colors] Hardcoded UI/Markdown color literal in C++; "
+                f"move aesthetic colors into resources/themes/vercel.css (Theme.qml) or "
+                f"resources/themes/markdown-style.json (MarkdownStyleRegistry)."
+            )
+        if CPP_CSS_METRIC_RE.search(code):
+            violations.append(
+                f"{rel}:{idx} [cpp-no-hardcoded-css-metrics] Hardcoded inline CSS spacing/typography "
+                f"metric in C++; read values from MarkdownStyleRegistry "
+                f"(resources/themes/markdown-style.json, schema/markdown-style.schema.json)."
+            )
+    return violations
+
+
+def check_markdown_style_config(root: Path) -> list[str]:
+    """Validate bundled resources/themes/markdown-style.json against its schema and QRC registration."""
+    schema_path = root / "schema" / "markdown-style.schema.json"
+    config_path = root / "resources" / "themes" / "markdown-style.json"
+    if not schema_path.is_file() and not config_path.is_file():
+        return []
+    violations: list[str] = []
+    if not schema_path.is_file():
+        violations.append(
+            "schema/markdown-style.schema.json:1 [markdown-style-config] Missing Markdown style schema."
+        )
+        return violations
+    if not config_path.is_file():
+        violations.append(
+            "resources/themes/markdown-style.json:1 [markdown-style-config] Missing bundled default "
+            "Markdown style config."
+        )
+        return violations
+
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        violations.append(
+            f"resources/themes/markdown-style.json:1 [markdown-style-config] Invalid JSON: {exc}"
+        )
+        return violations
+
+    if importlib.util.find_spec("jsonschema") is not None:
+        import jsonschema  # type: ignore[import-not-found]
+        validator = jsonschema.Draft202012Validator(schema)
+        for err in validator.iter_errors(cfg):
+            loc = ".".join(str(p) for p in err.path) or "<root>"
+            violations.append(
+                f"resources/themes/markdown-style.json:1 [markdown-style-config] Schema violation at "
+                f"{loc}: {err.message}"
+            )
+    else:
+        for req in ("version", "preset", "typography", "palettes"):
+            if req not in cfg:
+                violations.append(
+                    f"resources/themes/markdown-style.json:1 [markdown-style-config] Missing required key '{req}'."
+                )
+
+    qrc_path = root / "resources" / "resources.qrc"
+    if qrc_path.is_file():
+        qrc_text = qrc_path.read_text(encoding="utf-8", errors="replace")
+        if "<file>themes/markdown-style.json</file>" not in qrc_text:
+            violations.append(
+                "resources/resources.qrc:1 [markdown-style-config] Bundle "
+                "<file>themes/markdown-style.json</file> in resources/resources.qrc so defaults load via qrc:/."
+            )
+    return violations
 
 
 def check_qml_m3_foundation(root: Path) -> list[str]:
@@ -1964,6 +2048,7 @@ def lint_repo(root: Path) -> list[str]:
                     violations.extend(check_no_handrolled_cli(rel, text))
                     violations.extend(check_no_raw_fprintf_in_runtime(rel, text))
                     violations.extend(check_platform_isolation(rel, text))
+                    violations.extend(check_cpp_aesthetic_hardcoding(rel, text))
             if path.suffix in {".h", ".hpp", ".cpp", ".cc"}:
                 violations.extend(check_json_stack_discipline(rel, text))
             violations.extend(check_tombstones(rel, text, comment_style="c"))
@@ -2078,6 +2163,7 @@ def lint_repo(root: Path) -> list[str]:
     violations.extend(check_skill_ref_drift(root))
     violations.extend(check_qml_panel_manifest(root))
     violations.extend(check_qml_m3_foundation(root))
+    violations.extend(check_markdown_style_config(root))
     violations.extend(check_theme_codegen(root))
     violations.extend(check_qmllint(root))
     violations.extend(check_buf_contracts(root))

@@ -831,6 +831,53 @@ class TestLintRepo(unittest.TestCase):
         m3_hits = [x for x in good if "[qml-m3-" in x]
         self.assertEqual(m3_hits, [], good)
 
+    def test_catches_cpp_hardcoded_ui_colors_and_css_metrics(self) -> None:
+        # Reproduce real past mistakes from markdown_renderer.cpp / markdown_display_units.cpp.
+        bad = self._run_on_tree({
+            "src/core/text/markdown_renderer.cpp": (
+                'const char *h = "#E4E2E3";\n'
+                'const char *p = "<p style=\\"margin:6px 0 0 %1px;line-height:172%;\\">";\n'
+                'const char *s = "<span style=\\"font-size:10px;\\">&nbsp;</span>";\n'
+            ),
+            "src/core/text/markdown_display_units.cpp": (
+                'const char *b = "rgba(255,255,255,0.075)";\n'
+            ),
+        })
+        self.assertTrue(any("markdown_renderer.cpp:1 [cpp-no-hardcoded-ui-colors]" in x for x in bad), bad)
+        self.assertTrue(any("markdown_renderer.cpp:2 [cpp-no-hardcoded-css-metrics]" in x for x in bad), bad)
+        self.assertTrue(any("markdown_renderer.cpp:3 [cpp-no-hardcoded-css-metrics]" in x for x in bad), bad)
+        self.assertTrue(any("markdown_display_units.cpp:1 [cpp-no-hardcoded-ui-colors]" in x for x in bad), bad)
+
+        good = self._run_on_tree({
+            "src/core/text/markdown_renderer.cpp": (
+                'const char *p = "<p style=\\"margin:%1px 0 0 %2px;line-height:%3%;color:%4;\\">";\n'
+                'const char *z = "<p style=\\"margin:0;color:transparent;\\">";\n'
+            ),
+        })
+        hits = [x for x in good if "[cpp-no-hardcoded-" in x]
+        self.assertEqual(hits, [], good)
+
+    def test_catches_invalid_or_unbundled_markdown_style_config(self) -> None:
+        schema_text = (lint_repo.REPO_ROOT / "schema" / "markdown-style.schema.json").read_text(encoding="utf-8")
+        valid_cfg = (lint_repo.REPO_ROOT / "resources" / "themes" / "markdown-style.json").read_text(encoding="utf-8")
+        bad = self._run_on_tree({
+            "schema/markdown-style.schema.json": schema_text,
+            "resources/themes/markdown-style.json": '{"version": 1, "preset": "huge"}\n',
+            "resources/resources.qrc": "<RCC><qresource prefix=\"/\"><file>qml/Main.qml</file></qresource></RCC>\n",
+        })
+        self.assertTrue(any("markdown-style.json:1 [markdown-style-config]" in x for x in bad), bad)
+        self.assertTrue(any("resources.qrc:1 [markdown-style-config]" in x for x in bad), bad)
+
+        good = self._run_on_tree({
+            "schema/markdown-style.schema.json": schema_text,
+            "resources/themes/markdown-style.json": valid_cfg,
+            "resources/resources.qrc": (
+                "<RCC><qresource prefix=\"/\"><file>themes/markdown-style.json</file></qresource></RCC>\n"
+            ),
+        })
+        cfg_hits = [x for x in good if "[markdown-style-config]" in x]
+        self.assertEqual(cfg_hits, [], good)
+
 
 if __name__ == "__main__":
     unittest.main()

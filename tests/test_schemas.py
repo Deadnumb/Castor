@@ -27,6 +27,7 @@ EXPECTED_SCHEMAS = (
     "projects.schema.json",
     "session-event.schema.json",
     "terminal-prefs.schema.json",
+    "markdown-style.schema.json",
     "runtime-rpc.schema.json",
     "orchestration-rpc.schema.json",
 )
@@ -569,6 +570,22 @@ class TestCastorSchemas(unittest.TestCase):
         self.assertInvalid(schema, dict(saved_override, fontSizePx=42))
         # Invalid fontWeight
         self.assertInvalid(schema, dict(saved_override, fontWeight="heavy"))
+
+    def test_markdown_style_schema_validates_bundled_config_and_rejects_bad_payloads(self) -> None:
+        schema = load_schema("markdown-style.schema.json")
+        bundled = json.loads((REPO_ROOT / "resources" / "themes" / "markdown-style.json").read_text(encoding="utf-8"))
+        self.assertValid(schema, bundled)
+
+        # Reject unknown preset name
+        self.assertInvalid(schema, dict(bundled, preset="gigantic"))
+        # Reject out-of-range lineHeightPercent
+        bad_typo = dict(bundled["typography"], lineHeightPercent=80)
+        self.assertInvalid(schema, dict(bundled, typography=bad_typo))
+        # Reject malformed hex color
+        bad_dark = dict(bundled["palettes"]["dark"], heading="white")
+        self.assertInvalid(schema, dict(bundled, palettes={"dark": bad_dark, "light": bundled["palettes"]["light"]}))
+        # Reject unknown top-level key
+        self.assertInvalid(schema, dict(bundled, mysteryFlag=True))
 
     def test_runtime_rpc_schema_valid_frames(self) -> None:
         schema = load_schema("runtime-rpc.schema.json")

@@ -12,6 +12,7 @@ Motion in Castor is physical feedback, not decoration. Every transition earns it
 Do not memorize or copy token values into docs or panels. Read the live definitions directly before writing UI or shader code:
 
 - Design tokens, colors, radii, durations, cubic-bezier curves, spring pairs, and `motionScale`: `resources/qml/Theme.qml`
+- Config-driven Markdown typography, spacing presets, and prose/syntax palettes: `resources/themes/markdown-style.json` (validated by `schema/markdown-style.schema.json`, served via `MarkdownStyleRegistry` and `markdownStyle`)
 - Shared controls, containers, and motion primitives: `resources/qml/ui/`
 - RHI GLSL 440 shaders and compilation list: `resources/shaders/` and `xmake.lua`
 - Mechanical guardrails and doc rules: `AGENTS.md` and `tests/lint_repo.py`
@@ -31,7 +32,7 @@ Keep UI code strictly layered so visual craft scales without duplicating animati
 2. **Tonal surface hierarchy**: In dark mode, sidebars sit deeper than the reading canvas (`Theme.sidebarBg` `#0E0E0F` < `Theme.centerBg` `#131314`). In light mode, sidebars sit gently tinted beside a pure white canvas (`Theme.sidebarBg` `#F5F3F4` vs `Theme.centerBg` `#FFFFFF`). Active selections use `Theme.m3SecondaryContainer` / `Theme.m3OnSecondaryContainer`.
 3. **Elevation belongs exclusively to floating overlays**: Popovers, dropdowns, and dialogs use `CastorPopup` / `CastorSurface` (`MD.ElevationRectangle` analytic GPU shadow, zero offscreen FBO VRAM). Static containers rely on tonal contrast and 1px hairlines.
 4. **Unified Material Symbols iconography**: Standard UI glyphs route through `VectorIcon` (`MD.Icon`, `Text.CurveRendering`) with `fill: true` for active navigation states; `image://castor-icon/` serves only brand and vendor marks.
-5. **Editorial Markdown contrast**: Body prose reads at calm 86%/84% ink (`Theme.textBody`, 172% line-height) while headings and bold spans sit at full `Theme.textPrimary` (`Font.DemiBold`) with asymmetric top/bottom margins and frameless hairline GFM tables.
+5. **Config-driven editorial Markdown**: Prose colors, syntax palettes, line-height, paragraph/list gaps, and inline-code pill metrics live in `resources/themes/markdown-style.json` (default `compact`: tight intra-paragraph wrap vs clear inter-paragraph breaks, overridable via `<dataDir>/markdown-style.json` with live hot-reload) — never hardcode hex colors or inline CSS spacing in C++ (`[cpp-no-hardcoded-ui-colors]`, `[cpp-no-hardcoded-css-metrics]`, `[markdown-style-config]`).
 
 ## Motion Physics & Choreography
 
