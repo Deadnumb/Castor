@@ -159,6 +159,15 @@ model {
       }
     }
 
+    embedded_browser = module '内置懒启动浏览器视图' {
+      #implemented
+      technology 'CastorBrowser (QQuickItem) + BrowserWorkerClient'
+      description '按需拉起独立进程 castor-browser-worker，经 Protocol v2 Protobuf 通道接收网页画面与输入事件，平时不打开网页标签时零内存占用'
+      metadata {
+        files 'src/app/browser/browser_worker_client.h, src/app/browser/browser_surface_item.h, resources/qml/panels/BrowserPane.qml'
+      }
+    }
+
     qrhi_compositor = planned_module 'Qt 6 QRhi 共享纹理合成节点' {
       #planned
       #gpu

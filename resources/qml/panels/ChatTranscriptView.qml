@@ -10,6 +10,10 @@ import "../ui"
 Item {
     id: transcriptView
 
+    property string sessionId: ""
+    property var messageModel: agentBridge.messageModel
+    property bool isStreaming: agentBridge.streaming
+    property string providerId: agentBridge.activeProvider
     property int sidePad: Math.round(24 * Theme.uiScale)
     property int maxMeasure: Math.round(740 * Theme.uiScale)
     property alias stickToBottom: msgList.stickToBottom
@@ -36,7 +40,7 @@ Item {
         id: selectionArea
         objectName: "chat_selection_area"
         anchors.fill: parent
-        model: agentBridge.messageModel
+        model: transcriptView.messageModel
         flickable: msgList
 
         onDraggingChanged: {
@@ -73,7 +77,7 @@ Item {
             bottomMargin: Math.round(24 * Theme.uiScale)
             spacing: Math.round(26 * Theme.uiScale)
             boundsBehavior: Flickable.StopAtBounds
-            model: agentBridge.messageModel
+            model: transcriptView.messageModel
 
         property bool stickToBottom: true
         property bool _programmaticScroll: false
@@ -190,7 +194,11 @@ Item {
                 const localPt = msgList.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
                 const contentPt = msgList.contentItem.mapFromItem(null, eventPoint.scenePosition.x, eventPoint.scenePosition.y)
                 const hitIdx = msgList.indexAt(contentPt.x, contentPt.y)
-                const msgText = hitIdx >= 0 ? agentBridge.messageTextAt(hitIdx) : ""
+                const msgText = hitIdx >= 0
+                    ? (transcriptView.sessionId.length > 0
+                        ? agentBridge.sessionMessageTextAt(transcriptView.sessionId, hitIdx)
+                        : agentBridge.messageTextAt(hitIdx))
+                    : ""
                 transcriptView.contextMenuRequested(msgList, localPt.x, localPt.y, msgText)
             }
         }
@@ -215,7 +223,7 @@ Item {
             }
         }
         onContentHeightChanged: {
-            if (agentBridge.streaming && msgList.stickToBottom && !selectionArea.dragging && !selectionArea.hasSelection && !autoScrollTimer.running) {
+            if (transcriptView.isStreaming && msgList.stickToBottom && !selectionArea.dragging && !selectionArea.hasSelection && !autoScrollTimer.running) {
                 autoScrollTimer.start()
             }
         }
@@ -224,6 +232,7 @@ Item {
             width: msgList.width
             sidePad: transcriptView.sidePad
             maxMeasure: transcriptView.maxMeasure
+            providerId: transcriptView.providerId
             onRunInTerminalRequested: function(cmd) { transcriptView.runInTerminalRequested(cmd) }
         }
     }

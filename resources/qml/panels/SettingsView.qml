@@ -13,16 +13,40 @@ Rectangle {
     color: Theme.pure ? "transparent" : Theme.centerBg
 
     property var themeRevealHost: null
-    property string activeSection: "appearance" // "appearance" | "typography" | "terminal" | "shortcuts"
+    property string activeSection: "appearance" // "appearance" | "agents" | "typography" | "terminal" | "shortcuts"
+    property real sectionReveal: 1.0
     signal backRequested()
+    signal installInTerminalRequested(string commandText)
+    signal openDocsUrlRequested(string url)
 
     readonly property color cardBg: Theme.pure ? Theme.centerSubtleBg : Theme.activePalette.card
     readonly property var navItems: [
         { id: "appearance", label: "外观", accessible: "Appearance Settings", icon: "sun" },
+        { id: "agents", label: "代理", accessible: "Agents CLI Settings", icon: "cpu" },
         { id: "typography", label: "字体", accessible: "Typography Settings", icon: "doc" },
         { id: "terminal", label: "终端", accessible: "Terminal Settings", icon: "terminal" },
         { id: "shortcuts", label: "快捷键", accessible: "Keyboard Shortcuts", icon: "zap" }
     ]
+
+    function switchSection(sectionId) {
+        if (activeSection === sectionId) return
+        activeSection = sectionId
+        contentFlick.contentY = 0
+        if (!castorHeadlessCheck && Theme.motionScale > 0) {
+            sectionFadeAnim.restart()
+        }
+    }
+
+    NumberAnimation {
+        id: sectionFadeAnim
+        target: settingsView
+        property: "sectionReveal"
+        from: 0.0
+        to: 1.0
+        duration: Math.round(Theme.motionFastMs * Theme.motionScale)
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.easeOutExpoCurve
+    }
     readonly property var skinItems: [
         { id: "light", label: "浅色", accessible: "Light Skin", icon: "sun" },
         { id: "dark", label: "深色", accessible: "Dark Skin", icon: "moon" },
@@ -265,10 +289,7 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    settingsView.activeSection = navBtn.modelData.id
-                                    contentFlick.contentY = 0
-                                }
+                                onClicked: settingsView.switchSection(navBtn.modelData.id)
                             }
                         }
                     }
@@ -308,6 +329,16 @@ Rectangle {
                         anchors.topMargin: Math.round(28 * Theme.uiScale)
                         width: Math.min(Math.round(680 * Theme.uiScale), Math.max(Math.round(320 * Theme.uiScale), parent.width - Math.round(64 * Theme.uiScale)))
                         spacing: Math.round(16 * Theme.uiScale)
+                        opacity: settingsView.sectionReveal
+
+                        // Section 2: Local Agent CLIs (binary discovery, command override, zero-npm official scripts)
+                        SettingsAgentsSection {
+                            visible: settingsView.activeSection === "agents"
+                            Layout.fillWidth: true
+                            cardBg: settingsView.cardBg
+                            onInstallInTerminalRequested: function(cmd) { settingsView.installInTerminalRequested(cmd) }
+                            onOpenDocsUrlRequested: function(url) { settingsView.openDocsUrlRequested(url) }
+                        }
 
                         // Section 1: Appearance
                         ColumnLayout {

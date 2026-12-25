@@ -84,7 +84,7 @@
       "required": ["id", "kind", "title"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "kind": { "enum": ["chat", "terminal", "file", "markdown", "diff"] },
+        "kind": { "enum": ["chat", "terminal", "file", "markdown", "diff", "git-graph", "git-diff", "browser"] },
         "title": { "type": "string", "minLength": 1 },
         "icon": { "type": "string" },
         "filePath": { "type": "string" },

@@ -73,11 +73,32 @@ Rectangle {
         _indicatorW = nextW
     }
 
+    function computeTabInsertSlot(localX) {
+        const count = tabRepeater.count
+        const stripOrigin = tabRow.mapToItem(groupRoot, 0, 0).x
+        if (count <= 0) {
+            return { index: 0, x: Math.max(10, stripOrigin) }
+        }
+        let lastRight = stripOrigin
+        for (let i = 0; i < count; ++i) {
+            const item = tabRepeater.itemAt(i)
+            if (!item) continue
+            const pt = item.mapToItem(groupRoot, 0, 0)
+            const mid = pt.x + item.width * 0.5
+            if (localX < mid) {
+                return { index: i, x: Math.max(8, pt.x - 2) }
+            }
+            lastRight = pt.x + item.width
+        }
+        return { index: count, x: Math.min(groupRoot.width - 44, lastRight + 2) }
+    }
+
     function openBarContextMenu(anchorItem, mx, my) {
         if (!dragHost) return
         const items = [
             { id: "bar_new_chat", label: "新建 Agent 对话", icon: "messageSquare", action: function() { dragHost.openAgentPicker("", groupId) } },
             { id: "bar_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupId) } },
+            { id: "bar_new_browser", label: "新建网页", icon: "globe", shortcut: "Ctrl+Shift+B", action: function() { dragHost.openBrowserTab("", groupId) } },
             { separator: true },
             { id: "bar_split_h", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
             { id: "bar_split_v", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupId, "vertical", "terminal", agentBridge.workspacePath) } }
@@ -249,6 +270,7 @@ Rectangle {
                                     readonly property string tabIcon: {
                                         if (tabKind === "chat") return vendorInfo.icon
                                         if (tabKind === "terminal") return "terminal"
+                                        if (tabKind === "browser") return "globe"
                                         if (tabKind === "git-graph" || tabKind === "git-diff") return "gitBrand"
                                         return (meta && meta.icon) ? meta.icon : "doc"
                                     }
@@ -432,7 +454,7 @@ Rectangle {
                                                 const winPt = tabMa.mapToItem(groupRoot.dragHost.overlayRoot, mouse.x, mouse.y)
                                                 if (!dragging && (dx * dx + dy * dy) >= 36) {
                                                     dragging = true
-                                                    groupRoot.dragHost.beginTabDrag(tabSlot.modelData, tabSlot.tabTitle, tabSlot.tabIcon, winPt.x, winPt.y)
+                                                    groupRoot.dragHost.beginTabDrag(tabSlot.modelData, tabSlot.tabTitle, tabSlot.tabIcon, winPt.x, winPt.y, groupRoot.groupId)
                                                 }
                                                 if (dragging) {
                                                     groupRoot.dragHost.updateTabDrag(winPt.x, winPt.y)
@@ -565,6 +587,7 @@ Rectangle {
                         groupRoot.dragHost.openContextMenu(emptyCanvasMa, mouse.x, mouse.y, [
                             { id: "empty_new_chat", label: "新建 Agent 对话", icon: "messageSquare", action: function() { groupRoot.dragHost.openAgentPicker("", groupRoot.groupId) } },
                             { id: "empty_new_term", label: "新建终端", icon: "terminal", shortcut: "Ctrl+Shift+T", action: function() { layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId) } },
+                            { id: "empty_new_browser", label: "新建网页", icon: "globe", shortcut: "Ctrl+Shift+B", action: function() { groupRoot.dragHost.openBrowserTab("", groupRoot.groupId) } },
                             { separator: true },
                             { id: "empty_split_h", label: "向右分屏", icon: "splitV", shortcut: "Ctrl+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "horizontal", "terminal", agentBridge.workspacePath) } },
                             { id: "empty_split_v", label: "向下分屏", icon: "splitH", shortcut: "Alt+Shift+D", action: function() { layoutStore.splitGroupNewTab(groupRoot.groupId, "vertical", "terminal", agentBridge.workspacePath) } }
@@ -611,6 +634,18 @@ Rectangle {
                         iconName: "terminal"
                         variant: "surface"
                         onClicked: layoutStore.openTab("terminal", "pwsh 7", "", "", agentBridge.workspacePath, groupRoot.groupId)
+                    }
+
+                    CastorButton {
+                        objectName: "btn_canvas_new_browser"
+                        text: "新建网页"
+                        iconName: "globe"
+                        variant: "surface"
+                        onClicked: {
+                            if (groupRoot.dragHost && groupRoot.dragHost.openBrowserTab) {
+                                groupRoot.dragHost.openBrowserTab("", groupRoot.groupId)
+                            }
+                        }
                     }
                 }
             }

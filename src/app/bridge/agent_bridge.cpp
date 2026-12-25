@@ -1,5 +1,6 @@
 #include "agent_bridge.h"
 
+#include "app/bridge/agent_cli_registry.h"
 #include "app/bridge/agent_discovery.h"
 #include "app/bridge/desktop_session_adapter.h"
 #include "core/git/git_client.h"
@@ -136,6 +137,7 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
     , m_projectStore(std::make_unique<ProjectStore>(dataDir))
     , m_sessionStore(std::make_unique<SessionStore>(dataDir))
     , m_discovery(std::make_unique<AgentDiscovery>(dataDir))
+    , m_cliRegistry(std::make_unique<AgentCliRegistry>(dataDir))
     , m_runtime(std::make_unique<DesktopSessionAdapter>(m_projectStore.get(), m_sessionStore.get()))
 {
     connect(m_projectStore.get(), &ProjectStore::workspaceChanged, this, [this]() {
@@ -150,9 +152,13 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
 
     connect(m_discovery.get(), &AgentDiscovery::catalogChanged, this, [this]() {
         applyDefaultDiscoveredModelIfUnset();
+        m_cliRegistry->syncModelCounts(m_discovery->catalog());
         recalculateContextUsage();
         emit agentCatalogChanged();
     });
+    connect(m_cliRegistry.get(), &AgentCliRegistry::entriesChanged, this, &AgentBridge::agentCliListChanged);
+    connect(m_cliRegistry.get(), &AgentCliRegistry::scanningChanged, this, &AgentBridge::agentCliScanningChanged);
+    connect(m_cliRegistry.get(), &AgentCliRegistry::overrideChanged, this, [this](const QString &) { applyAllAgentCliOverrides(); });
     connect(m_discovery.get(), &AgentDiscovery::loadingChanged, this, &AgentBridge::agentCatalogLoadingChanged);
     connect(m_discovery.get(), &AgentDiscovery::approvalPolicyDetected, this, [this](const QString &policy) {
         if (m_hasPersistedApprovalPolicy) return;
@@ -184,11 +190,11 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
         const bool nowStreaming = m_runtime->streaming();
         if (nowStreaming) {
             m_wasStreaming = true;
-            m_lastStreamingSessionId = m_runtime->activeSessionId();
+            m_lastStreamingSessionId = !m_runtime->streamingSessionId().isEmpty()
+                ? m_runtime->streamingSessionId() : m_runtime->activeSessionId();
             if (!m_lastStreamingSessionId.isEmpty()) {
                 const QString hint = !m_runtime->activeProvider().isEmpty()
-                    ? m_runtime->activeProvider()
-                    : m_runtime->activeModel();
+                    ? m_runtime->activeProvider() : m_runtime->activeModel();
                 m_projectStore->setSessionVendor(m_lastStreamingSessionId, hint);
                 m_projectStore->setSessionStatus(m_lastStreamingSessionId, QStringLiteral("running"));
             }
@@ -198,16 +204,10 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
             m_lastStreamingSessionId.clear();
             if (!targetId.isEmpty()) {
                 QString nextStatus = QStringLiteral("idle");
-                if (targetId == m_runtime->activeSessionId()) {
-                    const QVariantList msgs = m_runtime->messages();
-                    if (!msgs.isEmpty()) {
-                        const QString lastKind = msgs.last().toMap().value(QStringLiteral("kind")).toString();
-                        if (lastKind == QLatin1String("turn.error")) {
-                            nextStatus = QStringLiteral("failed");
-                        } else if (lastKind == QLatin1String("turn.assistant.completed")) {
-                            nextStatus = QStringLiteral("completed");
-                        }
-                    }
+                if (ChatMessageModel *sm = m_runtime->sessionMessageModel(targetId); sm && sm->count() > 0) {
+                    const QString lastKind = sm->messageAt(sm->count() - 1).value(QStringLiteral("kind")).toString();
+                    if (lastKind == QLatin1String("turn.error")) nextStatus = QStringLiteral("failed");
+                    else if (lastKind == QLatin1String("turn.assistant.completed")) nextStatus = QStringLiteral("completed");
                 }
                 m_projectStore->setSessionStatus(targetId, nextStatus);
             }
@@ -242,10 +242,12 @@ AgentBridge::AgentBridge(const QString &dataDir, QObject *parent)
 
     m_projectStore->load();
     m_runtime->setRenderContext(m_darkMode, m_projectStore->activeProjectPath());
+    applyAllAgentCliOverrides();
     m_runtime->restoreActiveSession();
     applyDefaultDiscoveredModelIfUnset();
     recalculateContextUsage();
     m_discovery->refreshAsync();
+    m_cliRegistry->refreshAsync();
 }
 
 AgentBridge::~AgentBridge()
@@ -384,6 +386,7 @@ bool AgentBridge::moveSessionToWorkspace(const QString &sessionId, const QString
 
 bool AgentBridge::deleteSession(const QString &sessionId)
 {
+    m_runtime->evictSessionModel(sessionId);
     return m_projectStore->deleteSession(sessionId);
 }
 

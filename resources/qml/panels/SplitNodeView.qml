@@ -18,6 +18,10 @@ Item {
     property bool draggingAnySplitter: false
     property string draggingSplitId: ""
     property string hoveredSplitId: ""
+    property bool _dragReconcileQueued: false
+
+    onDraggingAnySplitterChanged: Theme.resizingLayout = draggingAnySplitter
+    Component.onDestruction: if (draggingAnySplitter) Theme.resizingLayout = false
 
     readonly property bool animateLayout: !draggingAnySplitter && !castorHeadlessCheck && Theme.motionScale > 0
 
@@ -456,7 +460,13 @@ Item {
                     }
                     const clamped = Math.max(0.16, Math.min(0.84, nextRatio))
                     stageRoot._liveRatios[sashRoot.splitId] = clamped
-                    stageRoot.reconcile(false)
+                    if (!stageRoot._dragReconcileQueued) {
+                        stageRoot._dragReconcileQueued = true
+                        Qt.callLater(function() {
+                            stageRoot._dragReconcileQueued = false
+                            stageRoot.reconcile(false)
+                        })
+                    }
                 }
                 onReleased: {
                     const finalRatio = stageRoot._liveRatios[sashRoot.splitId] !== undefined

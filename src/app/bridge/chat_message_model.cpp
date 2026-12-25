@@ -10,7 +10,41 @@
 namespace {
 
 constexpr int kHeavyTailThresholdChars = 1400;
+constexpr int kSoftListCommitThresholdChars = 900;
 constexpr int kMaxNoticesPerRow = 12;
+
+bool looksLikeBlockStart(const QString &line)
+{
+    const QString t = line.trimmed();
+    if (t.isEmpty()) return false;
+    if (t.startsWith(QLatin1String("# ")) || t.startsWith(QLatin1String("## "))
+        || t.startsWith(QLatin1String("### ")) || t.startsWith(QLatin1String("#### "))) {
+        return true;
+    }
+    if (t.startsWith(QLatin1String("- ")) || t.startsWith(QLatin1String("* "))
+        || t.startsWith(QLatin1String("+ "))) {
+        return true;
+    }
+    int d = 0;
+    while (d < t.size() && d < 4 && t.at(d).isDigit()) ++d;
+    return d > 0 && d + 1 < t.size() && (t.at(d) == QLatin1Char('.') || t.at(d) == QLatin1Char(')'))
+        && t.at(d + 1) == QLatin1Char(' ');
+}
+
+QString escapeStreamingCodeHtml(const QString &code)
+{
+    QString out;
+    out.reserve(code.size() + 32);
+    for (const QChar ch : code) {
+        switch (ch.unicode()) {
+        case '&': out += QLatin1String("&amp;"); break;
+        case '<': out += QLatin1String("&lt;"); break;
+        case '>': out += QLatin1String("&gt;"); break;
+        default: out += ch; break;
+        }
+    }
+    return out;
+}
 
 bool isPlaceholderText(const QString &text)
 {
@@ -60,6 +94,57 @@ bool isClosingFence(const QString &line, QChar openChar, int openLen)
     for (int k = i + run; k < n; ++k) {
         if (!line.at(k).isSpace()) return false;
     }
+    return true;
+}
+
+bool splitUnclosedTrailingFence(const QString &tail,
+                                QString &prefixOut,
+                                QString &langOut,
+                                QString &codeOut)
+{
+    bool inFence = false;
+    QChar fenceChar;
+    int fenceLen = 0;
+    int openLineStart = -1;
+    int codeBodyStart = -1;
+    QString openLang;
+    int pos = 0;
+    const int n = static_cast<int>(tail.size());
+
+    while (pos < n) {
+        const int lineEnd = tail.indexOf(QLatin1Char('\n'), pos);
+        const int end = (lineEnd >= 0) ? lineEnd : n;
+        const QString line = tail.mid(pos, end - pos);
+        const int nextPos = (lineEnd >= 0) ? (lineEnd + 1) : n;
+
+        if (!inFence) {
+            QChar fc;
+            int fl = 0;
+            if (isFenceLine(line, fc, fl)) {
+                inFence = true;
+                fenceChar = fc;
+                fenceLen = fl;
+                openLineStart = pos;
+                codeBodyStart = nextPos;
+                int i = 0;
+                while (i < line.size() && line.at(i) == QLatin1Char(' ')) ++i;
+                i += fl;
+                openLang = line.mid(i).trimmed().section(QLatin1Char(' '), 0, 0);
+            }
+        } else if (isClosingFence(line, fenceChar, fenceLen)) {
+            inFence = false;
+            openLineStart = -1;
+            codeBodyStart = -1;
+            openLang.clear();
+        }
+        if (lineEnd < 0) break;
+        pos = nextPos;
+    }
+
+    if (!inFence || openLineStart < 0) return false;
+    prefixOut = tail.left(openLineStart);
+    langOut = openLang.isEmpty() ? QStringLiteral("text") : openLang;
+    codeOut = (codeBodyStart >= 0 && codeBodyStart <= n) ? tail.mid(codeBodyStart) : QString();
     return true;
 }
 
@@ -226,20 +311,36 @@ void ChatMessageModel::removeLastMessage()
     emit countChanged();
 }
 
-void ChatMessageModel::appendAssistantDelta(const QString &delta, bool allowHeavyTailParse)
+bool ChatMessageModel::appendAssistantDelta(const QString &delta, bool allowHeavyTailParse)
 {
-    if (delta.isEmpty() || m_entries.empty()) return;
+    if (delta.isEmpty() || m_entries.empty()) return false;
     Entry &e = m_entries.back();
-    if (e.raw.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return;
+    if (e.raw.value(QStringLiteral("role")).toString() != QLatin1String("assistant")) return false;
 
     const int prevCommittedSourceCount = e.committedSourceCount;
     QString text = e.raw.value(QStringLiteral("text")).toString();
     text.append(delta);
     e.raw.insert(QStringLiteral("text"), text);
-    refreshStreamingBlocks(e, allowHeavyTailParse);
+    const bool deferred = refreshStreamingBlocks(e, allowHeavyTailParse);
 
     const QModelIndex idx = index(static_cast<int>(m_entries.size()) - 1);
     emit dataChanged(idx, idx, {TextRole, TailBlocksRole});
+    emit messageContentMutated(static_cast<qint64>(e.messageSeq),
+                               1000 + prevCommittedSourceCount,
+                               std::numeric_limits<int>::max(),
+                               false);
+    return deferred;
+}
+
+void ChatMessageModel::flushDeferredTail()
+{
+    if (m_entries.empty()) return;
+    Entry &e = m_entries.back();
+    if (!e.streaming || !e.tailParseDeferred) return;
+    const int prevCommittedSourceCount = e.committedSourceCount;
+    refreshStreamingBlocks(e, true);
+    const QModelIndex idx = index(static_cast<int>(m_entries.size()) - 1);
+    emit dataChanged(idx, idx, {TailBlocksRole});
     emit messageContentMutated(static_cast<qint64>(e.messageSeq),
                                1000 + prevCommittedSourceCount,
                                std::numeric_limits<int>::max(),
@@ -521,6 +622,12 @@ int ChatMessageModel::findSafeCommitBoundary(const QString &markdown, int fromOf
                 }
                 prevBlank = true;
             } else {
+                // Keep long blank-line-free lists or headings from piling up in the streaming tail.
+                if (pos - safeBoundary >= kSoftListCommitThresholdChars
+                    && !line.trimmed().startsWith(QLatin1Char('|'))
+                    && looksLikeBlockStart(line)) {
+                    safeBoundary = pos;
+                }
                 prevBlank = false;
             }
         }
@@ -568,7 +675,7 @@ void ChatMessageModel::ensureBlocksParsed(Entry &entry) const
     entry.blocksReady = true;
 }
 
-void ChatMessageModel::refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse)
+bool ChatMessageModel::refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse)
 {
     const QString text = entry.raw.value(QStringLiteral("text")).toString();
     const int safeCut = findSafeCommitBoundary(text, entry.committedOffset);
@@ -584,20 +691,48 @@ void ChatMessageModel::refreshStreamingBlocks(Entry &entry, bool allowHeavyTailP
 
     const QString tail = text.mid(entry.committedOffset);
     if (tail.trimmed().isEmpty()) {
+        entry.tailParseDeferred = false;
         entry.tailBlocks.clear();
         ensureTailModel(entry)->clear();
-        return;
+        return false;
     }
+
+    // Fast-path unclosed streaming code fences without running full tree-sitter on every tick.
+    QString fencePrefix, fenceLang, fenceCode;
+    if (splitUnclosedTrailingFence(tail, fencePrefix, fenceLang, fenceCode)) {
+        QVariantList units;
+        int nextUnitId = 1000 + entry.committedSourceCount;
+        if (!fencePrefix.trimmed().isEmpty()) {
+            const QVariantList preRaw = MarkdownRenderer::parseMarkdownBlocks(fencePrefix, m_darkMode, m_baseDir);
+            units = MarkdownRenderer::buildDisplayUnits(preRaw, true, m_darkMode, nextUnitId);
+            nextUnitId += static_cast<int>(preRaw.size());
+        }
+        units.append(QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("code")},
+            {QStringLiteral("language"), fenceLang},
+            {QStringLiteral("rawCode"), fenceCode},
+            {QStringLiteral("html"), escapeStreamingCodeHtml(fenceCode)},
+            {QStringLiteral("plainText"), fenceCode},
+            {QStringLiteral("unitId"), nextUnitId},
+        });
+        entry.tailParseDeferred = false;
+        entry.tailBlocks = units;
+        ensureTailModel(entry)->syncBlocks(entry.tailBlocks);
+        return false;
+    }
+
     const bool isHeavyStructuredTail = tail.size() > kHeavyTailThresholdChars
-        || tail.contains(QLatin1String("\n|"))
-        || tail.contains(QLatin1String("```"));
+        || tail.contains(QLatin1String("\n|"));
     if (!allowHeavyTailParse && isHeavyStructuredTail) {
-        return;
+        entry.tailParseDeferred = true;
+        return true;
     }
+    entry.tailParseDeferred = false;
     const QVariantList tailRaw = MarkdownRenderer::parseMarkdownBlocks(tail, m_darkMode, m_baseDir);
     entry.tailBlocks = MarkdownRenderer::buildDisplayUnits(
         tailRaw, true, m_darkMode, 1000 + entry.committedSourceCount);
     ensureTailModel(entry)->syncBlocks(entry.tailBlocks);
+    return false;
 }
 
 void ChatMessageModel::rebuildAllParsedBlocks()

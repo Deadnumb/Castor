@@ -1,6 +1,8 @@
 #include "app/app_bootstrap.h"
 #include "app/bridge/agent_bridge.h"
 #include "app/bridge/git_graph_model.h"
+#include "app/browser/browser_surface_item.h"
+#include "app/browser/browser_worker_client.h"
 #include "app/terminal/terminal_item.h"
 #include "app/terminal/terminal_profile.h"
 #include "app/ui/icon_provider.h"
@@ -59,6 +61,7 @@ int main(int argc, char *argv[]) {
 
     // Register C++ QML types and construct the core desktop controllers.
     qmlRegisterType<TerminalItem>("Castor", 1, 0, "CastorTerminal");
+    qmlRegisterType<BrowserSurfaceItem>("Castor", 1, 0, "CastorBrowser");
     qmlRegisterType<CodeDocumentModel>("Castor", 1, 0, "CodeDocumentModel");
     qmlRegisterType<MarkdownRichDecor>("Castor", 1, 0, "MarkdownRichDecor");
     qmlRegisterType<TranscriptSelectionArea>("Castor", 1, 0, "TranscriptSelectionArea");
@@ -80,6 +83,10 @@ int main(int argc, char *argv[]) {
     QObject::connect(
         &layoutStore, &WorkspaceLayoutStore::uiFontChanged, &app,
         [&app, &layoutStore]() { castor::app::applyAppUiFont(app, layoutStore.resolvedUiFont()); });
+    castor::app::BrowserWorkerClient::instance().setDataDir(opts.dataDir);
+    QObject::connect(&app, &QGuiApplication::aboutToQuit, &app, []() {
+        castor::app::BrowserWorkerClient::instance().shutdown();
+    });
     QObject::connect(&app, &QGuiApplication::aboutToQuit, &systemTray,
                      &castor::platform::SystemTray::detachWindow);
     QObject::connect(&app, &QGuiApplication::aboutToQuit, &windowHost,

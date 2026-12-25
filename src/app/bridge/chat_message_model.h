@@ -88,7 +88,9 @@ public:
     void removeLastMessage();
 
     // Incremental updates targeting the active streaming assistant row (last row).
-    void appendAssistantDelta(const QString &delta, bool allowHeavyTailParse);
+    // Returns true when heavy tail parsing was deferred and needs a catch-up flush.
+    bool appendAssistantDelta(const QString &delta, bool allowHeavyTailParse);
+    void flushDeferredTail();
     void appendReasoningDelta(const QString &delta);
     void appendNotice(const QVariantMap &notice);
     void updateTrace(const QString &icon, const QString &text, const QString &durationText);
@@ -131,12 +133,13 @@ private:
         int committedSourceCount = 0;
         bool streaming = false;
         bool blocksReady = false;
+        bool tailParseDeferred = false;
     };
 
     MarkdownBlockModel *ensureCommittedModel(Entry &entry) const;
     MarkdownBlockModel *ensureTailModel(Entry &entry) const;
     void ensureBlocksParsed(Entry &entry) const;
-    void refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse);
+    bool refreshStreamingBlocks(Entry &entry, bool allowHeavyTailParse);
     void rebuildAllParsedBlocks();
 
     std::vector<Entry> m_entries;

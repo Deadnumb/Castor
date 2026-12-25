@@ -15,8 +15,12 @@ Item {
     property string dragIcon: "doc"
     property string dragTitle: ""
 
+    readonly property bool isTabBarTarget: overlay.dragActive
+                                           && overlay.hoveredGroupId.length > 0
+                                           && overlay.hoveredZone === "tabbar"
     readonly property bool showPreview: overlay.dragActive
                                         && overlay.hoveredGroupId.length > 0
+                                        && overlay.hoveredZone !== "tabbar"
                                         && overlay.dropPreviewRect.width > 10
     readonly property string zoneLabel: {
         if (hoveredZone === "right") return "松手右侧分屏"
@@ -36,6 +40,28 @@ Item {
     }
 
     enabled: false
+
+    Rectangle {
+        id: tabBarInsertCaret
+        objectName: "tab_bar_insert_caret"
+        visible: overlay.isTabBarTarget && overlay.dropPreviewRect.height > 4
+        z: Theme.zDragPreview
+        x: Math.round(overlay.dropPreviewRect.x)
+        y: Math.round(overlay.dropPreviewRect.y)
+        width: Math.max(2, Math.round(overlay.dropPreviewRect.width))
+        height: Math.round(overlay.dropPreviewRect.height)
+        radius: 2
+        color: Theme.m3Primary
+
+        Behavior on x {
+            enabled: overlay.isTabBarTarget && !castorHeadlessCheck && Theme.motionScale > 0
+            SpringAnimation {
+                spring: Theme.springSnappy
+                damping: Theme.springDampingSnappy
+                epsilon: 0.25
+            }
+        }
+    }
 
     Rectangle {
         visible: overlay.showPreview

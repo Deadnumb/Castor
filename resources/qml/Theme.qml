@@ -18,6 +18,7 @@ QtObject {
     property real sidebarScale: 1.0
     property bool windowActive: true
     property int modalOpenCount: 0
+    property bool resizingLayout: false
 
     readonly property var mdColor: MD.Token.color
 

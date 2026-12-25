@@ -4,6 +4,7 @@
 #include "app/bridge/desktop_session_helpers.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -55,14 +56,24 @@ public:
     QString activeThreadId() const { return m_activeThreadId; }
     bool sessionLive() const { return m_sessionLive; }
     bool streaming() const { return m_streaming; }
+    QString streamingSessionId() const { return m_streamingSessionId; }
+    bool isSessionStreaming(const QString &sessionId) const;
 
-    ChatMessageModel *messageModel() { return &m_messageModel; }
-    QVariantList messages() const { return m_messageModel.toVariantList(); }
+    ChatMessageModel *messageModel() { return activeMessageModel(); }
+    ChatMessageModel *activeMessageModel();
+    ChatMessageModel *sessionMessageModel(const QString &sessionId);
+    QVariantList messages() const;
     QString messageTextAt(int row) const;
+    QString sessionMessageTextAt(const QString &sessionId, int row) const;
+    QString sessionProvider(const QString &sessionId) const;
+    void evictSessionModel(const QString &sessionId);
 
     void setRenderContext(bool darkMode, const QString &baseDir);
     void refreshMarkdownStyle();
     void setApprovalPolicy(const QString &policy);
+    void setAgentCommandOverride(const QString &agentId,
+                                 const QString &program,
+                                 const QStringList &extraArgs);
     void restoreActiveSession();
     void setActiveModel(const QString &model);
     void setActiveEffort(const QString &effort);
@@ -82,7 +93,9 @@ public:
     Q_INVOKABLE void prepareDraftChat(const QString &projectId = QString(),
                                       const QString &provider = QString());
     void sendUserMessage(const QString &prompt);
+    void sendUserMessageToSession(const QString &sessionId, const QString &prompt);
     void stopStreaming();
+    void stopStreamingForSession(const QString &sessionId);
 
     // Inject raw NDJSON frames through the active provider driver for headless tests.
     void injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines);
@@ -115,8 +128,11 @@ private:
                              const QString &traceIcon = QString(),
                              const QString &traceText = QString());
     bool isProviderActive(QLatin1String provider) const;
+    bool isStreamingProvider(QLatin1String provider) const;
     bool isGenericModelName(const QString &model) const;
     void stopInactiveDriver(const QString &nextProvider);
+    ChatMessageModel *streamingMessageModel();
+    QString workingDirForSession(const QString &sessionId) const;
     void onDriverTrace(const std::string &icon, const std::string &text, const std::string &dur);
     void onDriverThreadReady(QLatin1String provider, const std::string &threadId, const std::string &modelName);
     void onDriverDelta(const std::string &delta);
@@ -148,7 +164,12 @@ private:
     SessionStore *m_sessionStore = nullptr;
     std::unique_ptr<CodexDriver> m_codex;
     std::unique_ptr<ClaudeDriver> m_claude;
-    ChatMessageModel m_messageModel;
+    ChatMessageModel m_draftModel;
+    QHash<QString, ChatMessageModel *> m_sessionModels;
+    QHash<QString, QString> m_sessionThreads;
+    QHash<QString, QString> m_sessionProviders;
+    bool m_darkMode = false;
+    QString m_baseDir;
 
     QString m_activeModel;
     QString m_activeModelDisplayName;
@@ -170,6 +191,7 @@ private:
     QString m_activeWorktreePath;
     QString m_draftProjectId;
     QString m_streamingSessionId;
+    QString m_streamingProvider;
     quint64 m_turnGeneration = 0;
     quint64 m_streamingGeneration = 0;
     bool m_sessionLive = false;
@@ -190,5 +212,6 @@ private:
     std::atomic<bool> m_flushWakePosted{false};
 
     QTimer m_streamFlushTimer;
+    QTimer m_tailCatchupTimer;
     QTimer m_elapsedTicker;
 };

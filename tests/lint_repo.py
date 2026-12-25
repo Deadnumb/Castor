@@ -124,6 +124,7 @@ APPROVED_QML_PANELS = frozenset({
     "ActivityPanelStrip.qml",
     "AgentChatPane.qml",
     "AgentModelMatrix.qml",
+    "BrowserPane.qml",
     "ChatTranscriptView.qml",
     "CodeViewerPane.qml",
     "CreateWorkspaceDialog.qml",

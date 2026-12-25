@@ -189,6 +189,12 @@ target_end()
 -- castor_browser_tests, and Windows castor_cef_wrapper / castor-browser-worker).
 includes("src/browser/xmake.lua")
 
+-- Standalone workspace text/file search and sliced large-file reader targets.
+includes("src/core/text/search_xmake.lua")
+
+-- Cross-agent session handoff and context compaction engine targets.
+includes("src/runtime/orchestration/handoff_xmake.lua")
+
 -- Core static library shared by runtime, CLI, tests, and desktop app.
 target("castor_core")
     set_kind("static")
@@ -331,18 +337,21 @@ target("castor")
     add_rules("qt.quickapp", "castor.ghostty_vt", "castor.qml_material")
     set_kind("binary")
 
-    add_deps("castor_core")
+    add_deps("castor_core", "castor_browser_core")
     add_frameworks("QtCore", "QtGui", "QtNetwork", "QtQml", "QtQmlModels", "QtQuick", "QtQuickControls2", "QtQuickLayouts", "QtQuickShapes", "QtSvg", "QtTest")
     add_packages("md4c")
     add_includedirs("src")
 
     add_files("src/app/main.cpp")
     add_files("src/app/app_bootstrap.h", "src/app/app_bootstrap.cpp")
-    add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp")
+    add_files("src/app/bridge/agent_bridge.h", "src/app/bridge/agent_bridge.cpp", "src/app/bridge/agent_bridge_sessions.cpp")
+    add_files("src/app/bridge/agent_cli_registry.h", "src/app/bridge/agent_cli_registry.cpp")
     add_files("src/app/bridge/agent_discovery.h", "src/app/bridge/agent_discovery.cpp")
     add_files("src/app/bridge/chat_message_model.h", "src/app/bridge/chat_message_model.cpp", "src/app/bridge/chat_message_export.cpp")
-    add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp")
+    add_files("src/app/bridge/desktop_session_adapter.h", "src/app/bridge/desktop_session_adapter.cpp", "src/app/bridge/desktop_session_drivers.cpp")
     add_files("src/app/bridge/git_graph_model.h", "src/app/bridge/git_graph_model.cpp")
+    add_files("src/app/browser/browser_worker_client.h", "src/app/browser/browser_worker_client.cpp")
+    add_files("src/app/browser/browser_surface_item.h", "src/app/browser/browser_surface_item.cpp")
     add_files("src/app/ui/icon_provider.h", "src/app/ui/icon_provider.cpp")
     add_files("src/app/ui/markdown_rich_decor.h", "src/app/ui/markdown_rich_decor.cpp")
     add_files("src/app/ui/transcript_selection_area.h", "src/app/ui/transcript_unit.cpp", "src/app/ui/transcript_selection_area.cpp", "src/app/ui/transcript_selection_export.cpp")
@@ -476,6 +485,10 @@ target("castor")
                 {
                     hdr = path.join(proj_dir, "src", "app", "terminal", "terminal_item.h"),
                     moc_cpp = path.join(mod_dir, "moc_terminal_item.cpp"),
+                },
+                {
+                    hdr = path.join(proj_dir, "src", "app", "browser", "browser_surface_item.h"),
+                    moc_cpp = path.join(mod_dir, "moc_browser_surface_item.cpp"),
                 },
                 {
                     hdr = path.join(proj_dir, "src", "app", "ui", "transcript_selection_area.h"),

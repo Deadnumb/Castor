@@ -41,6 +41,15 @@ Item {
         return ""
     }
 
+    function cellNeedsRichDecor(html) {
+        if (!html || html.length === 0) return false
+        return html.indexOf("monospace") >= 0
+            || html.indexOf("<code") >= 0
+            || html.indexOf("&#x261") >= 0
+            || html.indexOf("\u2610") >= 0
+            || html.indexOf("\u2611") >= 0
+    }
+
     function sf(px) {
         return Math.max(9, Math.round(px * categoryScale))
     }
@@ -155,20 +164,25 @@ Item {
                                 renderType: Text.NativeRendering
                                 onLinkActivated: function(link) { tableCard.linkActivated(link) }
 
-                                MarkdownRichDecor {
+                                Loader {
                                     anchors.fill: parent
                                     z: -1
-                                    targetText: hdrCellText
-                                    codeFillColor: Theme.inlineCodeBg
-                                    codeBorderColor: Theme.inlineCodeBorder
-                                    checkFillColor: Theme.m3Primary
-                                    checkGlyphColor: Theme.m3PrimaryFg
-                                    uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                                    cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                                    codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                                    codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                                    codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                                    uiScale: Theme.uiScale
+                                    active: tableCard.cellNeedsRichDecor(hdrCellText.rawHtml)
+                                    sourceComponent: Component {
+                                        MarkdownRichDecor {
+                                            targetText: hdrCellText
+                                            codeFillColor: Theme.inlineCodeBg
+                                            codeBorderColor: Theme.inlineCodeBorder
+                                            checkFillColor: Theme.m3Primary
+                                            checkGlyphColor: Theme.m3PrimaryFg
+                                            uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                            cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                            codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                            codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                            codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                                            uiScale: Theme.uiScale
+                                        }
+                                    }
                                 }
 
                                 TranscriptUnit.messageSeq: tableCard.messageSeq
@@ -246,20 +260,25 @@ Item {
                                     renderType: Text.NativeRendering
                                     onLinkActivated: function(link) { tableCard.linkActivated(link) }
 
-                                    MarkdownRichDecor {
+                                    Loader {
                                         anchors.fill: parent
                                         z: -1
-                                        targetText: bodyCellText
-                                        codeFillColor: Theme.inlineCodeBg
-                                        codeBorderColor: Theme.inlineCodeBorder
-                                        checkFillColor: Theme.m3Primary
-                                        checkGlyphColor: Theme.m3PrimaryFg
-                                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                                        uiScale: Theme.uiScale
+                                        active: tableCard.cellNeedsRichDecor(bodyCellText.rawHtml)
+                                        sourceComponent: Component {
+                                            MarkdownRichDecor {
+                                                targetText: bodyCellText
+                                                codeFillColor: Theme.inlineCodeBg
+                                                codeBorderColor: Theme.inlineCodeBorder
+                                                checkFillColor: Theme.m3Primary
+                                                checkGlyphColor: Theme.m3PrimaryFg
+                                                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                                                uiScale: Theme.uiScale
+                                            }
+                                        }
                                     }
 
                                     TranscriptUnit.messageSeq: tableCard.messageSeq

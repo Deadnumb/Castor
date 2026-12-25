@@ -444,7 +444,27 @@ void MarkdownRichDecor::updatePolish() {
         attachDocument(extractTextDocument(m_targetText));
     }
     QTextDocument *doc = m_doc.data();
-    if (!doc || !doc->documentLayout()) {
+    if (!doc || !doc->documentLayout() || doc->isEmpty()) {
+        update();
+        return;
+    }
+
+    // Fast-skip plain documents with neither monospace inline-code nor task checkboxes.
+    const QString plain = doc->toPlainText();
+    const bool hasTaskGlyph = plain.contains(QChar(0x2610)) || plain.contains(QChar(0x2611));
+    bool hasCodeHint = hasTaskGlyph;
+    if (!hasCodeHint) {
+        for (QTextBlock blk = doc->begin(); blk.isValid() && !hasCodeHint; blk = blk.next()) {
+            if (blk.blockFormat().nonBreakableLines()) continue;
+            for (QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it) {
+                if (isInlineCodeFormat(it.fragment().charFormat())) {
+                    hasCodeHint = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!hasCodeHint) {
         update();
         return;
     }

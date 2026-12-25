@@ -162,6 +162,7 @@ public:
     Q_INVOKABLE void closeTab(const QString &tabId);
     Q_INVOKABLE void closeGroup(const QString &groupId);
     Q_INVOKABLE void moveOrSplitTab(const QString &tabId, const QString &targetGroupId, const QString &zone);
+    Q_INVOKABLE void moveTabToGroup(const QString &tabId, const QString &targetGroupId, int insertIndex = -1);
     Q_INVOKABLE bool swapGroup(const QString &groupId, const QString &directionOrTarget);
     Q_INVOKABLE QString ensureSessionTab(const QString &sessionId,
                                          const QString &title,

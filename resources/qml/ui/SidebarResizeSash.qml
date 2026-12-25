@@ -31,10 +31,22 @@ Item {
         hoverEnabled: true
         preventStealing: true
         cursorShape: Qt.SplitHCursor
+        property bool _dragQueued: false
+        property real _pendingX: 0
+
+        onPressedChanged: Theme.resizingLayout = pressed
+        Component.onDestruction: if (pressed) Theme.resizingLayout = false
         onPositionChanged: function(mouse) {
             if (!(mouse.buttons & Qt.LeftButton) || !sashRoot.coordinateRoot) return
             const pt = sashMa.mapToItem(sashRoot.coordinateRoot, mouse.x, mouse.y)
-            sashRoot.draggedTo(pt.x)
+            _pendingX = pt.x
+            if (!_dragQueued) {
+                _dragQueued = true
+                Qt.callLater(function() {
+                    _dragQueued = false
+                    if (sashMa.pressed) sashRoot.draggedTo(_pendingX)
+                })
+            }
         }
     }
 }

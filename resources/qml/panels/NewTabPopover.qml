@@ -47,6 +47,7 @@ CastorPopup {
     }
 
     signal openTerminalRequested(string groupId)
+    signal openBrowserRequested(string groupId)
     signal openAgentRequested(string provider, string groupId)
     signal splitGroupRequested(string groupId, string orientation)
     signal openGitViewRequested()
@@ -157,6 +158,17 @@ CastorPopup {
                 onTriggered: {
                     menu.close()
                     menu.openTerminalRequested(menu.targetGroupId)
+                }
+            }
+
+            QuickActionRow {
+                itemObjectName: "btn_newtab_new_browser"
+                label: "新建网页"
+                iconName: "globe"
+                shortcutText: "Ctrl+Shift+B"
+                onTriggered: {
+                    menu.close()
+                    menu.openBrowserRequested(menu.targetGroupId)
                 }
             }
 

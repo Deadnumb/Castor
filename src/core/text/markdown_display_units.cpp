@@ -163,6 +163,8 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
         int sourceIndex = 0;
     };
     QList<BufferedBlock> proseBuf;
+    qsizetype proseChars = 0;
+    constexpr qsizetype kMaxProseUnitChars = 1600;
 
     const auto flushProse = [&]() {
         if (proseBuf.isEmpty()) {
@@ -196,6 +198,7 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
             });
         }
         proseBuf.clear();
+        proseChars = 0;
     };
 
     for (qsizetype i = 0; i < rawBlocks.size(); ++i) {
@@ -204,7 +207,12 @@ QVariantList buildMarkdownDisplayUnits(const QVariantList &rawBlocks,
             continue;
         }
         if (isProseBlock(blk)) {
+            const qsizetype blkChars = plainTextForBlock(blk).size();
+            if (!proseBuf.isEmpty() && proseChars + blkChars > kMaxProseUnitChars) {
+                flushProse();
+            }
             proseBuf.append(BufferedBlock{blk, static_cast<int>(i)});
+            proseChars += blkChars;
         } else {
             flushProse();
             QVariantMap unit = blk;

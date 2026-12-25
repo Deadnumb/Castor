@@ -11,6 +11,7 @@
 #include <memory>
 #include <thread>
 
+class AgentCliRegistry;
 class AgentDiscovery;
 class DesktopSessionAdapter;
 class ProjectStore;
@@ -37,6 +38,10 @@ class AgentBridge : public QObject {
     Q_PROPERTY(QString activeProvider READ activeProvider NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList agentCatalog READ agentCatalog NOTIFY agentCatalogChanged)
     Q_PROPERTY(bool agentCatalogLoading READ agentCatalogLoading NOTIFY agentCatalogLoadingChanged)
+    Q_PROPERTY(QVariantList agentCliList READ agentCliList NOTIFY agentCliListChanged)
+    Q_PROPERTY(bool agentCliScanning READ agentCliScanning NOTIFY agentCliScanningChanged)
+    Q_PROPERTY(QString agentPlatformTag READ agentPlatformTag CONSTANT)
+    Q_PROPERTY(QString streamingSessionId READ streamingSessionId NOTIFY streamingChanged)
     Q_PROPERTY(QString approvalPolicy READ approvalPolicy WRITE setApprovalPolicy NOTIFY approvalPolicyChanged)
     Q_PROPERTY(int contextUsedTokens READ contextUsedTokens NOTIFY contextUsageChanged)
     Q_PROPERTY(int contextLimitTokens READ contextLimitTokens NOTIFY contextUsageChanged)
@@ -48,7 +53,7 @@ class AgentBridge : public QObject {
     Q_PROPERTY(bool streaming READ streaming NOTIFY streamingChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
-    Q_PROPERTY(QAbstractListModel* messageModel READ messageModel CONSTANT)
+    Q_PROPERTY(QAbstractListModel* messageModel READ messageModel NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList projectFiles READ projectFiles NOTIFY projectFilesChanged)
     Q_PROPERTY(QString fileBrowserRelPath READ fileBrowserRelPath NOTIFY projectFilesChanged)
     Q_PROPERTY(int gitDirtyCount READ gitDirtyCount NOTIFY gitChanged)
@@ -82,6 +87,10 @@ public:
 
     QVariantList agentCatalog() const;
     bool agentCatalogLoading() const;
+    QVariantList agentCliList() const;
+    bool agentCliScanning() const;
+    QString agentPlatformTag() const;
+    QString streamingSessionId() const;
 
     QString approvalPolicy() const { return m_approvalPolicy; }
     void setApprovalPolicy(const QString &policy);
@@ -103,6 +112,10 @@ public:
     QVariantList projects() const;
     QVariantList messages() const;
     QAbstractListModel *messageModel() const;
+    Q_INVOKABLE QObject *sessionMessageModel(const QString &sessionId);
+    Q_INVOKABLE bool isSessionStreaming(const QString &sessionId) const;
+    Q_INVOKABLE QString sessionMessageTextAt(const QString &sessionId, int row) const;
+    Q_INVOKABLE QString sessionProvider(const QString &sessionId) const;
     Q_INVOKABLE QString messageTextAt(int row) const;
     QVariantList projectFiles() const;
     QString fileBrowserRelPath() const;
@@ -143,6 +156,12 @@ public:
     Q_INVOKABLE void setSessionStatus(const QString &sessionId, const QString &status);
     Q_INVOKABLE void setSessionVendor(const QString &sessionId, const QString &vendor);
     Q_INVOKABLE void refreshAgentCatalog();
+    Q_INVOKABLE void refreshAgentCliList();
+    Q_INVOKABLE void setAgentCliOverride(const QString &agentId,
+                                         const QString &customCommand,
+                                         const QString &extraArgs,
+                                         const QString &envText);
+    Q_INVOKABLE void resetAgentCliOverride(const QString &agentId);
     Q_INVOKABLE void selectModelConfig(const QString &providerId,
                                        const QString &modelId,
                                        const QString &modelLabel = QString(),
@@ -162,7 +181,9 @@ public:
 
     // Agent turn control and headless runtime daemon bridge
     Q_INVOKABLE void sendUserMessage(const QString &prompt);
+    Q_INVOKABLE void sendUserMessageToSession(const QString &sessionId, const QString &prompt);
     Q_INVOKABLE void stopStreaming();
+    Q_INVOKABLE void stopStreamingForSession(const QString &sessionId);
     void injectSyntheticStreamTurnForTesting(const QString &prompt, const QString &ndjsonLines);
     Q_INVOKABLE bool ensureRuntimeDaemon();
     Q_INVOKABLE bool stopBackgroundRuntime();
@@ -175,6 +196,8 @@ signals:
     void modelChanged();
     void agentCatalogChanged();
     void agentCatalogLoadingChanged();
+    void agentCliListChanged();
+    void agentCliScanningChanged();
     void approvalPolicyChanged();
     void contextUsageChanged();
     void sessionChanged();
@@ -193,6 +216,7 @@ private:
     void loadAgentPrefs();
     void saveAgentPrefs() const;
     void applyDefaultDiscoveredModelIfUnset();
+    void applyAllAgentCliOverrides();
     void recalculateContextUsage();
     QString projectPathForId(const QString &projectId) const;
 
@@ -200,6 +224,7 @@ private:
     std::unique_ptr<ProjectStore> m_projectStore;
     std::unique_ptr<SessionStore> m_sessionStore;
     std::unique_ptr<AgentDiscovery> m_discovery;
+    std::unique_ptr<AgentCliRegistry> m_cliRegistry;
     std::unique_ptr<DesktopSessionAdapter> m_runtime;
 
     QString m_approvalPolicy = QStringLiteral("on-request");

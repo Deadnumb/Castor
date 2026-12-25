@@ -32,6 +32,7 @@ QVariantMap makeSplit(const QString &id, const QString &orientation, double rati
 QString iconForTab(const QString &kind, const QString &filePath) {
     if (kind == QLatin1String("terminal")) return QStringLiteral("terminal");
     if (kind == QLatin1String("chat")) return QStringLiteral("messageSquare");
+    if (kind == QLatin1String("browser")) return QStringLiteral("globe");
     const QString ext = QFileInfo(filePath).suffix().toLower();
     return (ext == QLatin1String("md") || ext == QLatin1String("markdown") || ext == QLatin1String("txt"))
         ? QStringLiteral("doc") : QStringLiteral("code");
@@ -144,6 +145,18 @@ QVariantMap swapLayoutGroupContents(const QVariantMap &node, const QString &sour
     QVariantMap copy = node;
     copy.insert(QStringLiteral("first"), swapLayoutGroupContents(node.value(QStringLiteral("first")).toMap(), sourceId, targetId, sourceLeaf, targetLeaf));
     copy.insert(QStringLiteral("second"), swapLayoutGroupContents(node.value(QStringLiteral("second")).toMap(), sourceId, targetId, sourceLeaf, targetLeaf));
+    return copy;
+}
+
+QVariantMap replaceGroupTabsOrder(const QVariantMap &node, const QString &groupId,
+                                  const QVariantList &tabIds, const QString &activeTabId) {
+    if (node.value(QStringLiteral("type")).toString() == QLatin1String("group")) {
+        return node.value(QStringLiteral("id")).toString() == groupId
+            ? makeGroup(groupId, tabIds, activeTabId) : node;
+    }
+    QVariantMap copy = node;
+    copy.insert(QStringLiteral("first"), replaceGroupTabsOrder(node.value(QStringLiteral("first")).toMap(), groupId, tabIds, activeTabId));
+    copy.insert(QStringLiteral("second"), replaceGroupTabsOrder(node.value(QStringLiteral("second")).toMap(), groupId, tabIds, activeTabId));
     return copy;
 }
 
@@ -469,16 +482,23 @@ QString WorkspaceLayoutStore::findOrFocusSessionTab(const QString &sessionId)
 QString WorkspaceLayoutStore::openTab(const QString &kind, const QString &title, const QString &filePath,
                                       const QString &sessionId, const QString &projectPath, const QString &targetGroupId)
 {
-    const QString normPath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
-    if (!normPath.isEmpty()) return openFileTab(normPath, title, targetGroupId, false, projectPath);
+    const bool isBrowser = (kind == QLatin1String("browser"));
+    const QString normPath = (filePath.isEmpty() || isBrowser) ? filePath.trimmed() : QDir::cleanPath(filePath);
+    if (!isBrowser && !normPath.isEmpty()) return openFileTab(normPath, title, targetGroupId, false, projectPath);
     if (kind == QLatin1String("chat") && !sessionId.isEmpty()) {
         const QString existing = findOrFocusSessionTab(sessionId);
         if (!existing.isEmpty()) return existing;
     }
     const int n = ++m_nextId;
-    const QString tabId = (kind == QLatin1String("terminal")) ? QStringLiteral("term_%1").arg(n) : QStringLiteral("tab_%1_%2").arg(kind).arg(n);
+    const QString tabId = (kind == QLatin1String("terminal"))
+        ? QStringLiteral("term_%1").arg(n)
+        : (isBrowser ? QStringLiteral("browser_%1").arg(n) : QStringLiteral("tab_%1_%2").arg(kind).arg(n));
     QString label = title.trimmed();
-    if (label.isEmpty()) label = (kind == QLatin1String("terminal")) ? QStringLiteral("pwsh 7") : (kind == QLatin1String("chat")) ? QStringLiteral("Codex") : QStringLiteral("Untitled");
+    if (label.isEmpty()) {
+        label = (kind == QLatin1String("terminal")) ? QStringLiteral("pwsh 7")
+              : (kind == QLatin1String("chat")) ? QStringLiteral("Codex")
+              : (isBrowser ? QStringLiteral("Bing") : QStringLiteral("Untitled"));
+    }
     m_allTabs.append(QVariantMap{
         {QStringLiteral("id"), tabId}, {QStringLiteral("kind"), kind}, {QStringLiteral("title"), label},
         {QStringLiteral("icon"), iconForTab(kind, normPath)}, {QStringLiteral("filePath"), normPath},
@@ -559,6 +579,47 @@ void WorkspaceLayoutStore::moveOrSplitTab(const QString &tabId, const QString &t
     }
     m_rootNode = nextRoot;
     m_activeGroupId = newGroupId; sanitizeZoomedGroup();
+    ++m_layoutRevision; saveNow();
+    if (promoted) emit allTabsChanged();
+    emit layoutChanged();
+}
+void WorkspaceLayoutStore::moveTabToGroup(const QString &tabId, const QString &targetGroupId, int insertIndex)
+{
+    if (tabId.isEmpty() || targetGroupId.isEmpty() || !castor::storage::layoutHasGroup(m_rootNode, targetGroupId)) return;
+    const QString sourceGroupId = castor::storage::findLayoutGroupContainingTab(m_rootNode, tabId);
+    if (sourceGroupId.isEmpty()) return;
+
+    if (sourceGroupId == targetGroupId) {
+        QVariantList ids = castor::storage::findLayoutGroup(m_rootNode, targetGroupId).value(QStringLiteral("tabIds")).toList();
+        const int oldIdx = ids.indexOf(tabId);
+        if (oldIdx < 0) return;
+        int dst = (insertIndex < 0) ? static_cast<int>(ids.size()) : std::clamp(insertIndex, 0, static_cast<int>(ids.size()));
+        if (dst > oldIdx) --dst;
+        if (dst == oldIdx) { activateTab(targetGroupId, tabId); return; }
+        ids.removeAt(oldIdx);
+        ids.insert(std::clamp(dst, 0, static_cast<int>(ids.size())), tabId);
+        m_rootNode = replaceGroupTabsOrder(m_rootNode, targetGroupId, ids, tabId);
+        m_activeGroupId = targetGroupId;
+        ++m_layoutRevision; saveNow(); emit layoutChanged();
+        return;
+    }
+
+    const bool promoted = promotePreviewTabInternal(tabId, false);
+    bool removed = false;
+    QVariantMap nextRoot = castor::storage::removeTabFromLayoutTree(m_rootNode, tabId, true, removed);
+    if (!removed) return;
+    if (nextRoot.isEmpty() || !castor::storage::layoutHasGroup(nextRoot, targetGroupId)) {
+        nextRoot = makeGroup(targetGroupId, QVariantList{tabId}, tabId);
+    } else {
+        QVariantList ids = castor::storage::findLayoutGroup(nextRoot, targetGroupId).value(QStringLiteral("tabIds")).toList();
+        ids.removeAll(tabId);
+        const int dst = (insertIndex < 0) ? static_cast<int>(ids.size()) : std::clamp(insertIndex, 0, static_cast<int>(ids.size()));
+        ids.insert(dst, tabId);
+        nextRoot = replaceGroupTabsOrder(nextRoot, targetGroupId, ids, tabId);
+    }
+    m_rootNode = nextRoot;
+    m_activeGroupId = targetGroupId;
+    sanitizeZoomedGroup();
     ++m_layoutRevision; saveNow();
     if (promoted) emit allTabsChanged();
     emit layoutChanged();

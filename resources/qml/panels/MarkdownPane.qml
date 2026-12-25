@@ -31,6 +31,30 @@ Rectangle {
     readonly property int contentMeasureW: (docData && docData.isMarkdown === false)
                                            ? availableW
                                            : Math.min(availableW, maxMeasure)
+    property int settledMeasureW: contentMeasureW
+    onContentMeasureWChanged: {
+        if (!Theme.resizingLayout) {
+            docMeasureTimer.stop()
+            settledMeasureW = contentMeasureW
+        } else if (!docMeasureTimer.running) {
+            docMeasureTimer.start()
+        }
+    }
+    Connections {
+        target: Theme
+        function onResizingLayoutChanged() {
+            if (!Theme.resizingLayout) {
+                docMeasureTimer.stop()
+                docPane.settledMeasureW = docPane.contentMeasureW
+            }
+        }
+    }
+    Timer {
+        id: docMeasureTimer
+        interval: 55
+        repeat: false
+        onTriggered: docPane.settledMeasureW = docPane.contentMeasureW
+    }
 
     function reload() {
         if (filePath && filePath.length > 0) {
@@ -201,7 +225,7 @@ Rectangle {
                 MarkdownBlockView {
                     id: blockView
                     x: Math.round((parent.width - width) / 2)
-                    width: docPane.contentMeasureW
+                    width: docPane.settledMeasureW
                     block: blockRow.modelData
                     blockIndex: blockRow.index
                     messageSeq: 1

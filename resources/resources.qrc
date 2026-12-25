@@ -15,6 +15,7 @@
         <file>qml/components/MarkdownBlockView.qml</file>
         <file>qml/components/MarkdownBlockList.qml</file>
         <file>qml/components/SearchableFontPicker.qml</file>
+        <file>qml/components/SettingsAgentsSection.qml</file>
         <file>qml/ui/CastorAutocompleteMenu.qml</file>
         <file>qml/ui/CastorBrandChrome.qml</file>
         <file>qml/ui/CastorContextMenu.qml</file>
@@ -65,6 +66,7 @@
         <file>qml/panels/GitGraphPane.qml</file>
         <file>qml/panels/ChatTranscriptView.qml</file>
         <file>qml/panels/AgentChatPane.qml</file>
+        <file>qml/panels/BrowserPane.qml</file>
         <file>qml/panels/TerminalPane.qml</file>
         <file>icons/castor.png</file>
         <file>icons/vendors/openai.svg</file>

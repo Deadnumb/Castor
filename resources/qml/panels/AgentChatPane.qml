@@ -47,6 +47,48 @@ Rectangle {
     readonly property int maxMeasure: Math.round(740 * Theme.uiScale)
     readonly property int contentMeasure: Math.max(40, Math.min(width - effectiveSidePad * 2, maxMeasure))
 
+    // Per-session independent transcript model, streaming status, and agent identity.
+    readonly property var boundMessageModel: {
+        if (sessionId.length > 0) return agentBridge.sessionMessageModel(sessionId)
+        return agentBridge.messageModel
+    }
+    readonly property bool paneStreaming: {
+        const _s = agentBridge.streaming
+        const _sid = agentBridge.streamingSessionId
+        return sessionId.length > 0 ? agentBridge.isSessionStreaming(sessionId) : agentBridge.streaming
+    }
+    readonly property string paneProvider: {
+        const _p = agentBridge.projects.length
+        const _a = agentBridge.activeProvider
+        return sessionId.length > 0 ? agentBridge.sessionProvider(sessionId) : agentBridge.activeProvider
+    }
+
+    // Coalesce Markdown column width reflow while dragging a split or sidebar sash so dividers stay at 120 FPS.
+    property int settledMeasureW: contentMeasure
+    onContentMeasureChanged: {
+        if (!Theme.resizingLayout) {
+            measureReflowTimer.stop()
+            settledMeasureW = contentMeasure
+        } else if (!measureReflowTimer.running) {
+            measureReflowTimer.start()
+        }
+    }
+    Connections {
+        target: Theme
+        function onResizingLayoutChanged() {
+            if (!Theme.resizingLayout) {
+                measureReflowTimer.stop()
+                chatPane.settledMeasureW = chatPane.contentMeasure
+            }
+        }
+    }
+    Timer {
+        id: measureReflowTimer
+        interval: 55
+        repeat: false
+        onTriggered: chatPane.settledMeasureW = chatPane.contentMeasure
+    }
+
     // Compact outlined composer height: ~54px editor area (~102px total card), grows smoothly to 228px.
     readonly property real minComposerH: Math.round(102 * Theme.uiScale)
     readonly property real maxComposerH: Math.round(Math.max(minComposerH, Math.min(228 * Theme.uiScale, height * 0.36)))
@@ -55,9 +97,9 @@ Rectangle {
 
     function sendCurrentPrompt() {
         const trimmed = promptInput.text.trim()
-        if (trimmed.length === 0 || agentBridge.streaming) return
+        if (trimmed.length === 0 || chatPane.paneStreaming) return
         msgList.stickToBottom = true
-        agentBridge.sendUserMessage(promptInput.text)
+        agentBridge.sendUserMessageToSession(chatPane.sessionId, promptInput.text)
         promptInput.text = ""
         promptInput.forceActiveFocus()
         msgList.scrollToBottom()
@@ -66,13 +108,13 @@ Rectangle {
     function submitPromptText(text) {
         const trimmed = String(text || "").trim()
         if (trimmed.length === 0) return
-        if (agentBridge.streaming) {
+        if (chatPane.paneStreaming) {
             promptInput.text = trimmed
             promptInput.forceActiveFocus()
             return
         }
         msgList.stickToBottom = true
-        agentBridge.sendUserMessage(trimmed)
+        agentBridge.sendUserMessageToSession(chatPane.sessionId, trimmed)
         promptInput.text = ""
         promptInput.forceActiveFocus()
         msgList.scrollToBottom()
@@ -156,8 +198,12 @@ Rectangle {
             id: msgList
             Layout.fillWidth: true
             Layout.fillHeight: true
+            sessionId: chatPane.sessionId
+            messageModel: chatPane.boundMessageModel
+            isStreaming: chatPane.paneStreaming
+            providerId: chatPane.paneProvider
             sidePad: chatPane.effectiveSidePad
-            maxMeasure: chatPane.maxMeasure
+            maxMeasure: chatPane.settledMeasureW
             onPaneActivated: chatPane.paneActivated()
             onTypeAheadRequested: function(text) {
                 promptInput.insert(promptInput.cursorPosition, text)
@@ -263,7 +309,7 @@ Rectangle {
                         id: composerBottomBar
                         readonly property bool showPolicyLabel: composerCard.width >= Math.round(480 * Theme.uiScale)
                         readonly property bool compactModelBtn: composerCard.width < Math.round(360 * Theme.uiScale)
-                        readonly property var vendorInfo: Theme.vendorMeta(agentBridge.activeProvider)
+                        readonly property var vendorInfo: Theme.vendorMeta(chatPane.paneProvider)
                         readonly property var policyInfo: chatPane.approvalMeta(agentBridge.approvalPolicy)
                         readonly property string modelDisplay: (agentBridge.activeModelDisplayName && agentBridge.activeModelDisplayName.length > 0)
                                                                ? agentBridge.activeModelDisplayName
@@ -467,12 +513,12 @@ Rectangle {
                             id: sendBtn
                             objectName: "btn_chat_send"
                             Accessible.role: Accessible.Button
-                            Accessible.name: agentBridge.streaming ? "Stop Response" : "Send Message"
-                            readonly property bool canSend: agentBridge.streaming || composerBottomBar.hasPromptText
+                            Accessible.name: chatPane.paneStreaming ? "Stop Response" : "Send Message"
+                            readonly property bool canSend: chatPane.paneStreaming || composerBottomBar.hasPromptText
                             implicitWidth: sendBtnLabel.implicitWidth + Math.round(26 * Theme.uiScale)
                             implicitHeight: Math.round(30 * Theme.uiScale)
                             radius: Theme.radiusControl
-                            color: agentBridge.streaming
+                            color: chatPane.paneStreaming
                                 ? Theme.statusFailed
                                 : (composerBottomBar.hasPromptText ? Theme.accent : Theme.centerSubtleBg)
                             border.width: 0
@@ -484,11 +530,11 @@ Rectangle {
                             Text {
                                 id: sendBtnLabel
                                 anchors.centerIn: parent
-                                text: agentBridge.streaming ? "停止" : "发送"
+                                text: chatPane.paneStreaming ? "停止" : "发送"
                                 font.family: Theme.uiFont
                                 font.pixelSize: Theme.fontSm
                                 font.weight: Font.Medium
-                                color: agentBridge.streaming
+                                color: chatPane.paneStreaming
                                     ? Theme.dangerHoverFg
                                     : (composerBottomBar.hasPromptText ? Theme.accentForeground : Theme.textMuted)
                                 renderType: Text.NativeRendering
@@ -501,8 +547,8 @@ Rectangle {
                                 enabled: sendBtn.canSend
                                 cursorShape: sendBtn.canSend ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: {
-                                    if (agentBridge.streaming) {
-                                        agentBridge.stopStreaming()
+                                    if (chatPane.paneStreaming) {
+                                        agentBridge.stopStreamingForSession(chatPane.sessionId)
                                         promptInput.forceActiveFocus()
                                     } else {
                                         chatPane.sendCurrentPrompt()

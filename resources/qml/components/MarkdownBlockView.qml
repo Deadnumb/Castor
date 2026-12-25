@@ -11,8 +11,41 @@ Item {
     property int blockIndex: 0
     property real messageSeq: 0
     property bool compact: false
+    property bool animateEntrance: false
     signal runInTerminalRequested(string commandText)
     readonly property real categoryScale: compact ? Theme.chatScale : Theme.markdownScale
+
+    function htmlNeedsRichDecor(html) {
+        if (!html || html.length === 0) return false
+        return html.indexOf("monospace") >= 0
+            || html.indexOf("<code") >= 0
+            || html.indexOf("&#x261") >= 0
+            || html.indexOf("\u2610") >= 0
+            || html.indexOf("\u2611") >= 0
+    }
+
+    property bool _entered: !animateEntrance || castorHeadlessCheck || Theme.motionScale <= 0
+    opacity: _entered ? 1.0 : 0.0
+    transform: Translate {
+        y: root._entered ? 0 : Math.round(6 * Theme.uiScale)
+        Behavior on y {
+            enabled: root.animateEntrance && !castorHeadlessCheck && Theme.motionScale > 0
+            NumberAnimation {
+                duration: Math.round(Theme.motionFastMs * Theme.motionScale)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.easeOutExpoCurve
+            }
+        }
+    }
+    Behavior on opacity {
+        enabled: root.animateEntrance && !castorHeadlessCheck && Theme.motionScale > 0
+        NumberAnimation {
+            duration: Math.round(Theme.motionFastMs * Theme.motionScale)
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.easeOutExpoCurve
+        }
+    }
+    Component.onCompleted: if (!_entered) Qt.callLater(function() { root._entered = true })
     readonly property int resolvedUnitId: (block && block.unitId !== undefined && Number(block.unitId) > 0)
         ? Number(block.unitId)
         : (1000 + blockIndex)
@@ -80,20 +113,25 @@ Item {
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
 
-            MarkdownRichDecor {
+            Loader {
                 anchors.fill: parent
                 z: -1
-                targetText: proseEdit
-                codeFillColor: Theme.inlineCodeBg
-                codeBorderColor: Theme.inlineCodeBorder
-                checkFillColor: Theme.m3Primary
-                checkGlyphColor: Theme.m3PrimaryFg
-                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                uiScale: Theme.uiScale
+                active: root.htmlNeedsRichDecor(proseEdit.text)
+                sourceComponent: Component {
+                    MarkdownRichDecor {
+                        targetText: proseEdit
+                        codeFillColor: Theme.inlineCodeBg
+                        codeBorderColor: Theme.inlineCodeBorder
+                        checkFillColor: Theme.m3Primary
+                        checkGlyphColor: Theme.m3PrimaryFg
+                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                        uiScale: Theme.uiScale
+                    }
+                }
             }
 
             TranscriptUnit.messageSeq: root.messageSeq
@@ -194,20 +232,25 @@ Item {
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
 
-                    MarkdownRichDecor {
+                    Loader {
                         anchors.fill: parent
                         z: -1
-                        targetText: headingEdit
-                        codeFillColor: Theme.inlineCodeBg
-                        codeBorderColor: Theme.inlineCodeBorder
-                        checkFillColor: Theme.m3Primary
-                        checkGlyphColor: Theme.m3PrimaryFg
-                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                        uiScale: Theme.uiScale
+                        active: root.htmlNeedsRichDecor(headingEdit.text)
+                        sourceComponent: Component {
+                            MarkdownRichDecor {
+                                targetText: headingEdit
+                                codeFillColor: Theme.inlineCodeBg
+                                codeBorderColor: Theme.inlineCodeBorder
+                                checkFillColor: Theme.m3Primary
+                                checkGlyphColor: Theme.m3PrimaryFg
+                                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                                uiScale: Theme.uiScale
+                            }
+                        }
                     }
 
                     TranscriptUnit.messageSeq: root.messageSeq
@@ -244,20 +287,25 @@ Item {
             renderType: Text.NativeRendering
             onLinkActivated: function(link) { root.openSafeLink(link) }
 
-            MarkdownRichDecor {
+            Loader {
                 anchors.fill: parent
                 z: -1
-                targetText: richEdit
-                codeFillColor: Theme.inlineCodeBg
-                codeBorderColor: Theme.inlineCodeBorder
-                checkFillColor: Theme.m3Primary
-                checkGlyphColor: Theme.m3PrimaryFg
-                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                uiScale: Theme.uiScale
+                active: root.htmlNeedsRichDecor(richEdit.text)
+                sourceComponent: Component {
+                    MarkdownRichDecor {
+                        targetText: richEdit
+                        codeFillColor: Theme.inlineCodeBg
+                        codeBorderColor: Theme.inlineCodeBorder
+                        checkFillColor: Theme.m3Primary
+                        checkGlyphColor: Theme.m3PrimaryFg
+                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                        uiScale: Theme.uiScale
+                    }
+                }
             }
 
             TranscriptUnit.messageSeq: root.messageSeq
@@ -469,20 +517,25 @@ Item {
                     renderType: Text.NativeRendering
                     onLinkActivated: function(link) { root.openSafeLink(link) }
 
-                    MarkdownRichDecor {
+                    Loader {
                         anchors.fill: parent
                         z: -1
-                        targetText: quoteEdit
-                        codeFillColor: Theme.inlineCodeBg
-                        codeBorderColor: Theme.inlineCodeBorder
-                        checkFillColor: Theme.m3Primary
-                        checkGlyphColor: Theme.m3PrimaryFg
-                        uncheckedBorderColor: Theme.taskCheckUncheckedBorder
-                        cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
-                        codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
-                        codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
-                        codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
-                        uiScale: Theme.uiScale
+                        active: root.htmlNeedsRichDecor(quoteEdit.bodyHtml)
+                        sourceComponent: Component {
+                            MarkdownRichDecor {
+                                targetText: quoteEdit
+                                codeFillColor: Theme.inlineCodeBg
+                                codeBorderColor: Theme.inlineCodeBorder
+                                checkFillColor: Theme.m3Primary
+                                checkGlyphColor: Theme.m3PrimaryFg
+                                uncheckedBorderColor: Theme.taskCheckUncheckedBorder
+                                cornerRadius: markdownStyle ? markdownStyle.inlineCodeCornerRadius : 4.5
+                                codePadX: markdownStyle ? markdownStyle.inlineCodePadX : 4.2
+                                codePadTop: markdownStyle ? markdownStyle.inlineCodePadTop : 1.6
+                                codePadBottom: markdownStyle ? markdownStyle.inlineCodePadBottom : 1.4
+                                uiScale: Theme.uiScale
+                            }
+                        }
                     }
 
                     TranscriptUnit.messageSeq: bodyHtml.length > 0 ? root.messageSeq : 0

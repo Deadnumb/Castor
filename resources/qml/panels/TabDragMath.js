@@ -1,7 +1,7 @@
 .pragma library
 
-// Pure hit-testing helper for tab drag-to-split drop zones across registered tab groups.
-function computeDropTarget(groupRegistry, windowRoot, tabBarHeight, wx, wy) {
+// Pure hit-testing helper for tab drag-to-split and tab-bar reorder/merge targets.
+function computeDropTarget(groupRegistry, windowRoot, tabBarHeight, wx, wy, sourceGroupId) {
     for (const gid in groupRegistry) {
         const entry = groupRegistry[gid]
         if (!entry || !entry.group || !entry.group.visible) continue
@@ -9,14 +9,39 @@ function computeDropTarget(groupRegistry, windowRoot, tabBarHeight, wx, wy) {
         const pt = windowRoot.mapToItem(g, wx, wy)
         if (pt.x < 0 || pt.x > g.width || pt.y < 0 || pt.y > g.height) continue
 
+        // Dragging onto the top tab bar merges or reorders tabs directly with zero split effect.
+        if (pt.y <= tabBarHeight) {
+            let insertIndex = -1
+            let caretLocalX = 12
+            if (typeof g.computeTabInsertSlot === "function") {
+                const slot = g.computeTabInsertSlot(pt.x)
+                if (slot) {
+                    insertIndex = slot.index
+                    caretLocalX = slot.x
+                }
+            }
+            const caretPos = g.mapToItem(windowRoot, caretLocalX, 7)
+            const caretH = Math.max(20, tabBarHeight - 14)
+            return {
+                groupId: gid,
+                zone: "tabbar",
+                insertIndex: insertIndex,
+                previewRect: Qt.rect(caretPos.x - 1, caretPos.y, 3, caretH)
+            }
+        }
+
         const rx = pt.x / Math.max(1, g.width)
         const ry = (pt.y - tabBarHeight) / Math.max(1, g.height - tabBarHeight)
         let zone = "center"
-        if (pt.y <= tabBarHeight) zone = "center"
-        else if (rx < 0.26) zone = "left"
+        if (rx < 0.26) zone = "left"
         else if (rx > 0.74) zone = "right"
         else if (ry < 0.25) zone = "top"
         else if (ry > 0.75) zone = "bottom"
+
+        // Dropping onto the center of the tab's own group is a no-op; suppress split preview.
+        if (zone === "center" && sourceGroupId && gid === sourceGroupId) {
+            return { groupId: "", zone: "", insertIndex: -1, previewRect: Qt.rect(0, 0, 0, 0) }
+        }
 
         const gPos = g.mapToItem(windowRoot, 0, tabBarHeight)
         const gw = g.width
@@ -27,9 +52,9 @@ function computeDropTarget(groupRegistry, windowRoot, tabBarHeight, wx, wy) {
         else if (zone === "top") rect = Qt.rect(gPos.x + 4, gPos.y + 4, gw - 8, gh * 0.5 - 6)
         else if (zone === "bottom") rect = Qt.rect(gPos.x + 4, gPos.y + gh * 0.5 + 2, gw - 8, gh * 0.5 - 6)
 
-        return { groupId: gid, zone: zone, previewRect: rect }
+        return { groupId: gid, zone: zone, insertIndex: -1, previewRect: rect }
     }
-    return { groupId: "", zone: "", previewRect: Qt.rect(0, 0, 0, 0) }
+    return { groupId: "", zone: "", insertIndex: -1, previewRect: Qt.rect(0, 0, 0, 0) }
 }
 
 // Collects ordered agent sessions owned by workspace wsId for strict 1:1 tab synchronization.

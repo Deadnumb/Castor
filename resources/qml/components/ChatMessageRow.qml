@@ -25,9 +25,10 @@ Item {
 
     property int sidePad: Math.round(24 * Theme.uiScale)
     property int maxMeasure: Math.round(740 * Theme.uiScale)
+    property string providerId: ""
     signal runInTerminalRequested(string commandText)
 
-    readonly property var vendorInfo: Theme.vendorMeta(agentBridge.activeProvider)
+    readonly property var vendorInfo: Theme.vendorMeta(providerId.length > 0 ? providerId : agentBridge.activeProvider)
     readonly property string modelLabel: (agentBridge.activeModelDisplayName && agentBridge.activeModelDisplayName.length > 0)
         ? agentBridge.activeModelDisplayName
         : String(agentBridge.activeModel || "")
@@ -501,6 +502,7 @@ Item {
                     blockIndex: index
                     messageSeq: rowRoot.msgSeq
                     compact: true
+                    animateEntrance: rowRoot.streaming
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: msgCol.width
@@ -527,6 +529,7 @@ Item {
                     blockIndex: index
                     messageSeq: rowRoot.msgSeq
                     compact: true
+                    animateEntrance: rowRoot.streaming
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.maximumWidth: msgCol.width
